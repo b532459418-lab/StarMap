@@ -1,8 +1,8 @@
 import type { ReadModel } from '../../worldgraph/readModel/types.ts'
 import type { FormalLayer } from '../../worldgraph/store/formal.ts'
-import type { JsonValue, LayerEntry, StoreEntity } from '../../worldgraph/store/types.ts'
+import type { JsonValue, LayerEntry, StoreEntity, StoreRelation } from '../../worldgraph/store/types.ts'
 import { OFFICIAL, VIEW_SCOPES } from '../store/officialDefinitions.ts'
-import { interestHiddenScope, interestKindOf, interestLayerOrder, interestTemplates, isInterestLayer, type InterestKind } from './templates.ts'
+import { filmedInTypeId, interestHiddenScope, interestKindOf, interestLayerOrder, interestTemplates, isInterestLayer, type InterestKind } from './templates.ts'
 
 export type InterestPlace = {
   readonly entity: StoreEntity
@@ -98,6 +98,22 @@ export function filterInterests(records: readonly InterestRecord[], filters: Int
     return [...Object.values(entity.title.names), ...Object.values(entity.fields), fieldText(entry, 'note'),
       ...Object.values(place?.entity.title.names ?? {})].some((value) => typeof value === 'string' && value.toLowerCase().includes(query))
   })
+}
+
+/** Film links are queried separately from the place recorded for each viewing. */
+export function indexFilmingLocations(relations: ReadModel['relations']) {
+  const byFilm = new Map<string, StoreRelation[]>()
+  const filmsByPlace = new Map<string, Set<string>>()
+  for (const relation of relations) {
+    if (relation.typeId !== filmedInTypeId) continue
+    const links = byFilm.get(relation.fromEntityId)
+    if (links) links.push(relation)
+    else byFilm.set(relation.fromEntityId, [relation])
+    const films = filmsByPlace.get(relation.toEntityId)
+    if (films) films.add(relation.fromEntityId)
+    else filmsByPlace.set(relation.toEntityId, new Set([relation.fromEntityId]))
+  }
+  return { byFilm, filmsByPlace }
 }
 
 /** One map entity per visible record. An unset viewing location never falls back to the film's metadata. */

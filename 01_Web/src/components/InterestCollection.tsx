@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useAppSelector } from '../data/appStore'
 import { writeLocalInterest } from '../data/localEditorClient'
-import { commonFields, defaultLayerId, interestKindOf, interestKinds, interestPlaceSubtype, interestTemplates,
+import { commonFields, defaultLayerId, filmedInTypeId, interestKindOf, interestKinds, interestPlaceSubtype, interestTemplates,
   type ActivityInput, type InterestInput, type InterestKind, type InterestWrite, type InterestWriteResult, type PlaceChoice, type RowVersion,
 } from '../data/interest/templates'
-import { fieldText, filterInterests, interestPins, interestTitle, readInterests,
+import { allInterests, fieldText, filterInterests, indexFilmingLocations, interestPins, interestTitle, readInterests,
   type InterestFilters, type InterestPin, type InterestRecord,
 } from '../data/interest/read'
 import { readWikidataInterest } from '../data/interest/wikidata'
-import type { StoreEntity } from '../worldgraph/store/types'
+import type { StoreEntity, StoreRelation } from '../worldgraph/store/types'
 import { LocalEditorError } from '../i18n/editorErrors'
 import { useUiLocale } from '../i18n/useUiLocale'
 import './interestCollection.css'
@@ -19,6 +19,7 @@ type Draft =
   | { mode: 'add'; kind: InterestKind; layerId: string; object?: InterestInput }
   | { mode: 'object'; kind: InterestKind; entity: StoreEntity }
   | { mode: 'activity'; kind: InterestKind; entity: StoreEntity; layerId: string; record?: InterestRecord }
+type FilmingDraft = { mode: 'filming'; entity: StoreEntity; relation?: StoreRelation }
 type Blocker = { id: string; table: string; field: string; title?: string; date?: string }
 
 const string = (form: FormData, key: string) => String(form.get(key) ?? '').trim()
@@ -216,10 +217,40 @@ function InterestEditor({ draft, places, layers, tr, busy, setDraft, onSave, onC
   </section>
 }
 
-function InterestCard({ record, tr, onMap, onEditObject, onEditActivity, onAdd, onChange, busy }: {
+function FilmingLocationEditor({ draft, places, tr, busy, onSave, onCancel }: {
+  draft: FilmingDraft; places: Data['places']; tr: Translate; busy: boolean
+  onSave: (request: InterestWrite) => void; onCancel: () => void
+}) {
+  const title = draft.relation ? tr('编辑取景地', 'Edit filming location') : tr('新增取景地', 'Add filming location')
+  return <section className="interest-editor" aria-label={title}>
+    <h3>{title} · {seenTitle(draft.entity, tr)}</h3>
+    <form className="interest-toolbar" onSubmit={(event) => {
+      event.preventDefault()
+      onSave({
+        op: 'save-filming-location',
+        entity: version(draft.entity),
+        placeId: string(new FormData(event.currentTarget), 'placeId'),
+        ...(draft.relation ? { relation: version(draft.relation) } : {}),
+      })
+    }}>
+      <label>{tr('取景地', 'Filming location')}
+        <select name="placeId" required defaultValue={draft.relation?.toEntityId ?? ''} disabled={busy}>
+          <option value="">{tr('选择已有地点', 'Choose an existing place')}</option>
+          {places.map(({ entity }) => <option key={entity.id} value={entity.id}>{seenTitle(entity, tr)}</option>)}
+        </select>
+      </label>
+      <button type="submit" className="interest-primary" disabled={busy}>{tr('确认保存', 'Save')}</button>
+      <button type="button" disabled={busy} onClick={onCancel}>{tr('取消', 'Cancel')}</button>
+    </form>
+  </section>
+}
+
+function InterestCard({ record, tr, onMap, onEditObject, onEditActivity, onAdd, onChange, busy, filmingLinks, onFilming }: {
   record: InterestRecord; tr: Translate; onMap: (pin: InterestPin) => void
   onEditObject: () => void; onEditActivity: () => void; onAdd: () => void
   onChange: (op: 'hide' | 'restore' | 'remove-activity') => void; busy: boolean
+  filmingLinks: readonly { relation: StoreRelation; placeName: string }[]
+  onFilming: (relation?: StoreRelation) => void
 }) {
   const { entity, entry, kind, layer, place, hidden } = record
   const title = seenTitle(entity, tr)
@@ -244,6 +275,13 @@ function InterestCard({ record, tr, onMap, onEditObject, onEditActivity, onAdd, 
         {safeLink(image) && <a href={image} target="_blank" rel="noreferrer">{tr('查看图片', 'Open image')}</a>}
       </div>
       {fieldText(entity, 'retrievedAt') && <p>{tr('导入时间', 'Imported')} {fieldText(entity, 'retrievedAt').slice(0, 10)}</p>}
+      {kind === 'movie' && <div className="interest-actions">
+        {filmingLinks.map(({ relation, placeName }) => <button type="button" key={relation.id} disabled={busy}
+          aria-label={tr('编辑取景地', 'Edit filming location') + ' · ' + placeName} onClick={() => onFilming(relation)}>
+          {tr('取景地', 'Filming location')} · {placeName}
+        </button>)}
+        <button type="button" disabled={busy} onClick={() => onFilming()}>{tr('新增取景地', 'Add filming location')}</button>
+      </div>}
     </details>
     <div className="interest-actions">
       {pins[0] && <button type="button" onClick={() => onMap(pins[0])}>{tr('在地图上查看', 'View on map')}</button>}
@@ -329,7 +367,10 @@ export function InterestCollection({ filters, onFilters, onMap, selection }: {
   const tr: Translate = (cn, en) => zh ? cn : en
   const model = useAppSelector((snapshot) => snapshot.model)
   const data = useMemo(() => readInterests(model), [model])
-  const [draft, setDraft] = useState<Draft>()
+  const filming = useMemo(() => indexFilmingLocations(model.relations), [model.relations])
+  const placesById = useMemo(() => new Map(data.places.map(({ entity }) => [entity.id, entity])), [data.places])
+  const [draft, setDraft] = useState<Draft | FilmingDraft>()
+  const [filmSelection, setFilmSelection] = useState<{ id: string }>()
   const [sort, setSort] = useState('recent')
   const [list, setList] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -344,7 +385,15 @@ export function InterestCollection({ filters, onFilters, onMap, selection }: {
     card?.scrollIntoView({ block: 'center' })
     card?.querySelector('button')?.focus({ preventScroll: true })
   }, [selection])
-  const start = (next: Draft) => {
+  useEffect(() => {
+    if (!filmSelection) return
+    const details = document.getElementById('interest-' + filmSelection.id)?.querySelector('details')
+    if (!details) return
+    details.open = true
+    details.scrollIntoView({ block: 'center' })
+    details.querySelector('summary')?.focus({ preventScroll: true })
+  }, [filmSelection])
+  const start = (next: Draft | FilmingDraft) => {
     setDraft(next)
     setDraftKey((key) => key + 1)
     setNotice(undefined)
@@ -385,6 +434,18 @@ export function InterestCollection({ filters, onFilters, onMap, selection }: {
     ? seenTitle(a.entity, tr).localeCompare(seenTitle(b.entity, tr), locale)
     : b.entry.updatedAt.localeCompare(a.entry.updatedAt))
   const selectedLayer = data.layers.find((layer) => layer.id === filters.layer)
+  const selectedPlace = placesById.get(filters.location)
+  const filmedHere = filming.filmsByPlace.get(filters.location)
+  const matchingFilms = new Map<string, InterestRecord>()
+  if (filmedHere) for (const record of data.records) {
+    if (!record.hidden && filmedHere.has(record.entity.id) && !matchingFilms.has(record.entity.id)) {
+      matchingFilms.set(record.entity.id, record)
+    }
+  }
+  const openFilm = (record: InterestRecord) => {
+    onFilters({ ...allInterests, layer: record.layer.id })
+    setFilmSelection({ id: record.entry.id })
+  }
   const unused = data.entities.filter((entity) => !data.records.some((record) => record.entity.id === entity.id))
   const locationOptions = [...data.places].sort((a, b) => seenTitle(a.entity, tr).localeCompare(seenTitle(b.entity, tr), locale))
   const management = (event: FormEvent<HTMLFormElement>, name: string) => {
@@ -400,15 +461,19 @@ export function InterestCollection({ filters, onFilters, onMap, selection }: {
   const renderBlocker = (item: Blocker): ReactNode => {
     const record = item.table === 'entries' ? data.records.find(({ entry }) => entry.id === item.id) : undefined
     const entity = item.table === 'entities' ? data.entities.find(({ id }) => id === item.id) : undefined
+    const relation = item.table === 'relations' ? model.relations.find(({ id, typeId }) => id === item.id && typeId === filmedInTypeId) : undefined
+    const film = relation ? data.entities.find(({ id }) => id === relation.fromEntityId) : undefined
     const kind = entity && interestKindOf(entity.typeId)
     const field = item.field === 'fields.watchPlaceId' ? tr('观看地点', 'Viewing place')
       : item.field === 'fields.activityPlaceId' ? tr('本次活动地点', 'Activity place')
-        : item.field === 'fields.placeId' ? tr('对象默认地点', 'Default place') : item.field
+        : item.field === 'fields.placeId' ? tr('对象默认地点', 'Default place')
+          : relation ? tr('取景地', 'Filming location') : item.field
     const text = [item.title ?? item.id, item.date, field].filter(Boolean).join(' · ')
     if (record) return <button type="button" onClick={() => start({
       mode: 'activity', kind: record.kind, entity: record.entity, layerId: record.layer.id, record,
     })}>{text}</button>
     if (kind && entity) return <button type="button" onClick={() => start({ mode: 'object', kind, entity })}>{text}</button>
+    if (film && relation) return <button type="button" onClick={() => start({ mode: 'filming', entity: film, relation })}>{text}</button>
     return text
   }
   if (model.origin !== 'local') return <div className="interest-shell"><p>{tr('兴趣收藏需要打开个人 SQLite 资料库。', 'Open your personal SQLite library to manage interests.')}</p></div>
@@ -445,6 +510,13 @@ export function InterestCollection({ filters, onFilters, onMap, selection }: {
         </select></label>
         <button type="button" aria-pressed={list} onClick={() => setList(!list)}>{list ? tr('切换到卡片', 'Show cards') : tr('切换到列表', 'Show list')}</button>
       </div>
+      {selectedPlace && <section className="interest-editor" aria-label={tr('在此取景的电影', 'Films shot here')}>
+        <h3>{tr('在此取景的电影', 'Films shot here')} · {seenTitle(selectedPlace, tr)}</h3>
+        {matchingFilms.size > 0 ? <ul>{Array.from(matchingFilms.values(), (record) => <li key={record.entity.id}>
+          <button type="button" onClick={() => openFilm(record)}>{seenTitle(record.entity, tr)}</button>
+          <span> · {interestTitle(record.layer, zh)}</span>
+        </li>)}</ul> : <p>{tr('这个地点还没有关联电影。', 'No films are linked to this place.')}</p>}
+      </section>}
       {notice && <div role={notice.error ? 'alert' : 'status'} className="interest-notice">
         {notice.text}
         {notice.references && <ul>{notice.references.map((item) => <li key={item.id + item.field}>{renderBlocker(item)}</li>)}</ul>}
@@ -471,10 +543,17 @@ export function InterestCollection({ filters, onFilters, onMap, selection }: {
           }}>{tr('删除地点', 'Delete place')}</button>
         </div>)}
       </section>}
-      <div ref={editor}>{draft && <InterestEditor key={draftKey} draft={draft} places={locationOptions} layers={data.layers} tr={tr}
+      <div ref={editor}>{draft?.mode === 'filming' ? <FilmingLocationEditor key={draftKey}
+        draft={draft} places={locationOptions} tr={tr} busy={busy} onSave={(input) => void saveDraft(input)}
+        onCancel={() => setDraft(undefined)} /> : draft && <InterestEditor key={draftKey} draft={draft} places={locationOptions} layers={data.layers} tr={tr}
         busy={busy} setDraft={setDraft} onSave={(input) => void saveDraft(input)} onCancel={() => setDraft(undefined)} />}</div>
       <div className={list ? 'interest-list' : 'interest-grid'}>
         {records.map((record) => <InterestCard key={record.entry.id} record={record} tr={tr} onMap={onMap} busy={busy}
+          filmingLinks={(filming.byFilm.get(record.entity.id) ?? []).map((relation) => {
+            const place = placesById.get(relation.toEntityId)
+            return { relation, placeName: place ? seenTitle(place, tr) : relation.toEntityId }
+          })}
+          onFilming={(relation) => start({ mode: 'filming', entity: record.entity, relation })}
           onEditObject={() => start({ mode: 'object', entity: record.entity, kind: record.kind })}
           onEditActivity={() => start({ mode: 'activity', entity: record.entity, kind: record.kind, layerId: record.layer.id, record })}
           onAdd={() => start({ mode: 'activity', entity: record.entity, kind: record.kind, layerId: record.layer.id })}
