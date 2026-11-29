@@ -20,6 +20,7 @@ type Draft =
   | { mode: 'object'; kind: InterestKind; entity: StoreEntity }
   | { mode: 'activity'; kind: InterestKind; entity: StoreEntity; layerId: string; record?: InterestRecord }
 type FilmingDraft = { mode: 'filming'; entity: StoreEntity; relation?: StoreRelation }
+type FilmingLink = { relation: StoreRelation; placeName: string }
 type Blocker = { id: string; table: string; field: string; title?: string; date?: string }
 
 const string = (form: FormData, key: string) => String(form.get(key) ?? '').trim()
@@ -253,11 +254,54 @@ function placeMatchLabel(reason: InterestPlaceMatch, kind: InterestKind, tr: Tra
   return tr('本次活动地点', 'Activity place')
 }
 
+function FilmRelationGraph({ title, links, tr }: { title: string; links: readonly FilmingLink[]; tr: Translate }) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (open && dialog.current && !dialog.current.open) dialog.current.showModal()
+  }, [open])
+  const label = tr('关系图', 'Relationship graph')
+  const destinations = open ? new Map(links.map(({ relation, placeName }) => [relation.toEntityId, placeName])) : undefined
+  return <>
+    <button ref={trigger} type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>{label}</button>
+    {destinations && <dialog ref={dialog} className="interest-graph" aria-label={label} onClose={() => {
+      setOpen(false)
+      trigger.current?.focus({ preventScroll: true })
+    }}>
+      <header>
+        <h3>{label}</h3>
+        <button type="button" onClick={() => dialog.current?.close()}>{tr('关闭', 'Close')}</button>
+      </header>
+      <div className="interest-graph-flow">
+        <button type="button" className="interest-graph-node interest-graph-film"
+          aria-label={tr('返回电影详情', 'Return to film details') + ' · ' + title}
+          onClick={() => dialog.current?.close()}>
+          <span>{tr('电影', 'Film')}</span>
+          <strong>{title}</strong>
+        </button>
+        {destinations.size > 0 ? <ul className="interest-graph-places" data-branching={destinations.size > 1 || undefined}>
+          {Array.from(destinations, ([id, placeName]) => <li key={id}>
+            <div className="interest-graph-edge">
+              <span>{tr('取景地', 'Filming location')}</span>
+              <span className="interest-graph-arrow" aria-hidden="true">→</span>
+            </div>
+            <div className="interest-graph-node">
+              <span>{tr('地点', 'Place')}</span>
+              <strong>{placeName}</strong>
+            </div>
+          </li>)}
+        </ul> : <p>{tr('这部电影还没有取景地。', 'This film has no filming locations yet.')}</p>}
+      </div>
+    </dialog>}
+  </>
+}
+
 function InterestCard({ hit, tr, onMap, onEditObject, onEditActivity, onAdd, onChange, busy, filmingLinks, onFilming }: {
   hit: InterestSearchHit; tr: Translate; onMap: (pin: InterestPin) => void
   onEditObject: () => void; onEditActivity: () => void; onAdd: () => void
   onChange: (op: 'hide' | 'restore' | 'remove-activity') => void; busy: boolean
-  filmingLinks: readonly { relation: StoreRelation; placeName: string }[]
+  filmingLinks: readonly FilmingLink[]
   onFilming: (relation?: StoreRelation) => void
 }) {
   const { record, reasons } = hit
@@ -291,6 +335,7 @@ function InterestCard({ hit, tr, onMap, onEditObject, onEditActivity, onAdd, onC
           {tr('取景地', 'Filming location')} · {placeName}
         </button>)}
         <button type="button" disabled={busy} onClick={() => onFilming()}>{tr('新增取景地', 'Add filming location')}</button>
+        <FilmRelationGraph title={title} links={filmingLinks} tr={tr} />
       </div>}
     </details>
     <div className="interest-actions">
