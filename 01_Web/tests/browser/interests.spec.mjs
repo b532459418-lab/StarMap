@@ -17,8 +17,10 @@ const sampleEntities = {
 
 test.beforeEach(async () => { await createBrowserFixture(process.env.STARMAP_BROWSER_TEST_ROOT) })
 
-test('a saved filming link finds the film from its place after reopening', async ({ page, context }) => {
+test('place search combines a film and a visit across layers', async ({ page, context }) => {
   const filmName = 'A sample film'
+  const foodName = 'A sample cafe'
+  const specialty = 'Sample cinnamon bun'
   const placeName = 'Reykjavik'
   await openMap(page)
   await openCollection(page)
@@ -41,18 +43,46 @@ test('a saved filming link finds the film from its place after reopening', async
   await expect(relationEditor).toHaveCount(0)
   await expect(film.getByRole('button', { name: 'Edit filming location · ' + placeName })).toBeVisible()
 
+  await page.getByRole('button', { name: 'Add interest', exact: true }).click()
+  await editor.getByRole('combobox', { name: 'Template', exact: true }).selectOption('food')
+  await editor.getByLabel('Name', { exact: true }).fill(foodName)
+  await editor.getByLabel('Specialties', { exact: true }).fill(specialty)
+  await editor.getByRole('combobox', { name: 'Status', exact: true }).selectOption('done')
+  await editor.getByRole('combobox', { name: 'Place for this activity', exact: true }).selectOption({ label: placeName })
+  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.locator('.interest-card')).toHaveCount(2)
+
   await page.close()
   const reopened = await context.newPage()
   await openMap(reopened)
   await openCollection(reopened)
   await reopened.getByRole('button', { name: 'Interests', exact: true }).click()
-  await reopened.getByRole('combobox', { name: 'Place', exact: true }).selectOption({ label: placeName })
-  const results = reopened.getByRole('region', { name: 'Films shot here', exact: true })
-  await expect(results.getByRole('button')).toHaveCount(1)
-  await results.getByRole('button', { name: filmName, exact: true }).click()
-  const detail = reopened.locator('.interest-card').filter({ has: reopened.getByRole('heading', { name: filmName }) })
-  await expect(detail.getByRole('button', { name: 'Edit filming location · ' + placeName })).toBeVisible()
-  await expect(detail.getByText('No place', { exact: true })).toBeVisible()
+  const place = reopened.getByRole('combobox', { name: 'Place', exact: true })
+  const [placeId] = await place.selectOption({ label: placeName })
+  const layers = reopened.getByRole('combobox', { name: 'Layer', exact: true })
+  const results = reopened.getByRole('region', { name: 'Place results', exact: true })
+  const cards = results.getByRole('article')
+  const filmHit = cards.filter({ has: reopened.getByRole('heading', { name: filmName, exact: true }) })
+  const visitHit = cards.filter({ has: reopened.getByRole('heading', { name: foodName, exact: true }) })
+  await expect(cards).toHaveCount(2)
+  await expect(filmHit.locator('.interest-card-layer')).toContainText('Film & TV')
+  await expect(filmHit.getByText('Matched by · Filming location', { exact: true })).toBeVisible()
+  await expect(visitHit.locator('.interest-card-layer')).toContainText('Food & places')
+  await expect(visitHit.getByText('Matched by · Visit place', { exact: true })).toBeVisible()
+
+  await layers.selectOption(defaultLayerId('movie'))
+  await expect(cards).toHaveCount(1)
+  await expect(visitHit).toHaveCount(0)
+  await filmHit.getByText('View details', { exact: true }).click()
+  await expect(filmHit.getByRole('button', { name: 'Edit filming location · ' + placeName })).toBeVisible()
+  await expect(filmHit.getByText('No place', { exact: true })).toBeVisible()
+
+  await layers.selectOption(defaultLayerId('food'))
+  await expect(cards).toHaveCount(1)
+  await expect(filmHit).toHaveCount(0)
+  await visitHit.getByText('View details', { exact: true }).click()
+  await expect(visitHit.getByText(specialty, { exact: true })).toBeVisible()
+  await expect(place).toHaveValue(placeId)
 })
 
 test('three interests share preview, save, filtering and the map in the personal app', async ({ page }) => {

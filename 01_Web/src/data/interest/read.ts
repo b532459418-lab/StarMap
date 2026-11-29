@@ -25,6 +25,8 @@ export type InterestPin = {
   readonly lng: number
 }
 export type InterestFilters = { layer: string; status: string; query: string; location: string; date: string }
+export type InterestPlaceMatch = 'filming' | 'activity' | 'default-place'
+export type InterestSearchHit = { record: InterestRecord; reasons: readonly InterestPlaceMatch[] }
 export const allInterests: InterestFilters = { layer: '', status: '', query: '', location: '', date: '' }
 export const interestTitle = (row: { readonly title: StoreEntity['title'] }, zh: boolean) =>
   (zh ? row.title.names['zh-Hans'] ?? row.title.names.zh : row.title.names.en)
@@ -87,17 +89,55 @@ export function readInterests(model: ReadModel) {
   return { layers, entities, places, records }
 }
 
+function matchesInterestPlace(place: InterestPlace | undefined, location: string) {
+  if (location === 'none') return !place
+  return !location || place?.entity.id === location || place?.parentId === location
+}
+
 export function filterInterests(records: readonly InterestRecord[], filters: InterestFilters) {
   const query = filters.query.trim().toLowerCase()
   return records.filter(({ layer, entry, entity, place, hidden }) => {
     if (filters.layer && layer.id !== filters.layer) return false
     if (filters.status === 'hidden' ? !hidden : filters.status && (hidden || entry.fields.status !== filters.status)) return false
     if (filters.date && !fieldText(entry, 'date').startsWith(filters.date)) return false
-    if (filters.location === 'none' ? place : filters.location && place?.entity.id !== filters.location && place?.parentId !== filters.location) return false
+    if (!matchesInterestPlace(place, filters.location)) return false
     if (!query) return true
     return [...Object.values(entity.title.names), ...Object.values(entity.fields), fieldText(entry, 'note'),
       ...Object.values(place?.entity.title.names ?? {})].some((value) => typeof value === 'string' && value.toLowerCase().includes(query))
   })
+}
+
+/** Combine activity places and filming relationships within the same filters.
+ * An actual activity keeps its own row. Filming-only hits use one row per film and layer. */
+export function searchInterests(
+  records: readonly InterestRecord[], filters: InterestFilters, filmsAtPlace?: ReadonlySet<string>,
+): InterestSearchHit[] {
+  if (!filters.location || filters.location === 'none') {
+    return filterInterests(records, filters).map((record) => ({ record, reasons: [] }))
+  }
+
+  const hits: InterestSearchHit[] = []
+  const filmingOnly = new Map<string, InterestRecord>()
+  const filmsWithActivity = new Set<string>()
+  for (const record of filterInterests(records, { ...filters, location: '' })) {
+    const filming = filmsAtPlace?.has(record.entity.id) && (!record.hidden || filters.status === 'hidden')
+    const filmInLayer = filming ? JSON.stringify([record.entity.id, record.layer.id]) : undefined
+    if (matchesInterestPlace(record.place, filters.location)) {
+      const reasons: InterestPlaceMatch[] = [fieldText(record.entry, interestTemplates[record.kind].placeField)
+        ? 'activity' : 'default-place']
+      if (filmInLayer !== undefined) {
+        reasons.push('filming')
+        filmsWithActivity.add(filmInLayer)
+      }
+      hits.push({ record, reasons })
+    } else if (filmInLayer !== undefined && !filmingOnly.has(filmInLayer)) {
+      filmingOnly.set(filmInLayer, record)
+    }
+  }
+  for (const [key, record] of filmingOnly) {
+    if (!filmsWithActivity.has(key)) hits.push({ record, reasons: ['filming'] })
+  }
+  return hits
 }
 
 /** Film links are queried separately from the place recorded for each viewing. */
