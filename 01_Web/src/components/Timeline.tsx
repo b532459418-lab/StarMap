@@ -1,7 +1,7 @@
 import { usePlaceNames } from '../i18n/usePlaceNames'
 import { memo, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowUpRight, Clock3, MapPin, Sparkles } from 'lucide-react'
+import { ArrowUpRight, Clock3, Images, MapPin, Sparkles } from 'lucide-react'
 import type { useTravelAtlas } from '../data/travelAtlas'
 import type { JourneyDay } from '../types/travel'
 import { buildBrowseTimeProjection, journeyTimeContext, type BrowseTimeProjection } from '../data/derive/browseTimeProjection'
@@ -10,12 +10,13 @@ import { countryFlagUrl } from './countryFlagUrl'
 type TimelineProps = {
   selectedDayId: string
   onSelectDay: (day: JourneyDay) => void
+  onOpenCityPhotos?: (day: JourneyDay, cityName: string) => void
   projection?: BrowseTimeProjection
   /** 3C-5 D: the travel data from the App (held while the journey page is hidden), not read here. */
   travel: Pick<ReturnType<typeof useTravelAtlas>, 'cityById' | 'countryById' | 'journeyDays'>
 }
 
-export const Timeline = memo(function Timeline({ selectedDayId, onSelectDay, projection, travel }: TimelineProps) {
+export const Timeline = memo(function Timeline({ selectedDayId, onSelectDay, onOpenCityPhotos, projection, travel }: TimelineProps) {
   const { t } = useTranslation(['details', 'editor', 'journey'])
   const { name, subtitle } = usePlaceNames()
   const { cityById, countryById, journeyDays } = travel
@@ -109,6 +110,16 @@ export const Timeline = memo(function Timeline({ selectedDayId, onSelectDay, pro
                   <ArrowUpRight />
                 </span>
               </button>
+              {onOpenCityPhotos ? (
+                <button
+                  type="button"
+                  className="mt-1 inline-flex items-center gap-2 rounded px-3 py-1.5 text-sm text-sky-200 hover:bg-sky-400/10 focus-visible:ring-2 focus-visible:ring-sky-400"
+                  onClick={() => onOpenCityPhotos(day, name(city))}
+                >
+                  <Images aria-hidden="true" className="size-4" />
+                  {t('details:cityPhotos')}
+                </button>
+              ) : null}
             </article>
           )
         })}

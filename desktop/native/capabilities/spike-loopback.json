@@ -1,0 +1,15 @@
+{
+  "identifier": "spike-loopback",
+  "description": "Allow want-to-go edits and the prototype controls in the app window.",
+  "local": false,
+  "windows": ["main"],
+  "remote": { "urls": ["http://127.0.0.1:19261/*"] },
+  "permissions": [
+    "allow-desktop-runtime",
+    "allow-close-spike",
+    "allow-save-want-to-go-note",
+    "allow-add-want-to-go",
+    "allow-set-want-to-go-hidden",
+    "allow-delete-hidden-want-to-go"
+  ]
+}
