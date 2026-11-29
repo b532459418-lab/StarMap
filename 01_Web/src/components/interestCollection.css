@@ -48,6 +48,30 @@
 .interest-card dl div { display: grid; grid-template-columns: minmax(5rem, 32%) 1fr; gap: .5rem; }
 .interest-card dd, .interest-note { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .interest-card a { text-decoration: underline; }
+.interest-graph {
+  width: min(37rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); margin: auto; overflow: auto;
+  padding: clamp(.75rem, 4vw, 1.35rem); color: #e6edf6; background: #152338;
+  border: 1px solid #54738f; border-radius: .7rem;
+}
+.interest-graph::backdrop { background: rgb(4 12 24 / 75%); }
+.interest-graph header { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: 1rem; }
+.interest-graph-flow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; }
+.interest-graph-flow > p { margin-inline-start: .75rem; }
+.interest-graph .interest-graph-node {
+  display: grid; gap: .2rem; padding: .6rem; min-width: 0; text-align: start;
+  overflow-wrap: anywhere; border: 1px solid #54738f; border-radius: .45rem; background: #17283d;
+}
+.interest-graph-node span, .interest-graph-edge { color: #b9d5e9; font-size: .8rem; }
+.interest-graph .interest-graph-film { background: #25435c; }
+.interest-graph-places { margin: 0; padding: 0; list-style: none; }
+.interest-graph-places[data-branching] { border-inline-start: 1px solid #659cb9; }
+.interest-graph-places li {
+  display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); align-items: center;
+}
+.interest-graph-places li + li { margin-top: .5rem; }
+.interest-graph-edge { text-align: center; padding: 0 .25rem; overflow-wrap: anywhere; }
+.interest-graph-arrow { display: flex; align-items: center; color: #8fd3ee; line-height: 1; }
+.interest-graph-arrow::before { content: ''; flex: 1; border-block-start: 1px solid #8fd3ee; }
 .interest-notice { padding: .7rem; border: 1px solid #54738f; border-radius: .45rem; margin-bottom: .8rem; }
 .interest-notice[role="alert"] { color: #ffcfbd; border-color: #9e6150; }
 .interest-notice li { margin-top: .4rem; }

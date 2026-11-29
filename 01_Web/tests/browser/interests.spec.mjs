@@ -17,14 +17,7 @@ const sampleEntities = {
 
 test.beforeEach(async () => { await createBrowserFixture(process.env.STARMAP_BROWSER_TEST_ROOT) })
 
-test('place search combines a film and a visit across layers', async ({ page, context }) => {
-  const filmName = 'A sample film'
-  const foodName = 'A sample cafe'
-  const specialty = 'Sample cinnamon bun'
-  const placeName = 'Reykjavik'
-  await openMap(page)
-  await openCollection(page)
-  await page.getByRole('button', { name: 'Interests', exact: true }).click()
+async function addFilmWithFilmingLocation(page, filmName, placeName) {
   await page.getByRole('button', { name: 'Add interest', exact: true }).click()
   const editor = page.getByRole('region', { name: 'Edit interest', exact: true })
   await editor.getByRole('combobox', { name: 'Template', exact: true }).selectOption('movie')
@@ -42,7 +35,48 @@ test('place search combines a film and a visit across layers', async ({ page, co
   expect(response.ok(), await response.text()).toBe(true)
   await expect(relationEditor).toHaveCount(0)
   await expect(film.getByRole('button', { name: 'Edit filming location · ' + placeName })).toBeVisible()
+  return film
+}
 
+test('a film relationship graph opens from and returns to film details', async ({ page }) => {
+  const filmName = 'A sample film'
+  const placeName = 'Reykjavik'
+  await openMap(page)
+  await openCollection(page)
+  await page.getByRole('button', { name: 'Interests', exact: true }).click()
+  const film = await addFilmWithFilmingLocation(page, filmName, placeName)
+  const entry = film.getByRole('button', { name: 'Relationship graph', exact: true })
+  await entry.click()
+
+  const graph = page.getByRole('dialog', { name: 'Relationship graph', exact: true })
+  const filmNode = graph.getByRole('button', { name: 'Return to film details · ' + filmName, exact: true })
+  const placeNode = graph.locator('.interest-graph-node').filter({ hasText: placeName })
+  await expect(graph.locator('.interest-graph-node')).toHaveCount(2)
+  await expect(graph.locator('.interest-graph-edge')).toHaveCount(1)
+  await expect(filmNode.getByText(filmName, { exact: true })).toBeVisible()
+  await expect(placeNode.getByText(placeName, { exact: true })).toBeVisible()
+  await expect(graph.locator('.interest-graph-edge')).toContainText('Filming location')
+  await expect(graph.locator('.interest-graph-arrow')).toHaveText('→')
+  const from = await filmNode.boundingBox()
+  const to = await placeNode.boundingBox()
+  expect(from.x + from.width).toBeLessThan(to.x)
+  await filmNode.click()
+  await expect(graph).toHaveCount(0)
+  await expect(film.getByRole('button', { name: 'Edit filming location · ' + placeName })).toBeVisible()
+  await expect(entry).toBeFocused()
+})
+
+test('place search combines a film and a visit across layers', async ({ page, context }) => {
+  const filmName = 'A sample film'
+  const foodName = 'A sample cafe'
+  const specialty = 'Sample cinnamon bun'
+  const placeName = 'Reykjavik'
+  await openMap(page)
+  await openCollection(page)
+  await page.getByRole('button', { name: 'Interests', exact: true }).click()
+  await addFilmWithFilmingLocation(page, filmName, placeName)
+
+  const editor = page.getByRole('region', { name: 'Edit interest', exact: true })
   await page.getByRole('button', { name: 'Add interest', exact: true }).click()
   await editor.getByRole('combobox', { name: 'Template', exact: true }).selectOption('food')
   await editor.getByLabel('Name', { exact: true }).fill(foodName)
