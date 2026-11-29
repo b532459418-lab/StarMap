@@ -1,0 +1,7 @@
+{
+  "productName": "StarMap Desktop Prototype",
+  "version": "0.1.0",
+  "identifier": "local.starmap.desktop-installer-prototype",
+  "app": { "withGlobalTauri": true },
+  "bundle": { "active": false }
+}

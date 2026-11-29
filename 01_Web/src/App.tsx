@@ -19,6 +19,7 @@ import { MouseControlGuide } from './components/MouseControlGuide'
 import { DroneMediaCard } from './components/DroneMediaCard'
 import { InfoCard } from './components/InfoCard'
 import { mediaJobs } from './data/localEditorClient'
+import { useMediaCatalog } from './data/mediaCatalog'
 import type { CityPhotoGalleryRequest } from './components/CityPhotoGalleryModal'
 import { Timeline } from './components/Timeline'
 import { ReleaseUpdateButton } from './components/ReleaseUpdateButton'
@@ -170,6 +171,7 @@ function App() {
   const { locale, t } = useUiLocale()
   // 3C-5 D: the data of the page, through hooks (a save moves them on without a reload).
   const { cityById, countryById, getCitiesForCountry, journeyDays, shouldHideCityFromNavigation, travelAtlasDisplay } = useTravelAtlas()
+  const { getCityPhotos } = useMediaCatalog()
   const { droneMediaById, hasDroneMedia } = useDroneMedia()
   const { worldGraphSnapshot } = useWorldGraph()
   const { hiddenWantToGoItems } = useWantToGo()
@@ -789,6 +791,15 @@ function App() {
     setGlobeDistance(cityDistance)
   }
   const selectDayStable = useStableCallback(selectDay)
+  const openJourneyCityPhotos = useStableCallback((day: JourneyDay, cityName: string) => {
+    const photos = getCityPhotos(day.cityId)
+    if (photos.length === 0) {
+      selectDay(day)
+      changePrimaryPage('map')
+      return
+    }
+    setCityPhotoGallery({ photos, cityName, cityId: day.cityId, mode: 'grid' })
+  })
   // 3C-5 D: the globe is memoized; with these stable, and its places held while another page is up (they are not shown
   // there), a save on another page does not render it again. Its camera still follows the selection there.
   const selectCityStable = useStableCallback(selectCity)
@@ -1111,6 +1122,7 @@ function App() {
                     travel={journeyTravel}
                     selectedDayId={selectedDayId}
                     onSelectDay={selectDayStable}
+                    onOpenCityPhotos={localEditorAvailable && import.meta.env.VITE_DESKTOP_LOCAL === '1' ? openJourneyCityPhotos : undefined}
                   />
                 ) : (
                   <JourneyYearCards projection={browseProjection} travel={journeyTravel} />

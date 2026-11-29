@@ -78,9 +78,11 @@ export const stageUpload = async (request, temporaryPath, kind, expectedBytes) =
   try { await handle.sync() } finally { await handle.close() }
   let imageMetadata
   try {
-    imageMetadata = await sharp(temporaryPath, { failOn: 'error' }).metadata()
+    // Windows staging paths can exceed MAX_PATH once the job and file IDs are included.
+    const imagePath = path.toNamespacedPath(temporaryPath)
+    imageMetadata = await sharp(imagePath, { failOn: 'error' }).metadata()
     // Metadata alone may succeed for a truncated image; force a decode of all input.
-    await sharp(temporaryPath, { failOn: 'error' }).resize(1, 1).raw().toBuffer()
+    await sharp(imagePath, { failOn: 'error' }).resize(1, 1).raw().toBuffer()
   } catch (cause) {
     const failure = new V2WriteError('E_MEDIA_IMAGE_INVALID')
     if (cause instanceof Error) failure.details = cause.message

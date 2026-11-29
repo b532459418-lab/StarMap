@@ -8,7 +8,7 @@ import { parseLocalEditorResponse as parseResponse } from './localEditorResponse
 import { LocalEditorError } from '../i18n/editorErrors.ts'
 import { requireLocalEditorReload, withLocalEditorWrite, type MediaImportPermit } from './localEditorCoordination.ts'
 import { pauseRendering } from './renderPause.ts'
-import { sendStoreWrite, type StoreWriteHeaders } from './storeWriteProtocol.ts'
+import { sendStoreWrite, STORE_BASE_REVISION_HEADER, STORE_REQUEST_ID_HEADER, type StoreWriteHeaders } from './storeWriteProtocol.ts'
 import { assertMediaJob, assertMediaJobsRead, assertMediaJobPreview, type MediaJob, type MediaJobsRead, type MediaJobPreview, type MediaJobIntent, type MediaJobVersion } from './mediaJobs.ts'
 import {
   isMediaReimportCandidates, isMediaReimportPreview, isMediaReimportResult, isMediaRereadPreview, isMediaRereadResult,
@@ -134,13 +134,16 @@ const sendToStore = async <T>(send: (protocol: StoreWriteHeaders) => Promise<T>,
   }
 }
 
+type DesktopWrite = (protocol: StoreWriteHeaders) => Promise<Response | undefined>
+
 /**
  * 8 个编辑端点（JSON 请求体）共用的写入：V2 模式与原来完全相同（同样的请求）；新库模式下经 `sendToStore` 带上协议。
  * `parse` 解析响应（parseResponse 或在它之上再校验）。
  */
-const editorWrite = <T>(path: string, method: 'POST' | 'PUT', body: unknown, parse: (response: Response) => Promise<T>, options: EditorWriteOptions = {}) => {
+const editorWrite = <T>(path: string, method: 'POST' | 'PUT', body: unknown, parse: (response: Response) => Promise<T>, options: EditorWriteOptions = {}, desktopWrite?: DesktopWrite) => {
   const send = (protocol: StoreWriteHeaders = {}) => withLocalEditorWrite(async () => {
-    const response = await fetch(path, { method, headers: { ...editorHeaders, ...protocol }, body: JSON.stringify(body) })
+    const desktopResponse = desktopWrite && await desktopWrite(protocol)
+    const response = desktopResponse ?? await fetch(path, { method, headers: { ...editorHeaders, ...protocol }, body: JSON.stringify(body) })
     return parse(response)
   })
   const baseRevision = options.baseRevision ?? currentBaseRevision()
@@ -378,14 +381,44 @@ export const addLocalWantToGo = (input: LocalWantToGoInput | ExistingPlaceWantTo
       throw new LocalEditorError({ code: 'E_EDITOR_RESPONSE_INVALID', params: { status: response.status } })
     }
     return result
-  }, options)
+  }, options, (protocol) => writeDesktopWantToGo('add_want_to_go', { input }, protocol))
 
-/** 修改想去（V2 模式与原来完全相同；新库模式见 `editorWrite`）。 */
-export const updateLocalWantToGo = (id: string, patch: { hidden?: boolean; note?: string }, options?: EditorWriteOptions) =>
-  editorWrite('/__travelatlas/editor/wanttogo/update', 'POST', { id, ...patch }, parseResponse<{ item: WantToGoItem }>, options)
+async function writeDesktopWantToGo(
+  command: 'add_want_to_go' | 'save_want_to_go_note' | 'set_want_to_go_hidden' | 'delete_hidden_want_to_go',
+  args: Record<string, unknown>,
+  protocol: StoreWriteHeaders,
+): Promise<Response | undefined> {
+  if (import.meta.env?.VITE_DESKTOP_LOCAL !== '1') return undefined
+  const desktop = (globalThis as typeof globalThis & {
+    __TAURI__?: { core?: { invoke: (command: string, args: Record<string, unknown>) => Promise<[number, string]> } }
+  }).__TAURI__?.core
+  const requestId = protocol[STORE_REQUEST_ID_HEADER]
+  const baseRevision = protocol[STORE_BASE_REVISION_HEADER]
+  if (!desktop || requestId === undefined || baseRevision === undefined) return undefined
+  try {
+    const [status, body] = await desktop.invoke(command, { ...args, requestId, baseRevision })
+    return new Response(body, { status, headers: { 'content-type': 'application/json' } })
+  } catch (error) {
+    // Keep same-request retries for uncertain delivery without a second write over browser HTTP.
+    throw new TypeError('Desktop write response unavailable', { cause: error })
+  }
+}
+
+/** 修改想去。桌面宿主通过原生 IPC 提交独立的备注修改和隐藏状态修改。 */
+export const updateLocalWantToGo = (id: string, patch: { hidden?: boolean; note?: string }, options?: EditorWriteOptions) => {
+  const { note, hidden } = patch
+  let desktopWrite: DesktopWrite | undefined
+  if (typeof note === 'string' && hidden === undefined) {
+    desktopWrite = (protocol) => writeDesktopWantToGo('save_want_to_go_note', { id, note }, protocol)
+  } else if (typeof hidden === 'boolean' && note === undefined) {
+    desktopWrite = (protocol) => writeDesktopWantToGo('set_want_to_go_hidden', { id, hidden }, protocol)
+  }
+  return editorWrite('/__travelatlas/editor/wanttogo/update', 'POST', { id, ...patch }, parseResponse<{ item: WantToGoItem }>, options, desktopWrite)
+}
 
 export const deleteHiddenLocalWantToGo = (ids: string[], options?: EditorWriteOptions) =>
-  editorWrite('/__travelatlas/editor/wanttogo/delete', 'POST', { ids }, parseResponse<{ deletedIds: string[] }>, options)
+  editorWrite('/__travelatlas/editor/wanttogo/delete', 'POST', { ids }, parseResponse<{ deletedIds: string[] }>, options,
+    (protocol) => writeDesktopWantToGo('delete_hidden_want_to_go', { ids }, protocol))
 
 // ---- 想去 → 足迹（PR9，PRD S5 / R13）----
 // 一个端点完成整件事：新增足迹城市（或把 planned 改为已去过）、按需更新国家排序、默认移除想去条目。
