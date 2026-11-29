@@ -40,6 +40,7 @@
 .interest-preview p { grid-column: 1 / -1; }
 .interest-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: .8rem; }
 .interest-list { display: grid; gap: .55rem; }
+.interest-shell .interest-results-title { margin-block-end: .65rem; }
 .interest-card-layer { display: inline-block; color: #8fd3ee; font-size: .8rem; margin-bottom: .4rem; }
 .interest-card details { margin: .6rem 0; color: #c1d6eb; font-size: .9rem; }
 .interest-card summary { cursor: pointer; }
