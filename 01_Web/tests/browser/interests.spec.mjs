@@ -17,6 +17,44 @@ const sampleEntities = {
 
 test.beforeEach(async () => { await createBrowserFixture(process.env.STARMAP_BROWSER_TEST_ROOT) })
 
+test('a saved filming link finds the film from its place after reopening', async ({ page, context }) => {
+  const filmName = 'A sample film'
+  const placeName = 'Reykjavik'
+  await openMap(page)
+  await openCollection(page)
+  await page.getByRole('button', { name: 'Interests', exact: true }).click()
+  await page.getByRole('button', { name: 'Add interest', exact: true }).click()
+  const editor = page.getByRole('region', { name: 'Edit interest', exact: true })
+  await editor.getByRole('combobox', { name: 'Template', exact: true }).selectOption('movie')
+  await editor.getByLabel('Name', { exact: true }).fill(filmName)
+  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  const film = page.locator('.interest-card').filter({ has: page.getByRole('heading', { name: filmName }) })
+  await film.getByText('Details and source', { exact: true }).click()
+  await film.getByRole('button', { name: 'Add filming location', exact: true }).click()
+  const relationEditor = page.getByRole('region', { name: 'Add filming location', exact: true })
+  await relationEditor.getByRole('combobox', { name: 'Filming location', exact: true }).selectOption({ label: placeName })
+  const saved = page.waitForResponse((response) => response.url().endsWith('/__travelatlas/editor/interests')
+    && response.request().method() === 'POST')
+  await relationEditor.getByRole('button', { name: 'Save', exact: true }).click()
+  const response = await saved
+  expect(response.ok(), await response.text()).toBe(true)
+  await expect(relationEditor).toHaveCount(0)
+  await expect(film.getByRole('button', { name: 'Edit filming location · ' + placeName })).toBeVisible()
+
+  await page.close()
+  const reopened = await context.newPage()
+  await openMap(reopened)
+  await openCollection(reopened)
+  await reopened.getByRole('button', { name: 'Interests', exact: true }).click()
+  await reopened.getByRole('combobox', { name: 'Place', exact: true }).selectOption({ label: placeName })
+  const results = reopened.getByRole('region', { name: 'Films shot here', exact: true })
+  await expect(results.getByRole('button')).toHaveCount(1)
+  await results.getByRole('button', { name: filmName, exact: true }).click()
+  const detail = reopened.locator('.interest-card').filter({ has: reopened.getByRole('heading', { name: filmName }) })
+  await expect(detail.getByRole('button', { name: 'Edit filming location · ' + placeName })).toBeVisible()
+  await expect(detail.getByText('No place', { exact: true })).toBeVisible()
+})
+
 test('three interests share preview, save, filtering and the map in the personal app', async ({ page }) => {
   await page.route('https://www.wikidata.org/w/api.php?**', (route) => {
     if (process.env.STARMAP_INTEREST_LIVE === '1') return route.continue()

@@ -1,9 +1,9 @@
 import { isCalendarDate } from '../../../worldgraph/timeFilter.ts'
 import { positionBetween } from '../../../worldgraph/store/position.ts'
 import type { FormalLayer } from '../../../worldgraph/store/formal.ts'
-import type { JsonValue, LayerEntry, StoreEntity } from '../../../worldgraph/store/types.ts'
+import type { JsonValue, LayerEntry, StoreEntity, StoreRelation } from '../../../worldgraph/store/types.ts'
 import {
-  commonFields, defaultLayerId, interestEntityDefinition, interestHiddenScope, interestKindOf, interestLayerDefinition, interestLayerOrder,
+  commonFields, defaultLayerId, filmedInTypeId, interestEntityDefinition, interestHiddenScope, interestKindOf, interestLayerDefinition, interestLayerOrder,
   interestPlaceSubtype, interestPrefix, interestTemplates, interestTypeId, isInterestKind, isInterestLayer, wikidataItemId,
   wikidataSource, type InterestKind, type InterestWriteResult,
 } from '../../interest/templates.ts'
@@ -53,6 +53,7 @@ function planWrite(reader: OfficialReader, value: unknown, ctx: NativeWriteConte
   const now = ctx.now.toISOString()
   const entity = (id: string) => reader.index.get('entities', id) as StoreEntity | undefined
   const entry = (id: string) => reader.index.get('entries', id) as LayerEntry | undefined
+  const relation = (id: string) => reader.index.get('relations', id) as StoreRelation | undefined
   const layer = (id: string) => reader.index.get('layers', id) as FormalLayer | undefined
   const finish = (result: InterestWriteResult) => ({ commands: batch.commands(), result })
   const addType = (kind: InterestKind) => {
@@ -219,6 +220,32 @@ function planWrite(reader: OfficialReader, value: unknown, ctx: NativeWriteConte
       batch.update('entities', existing, { ...existing, title: names(required(row.title, 'title')), fields })
       return finish({ id: existing.id })
     }
+    case 'save-filming-location': {
+      const film = current(request.entity, entity)
+      if (film.typeId !== interestTypeId('movie')) return invalid('entity')
+      const placeId = required(request.placeId, 'placeId', 512)
+      if (entity(placeId)?.typeId !== OFFICIAL.place) return fail('E_UNKNOWN_PLACE_REF')
+      const previous = request.relation === undefined ? undefined : current(request.relation, relation)
+      if (previous && (previous.typeId !== filmedInTypeId || previous.fromEntityId !== film.id)) return invalid('relation')
+      const duplicate = reader.index.relationsFrom(film.id, filmedInTypeId).find((row) => row.toEntityId === placeId)
+      if (duplicate && previous && duplicate.id !== previous.id) {
+        return fail('E_REQUEST_INVALID', { reason: '此作品已关联该取景地。' })
+      }
+      if (previous) {
+        batch.update('relations', previous, { ...previous, toEntityId: placeId })
+        return finish({ id: previous.id, entityId: film.id })
+      }
+      if (duplicate) return finish({ id: duplicate.id, entityId: film.id })
+      if (!reader.index.get('relationTypes', filmedInTypeId)) batch.create('relationTypes', {
+        id: filmedInTypeId, revision: 0, schemaVersion: 1, title: { names: { en: 'Filmed in', 'zh-Hans': '取景地' } },
+        fromTypes: [interestTypeId('movie')], toTypes: [OFFICIAL.place], fields: [],
+      })
+      const id = ctx.newId()
+      batch.create('relations', {
+        id, revision: 0, typeId: filmedInTypeId, fromEntityId: film.id, toEntityId: placeId, source: userSource(id), fields: {},
+      })
+      return finish({ id, entityId: film.id })
+    }
     case 'add-activity': {
       const existing = current(request.entity, entity)
       const kind = kindFor(existing)
@@ -260,7 +287,8 @@ function planWrite(reader: OfficialReader, value: unknown, ctx: NativeWriteConte
       if (refs.length) {
         const references = refs.map((ref) => {
           const activity = ref.fromTable === 'entries' ? entry(ref.fromId) : undefined
-          const object = entity(activity?.entityId ?? ref.fromId)
+          const link = ref.fromTable === 'relations' ? relation(ref.fromId) : undefined
+          const object = entity(activity?.entityId ?? link?.fromEntityId ?? ref.fromId)
           return {
             id: ref.fromId, table: ref.fromTable, field: ref.field,
             ...(object ? { title: nameOf(object) } : {}),

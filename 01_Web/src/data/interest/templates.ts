@@ -7,6 +7,7 @@ export type LocalLabel = { readonly zh: string; readonly en: string }
 export type DetailField = { readonly key: string; readonly label: LocalLabel; readonly kind?: 'date' | 'url' }
 
 export const interestPrefix = 'starmap:interest:'
+export const filmedInTypeId = interestPrefix + 'filmed_in'
 export const interestHiddenScope = 'starmap:interest.hidden'
 export const interestLayerOrder = { scope: 'starmap:interest.layers', key: 'order' } as const
 export const interestPlaceSubtype = 'interest-point'
@@ -109,6 +110,7 @@ export type RowVersion = { id: string; revision: number }
 export type InterestWrite =
   | { op: 'add'; kind: InterestKind; layerId: string; object: InterestInput; activity: ActivityInput }
   | { op: 'edit-object'; object: InterestInput; entity: RowVersion }
+  | { op: 'save-filming-location'; entity: RowVersion; placeId: string; relation?: RowVersion }
   | { op: 'add-activity'; layerId: string; entity: RowVersion; activity: ActivityInput }
   | { op: 'edit-activity'; entry: RowVersion; activity: ActivityInput }
   | { op: 'hide' | 'restore' | 'remove-activity'; entry: RowVersion }
