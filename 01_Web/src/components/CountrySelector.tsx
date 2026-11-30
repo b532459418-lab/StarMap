@@ -9,8 +9,10 @@ import { withoutListedCountries } from '../data/countrySearchFilter'
 import { useDroneMedia } from '../data/droneMedia'
 import { localEditorAvailable, useTravelAtlasEditorState } from '../data/editorState'
 import { addLocalCountry, applyLocalViewOperations, deleteHiddenLocalCountries, searchLocalCountries } from '../data/localEditorClient'
+import { appStore } from '../data/appStore'
 import { once, useDraft } from '../data/drafts'
 import { countryListProbe } from '../data/draftProbes'
+import { sameDraftValue } from '../data/draftStatus'
 import { countryDraftOperations, hideIdsOperation, restoreHiddenOperation } from '../data/editorStateDelta'
 import { orderBySavedIds } from '../data/derive/editorState'
 import type { CountrySearchOption } from '../data/localEditorApi'
@@ -209,8 +211,18 @@ export function CountrySelector({
     if (!confirmed) return
     setIsSaving(true)
     setEditorNotice({ key: 'editor:deletingCountries' })
+    const expectedHidden = [...new Set([...baselineHiddenCountryIds, ...draftHiddenCountryIds])]
     try {
-      await applyLocalViewOperations([hideIdsOperation('countries', draftHiddenCountryIds)], countryDraft.writeOptions())
+      await applyLocalViewOperations([hideIdsOperation('countries', draftHiddenCountryIds)], {
+        ...countryDraft.writeOptions(),
+        onApplied: () => {
+          const saved = countryListProbe(appStore.getSnapshot())
+          // A refused deletion leaves the editor open. Acknowledge its saved hide, while preserving external conflicts.
+          if (!sameDraftValue(saved, { order: baselineCountryOrder, hidden: expectedHidden })) return
+          countryDraft.keepMine()
+          setBaselineHiddenCountryIds(saved.hidden)
+        },
+      })
       // The second write follows the first one: on the revision of the data on the page now.
       await deleteHiddenLocalCountries(draftHiddenCountryIds)
       countryDraftSaved()
