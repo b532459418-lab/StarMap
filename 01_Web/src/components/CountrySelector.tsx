@@ -12,6 +12,7 @@ import { addLocalCountry, applyLocalViewOperations, deleteHiddenLocalCountries, 
 import { once, useDraft } from '../data/drafts'
 import { countryListProbe } from '../data/draftProbes'
 import { countryDraftOperations, hideIdsOperation, restoreHiddenOperation } from '../data/editorStateDelta'
+import { orderBySavedIds } from '../data/derive/editorState'
 import type { CountrySearchOption } from '../data/localEditorApi'
 import { useTravelAtlas } from '../data/travelAtlas'
 import type { City, CityId, Country, CountryId } from '../types/travel'
@@ -96,6 +97,7 @@ export function CountrySelector({
   // with the save or the exit; without a draft the list shows the data. Saves apply only the difference from the baseline (D1).
   const [draftCountryIds, setDraftCountryIds] = useState<CountryId[]>([])
   const [draftHiddenCountryIds, setDraftHiddenCountryIds] = useState<CountryId[]>([])
+  const draftHiddenCountrySet = useMemo(() => new Set(draftHiddenCountryIds), [draftHiddenCountryIds])
   // 性能续 P5: without local edits the draft follows new data (it starts again from them, no notice).
   const countryDraft = useDraft(countryListProbe, {
     local: { order: draftCountryIds, hidden: draftHiddenCountryIds },
@@ -114,7 +116,9 @@ export function CountrySelector({
   const countriesById = new Map(countries.map((country) => [country.id, country]))
   const browseCountryIds = browse?.countryIds === undefined ? undefined : new Set(browse.countryIds)
   const browseCityIds = browse?.cityIds === undefined ? undefined : new Set(browse.cityIds)
-  const shownCountryIds = isEditingCountries ? draftCountryIds : defaultCountryIds
+  const shownCountryIds = isEditingCountries
+    ? draftCountryIds.filter((id) => !draftHiddenCountrySet.has(id))
+    : defaultCountryIds
   const displayCountries = shownCountryIds.map((id) => countriesById.get(id))
     .filter((country) => country !== undefined && (isEditingCountries || browseCountryIds === undefined || browseCountryIds.has(country.id)))
   const countryListRef = useFlipLayout<HTMLDivElement>(shownCountryIds.join('|'))
@@ -125,11 +129,17 @@ export function CountrySelector({
   }, [countries])
 
   const startCountryDraft = () => {
-    countryDraft.begin({ order: defaultCountryIds, hidden: travelAtlasEditorState.hiddenCountryIds })
-    setDraftCountryIds(defaultCountryIds)
-    setDraftHiddenCountryIds(travelAtlasEditorState.hiddenCountryIds)
-    setBaselineCountryOrder(travelAtlasEditorState.countryOrder)
-    setBaselineHiddenCountryIds(travelAtlasEditorState.hiddenCountryIds)
+    const { countryOrder: savedOrder, hiddenCountryIds: hidden } = travelAtlasEditorState
+    const hiddenIds = new Set(hidden)
+    // Keep hidden countries in the saved order so restoration brings back their original positions.
+    const hiddenSlots = savedOrder.filter((id) => hiddenIds.has(id))
+    const order = orderBySavedIds([...defaultCountryIds, ...hiddenSlots].map((id) => ({ id })), savedOrder)
+      .map(({ id }) => id)
+    countryDraft.begin({ order, hidden })
+    setDraftCountryIds(order)
+    setDraftHiddenCountryIds(hidden)
+    setBaselineCountryOrder(savedOrder)
+    setBaselineHiddenCountryIds(hidden)
   }
   const closeAddCountry = () => {
     setShowAddCountry(false)
@@ -248,22 +258,23 @@ export function CountrySelector({
     const beforeId = beforeRow?.dataset.countrySortId
 
     setDraftCountryIds((current) => {
-      const next = current.filter((id) => id !== countryId)
+      const visible = current.filter((id) => !draftHiddenCountrySet.has(id))
+      const next = visible.filter((id) => id !== countryId)
       const targetIndex = beforeId ? next.indexOf(beforeId) : next.length
       next.splice(targetIndex < 0 ? next.length : targetIndex, 0, countryId)
-      return next.every((id, index) => id === current[index]) ? current : next
+      if (next.every((id, index) => id === visible[index])) return current
+      let visibleIndex = 0
+      return current.map((id) => draftHiddenCountrySet.has(id) ? id : next[visibleIndex++])
     })
-  }, [countryListRef])
+  }, [countryListRef, draftHiddenCountrySet])
 
   const moveCountryByStep = (countryId: CountryId, step: -1 | 1) => {
     setDraftCountryIds((current) => {
-      const currentIndex = current.indexOf(countryId)
-      const nextIndex = Math.max(0, Math.min(current.length - 1, currentIndex + step))
-      if (currentIndex < 0 || currentIndex === nextIndex) return current
-      const next = [...current]
-      next.splice(currentIndex, 1)
-      next.splice(nextIndex, 0, countryId)
-      return next
+      const visible = current.filter((id) => !draftHiddenCountrySet.has(id))
+      const currentIndex = visible.indexOf(countryId)
+      const neighborId = visible[currentIndex + step]
+      if (currentIndex < 0 || neighborId === undefined) return current
+      return current.map((id) => id === countryId ? neighborId : id === neighborId ? countryId : id)
     })
   }
 
@@ -311,7 +322,6 @@ export function CountrySelector({
     setDragPointer,
     isDragPointer,
     setDraggedCountryId,
-    setDraftCountryIds,
     setDraftHiddenCountryIds,
     moveCountryAtPointer: moveCountryAtPointerStable,
     moveCountryByStep: moveCountryByStepStable,
@@ -677,7 +687,6 @@ type CountryRowActions = {
   setDragPointer: (pointerId: number | undefined) => void
   isDragPointer: (pointerId: number) => boolean
   setDraggedCountryId: Dispatch<SetStateAction<CountryId | undefined>>
-  setDraftCountryIds: Dispatch<SetStateAction<CountryId[]>>
   setDraftHiddenCountryIds: Dispatch<SetStateAction<CountryId[]>>
   moveCountryAtPointer: (countryId: CountryId, clientY: number) => void
   moveCountryByStep: (countryId: CountryId, step: -1 | 1) => void
@@ -778,7 +787,6 @@ function CountryRowTools({ country, actions }: { country: Country; actions: Coun
             title={t('editor:hideUndo')}
             onClick={() => {
               if (!window.confirm(t('editor:hideConfirm', { name: name(country) }))) return
-              actions.setDraftCountryIds((current) => current.filter((id) => id !== country.id))
               actions.setDraftHiddenCountryIds((current) => [...new Set([...current, country.id])])
             }}
           >
