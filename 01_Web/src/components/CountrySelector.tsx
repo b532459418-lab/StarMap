@@ -209,8 +209,17 @@ export function CountrySelector({
     if (!confirmed) return
     setIsSaving(true)
     setEditorNotice({ key: 'editor:deletingCountries' })
+    const expectedHidden = [...new Set([...baselineHiddenCountryIds, ...draftHiddenCountryIds])]
     try {
-      await applyLocalViewOperations([hideIdsOperation('countries', draftHiddenCountryIds)], countryDraft.writeOptions())
+      await applyLocalViewOperations([hideIdsOperation('countries', draftHiddenCountryIds)], {
+        ...countryDraft.writeOptions(),
+        onApplied: () => {
+          // A refused deletion leaves the editor open. Acknowledge its saved hide, while preserving external conflicts.
+          if (countryDraft.acknowledgeSave({ order: baselineCountryOrder, hidden: expectedHidden })) {
+            setBaselineHiddenCountryIds(expectedHidden)
+          }
+        },
+      })
       // The second write follows the first one: on the revision of the data on the page now.
       await deleteHiddenLocalCountries(draftHiddenCountryIds)
       countryDraftSaved()

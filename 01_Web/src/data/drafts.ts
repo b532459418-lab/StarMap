@@ -52,6 +52,8 @@ export interface Draft<V> {
   end(): void
   /** Keep the draft: the data on the page now become its base (its save writes its own fields over them). */
   keepMine(): void
+  /** Advance the draft after its own save only if the current value matches that save. */
+  acknowledgeSave(expected: V): boolean
   /** The options of the draft's writes: its base revision, and whether its record changed meanwhile. */
   writeOptions(): EditorWriteOptions
 }
@@ -102,9 +104,12 @@ export function useDraft<V>(probe: DraftProbe<V>, { open = false, local, onFollo
     const now = appStore.getSnapshot()
     setState({ baseRevision: now.revision, baseValue: probe(now), localAtStart })
   }, [probe])
-  const keep = useCallback(() => {
+  const keep = useCallback((expected?: { value: V }) => {
     const now = appStore.getSnapshot()
-    setState((last) => ({ baseRevision: now.revision, baseValue: probe(now), localAtStart: last?.localAtStart }))
+    const baseValue = probe(now)
+    if (expected && !sameDraftValue(baseValue, expected.value)) return false
+    setState((last) => ({ baseRevision: now.revision, baseValue, localAtStart: last?.localAtStart }))
+    return true
   }, [probe])
   const end = useCallback(() => setState(undefined), [])
   const current = useMemo(() => (currentJson === GONE || currentJson === NO_DRAFT ? undefined : JSON.parse(currentJson) as V), [currentJson])
@@ -124,7 +129,8 @@ export function useDraft<V>(probe: DraftProbe<V>, { open = false, local, onFollo
     ...(state ? { baseRevision: state.baseRevision, baseValue: state.baseValue, current, status } : {}),
     begin: start,
     end,
-    keepMine: keep,
+    keepMine: () => { keep() },
+    acknowledgeSave: (expected) => keep({ value: expected }),
     writeOptions: () => (state
       ? { baseRevision: state.baseRevision, changedMeanwhile: () => !sameDraftValue(probe(appStore.getSnapshot()), state.baseValue) }
       : {}),
