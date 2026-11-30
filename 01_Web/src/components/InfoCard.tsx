@@ -13,6 +13,7 @@ import { cityListProbe, photoListProbe } from '../data/draftProbes'
 import { placeChoiceKey, placeChoiceStateOf, type PlaceChoiceState } from '../data/placeChoice.ts'
 import { journeyChoiceInput, journeyChoiceKey, journeyChoiceStateOf, type JourneyChoiceState } from '../data/journeyChoice.ts'
 import { cityDraftOperations, hideIdsOperation, photoDraftOperations, restoreHiddenOperation } from '../data/editorStateDelta'
+import { orderBySavedIds } from '../data/derive/editorState'
 import type { CitySearchOption } from '../data/localEditorApi'
 import { useTravelAtlas } from '../data/travelAtlas'
 import type { CityId, Country, CountryId, SelectionMode, TravelMapRecord } from '../types/travel'
@@ -141,8 +142,9 @@ export function InfoCard({ mode, selectedCountryId, selectedCityId, matchingTrav
   const [journeyChoice, setJourneyChoice] = useState<JourneyChoiceState>()
   const cityByDraftId = new Map(memoryCities.map((item) => [item.id, item]))
   const photoByDraftId = new Map(cityPhotos.map((item) => [item.id, item]))
+  const draftHiddenCitySet = new Set(draftHiddenCityIds)
   const displayedMemoryCities = cityEditing
-    ? draftCityIds.map((id) => cityByDraftId.get(id)).filter(Boolean)
+    ? draftCityIds.filter((id) => !draftHiddenCitySet.has(id)).map((id) => cityByDraftId.get(id)).filter(Boolean)
     : browseMemoryCities
   const displayedCityPhotos = photoEditing
     ? draftPhotoIds.map((id) => photoByDraftId.get(id)).filter(Boolean)
@@ -167,11 +169,17 @@ export function InfoCard({ mode, selectedCountryId, selectedCityId, matchingTrav
 
   /** The city draft from the data on the page now (start, or undo). */
   const startCityDraft = () => {
-    cityDraft.begin({ order: memoryCities.map((item) => item.id), hidden: travelAtlasEditorState.hiddenCityIds })
-    setDraftCityIds(memoryCities.map((item) => item.id))
-    setDraftHiddenCityIds(travelAtlasEditorState.hiddenCityIds)
-    setBaselineCityOrder(country ? travelAtlasEditorState.cityOrderByCountry[country.id] ?? [] : [])
-    setBaselineHiddenCityIds(travelAtlasEditorState.hiddenCityIds)
+    const savedOrder = country ? travelAtlasEditorState.cityOrderByCountry[country.id] ?? [] : []
+    const hidden = travelAtlasEditorState.hiddenCityIds
+    const hiddenIds = new Set(hidden)
+    // Keep the saved slots for hidden cities even though their cards are absent.
+    const hiddenSlots = savedOrder.filter((id) => hiddenIds.has(id)).map((id) => ({ id }))
+    const order = orderBySavedIds([...memoryCities, ...hiddenSlots], savedOrder).map(({ id }) => id)
+    cityDraft.begin({ order, hidden })
+    setDraftCityIds(order)
+    setDraftHiddenCityIds(hidden)
+    setBaselineCityOrder(savedOrder)
+    setBaselineHiddenCityIds(hidden)
   }
   const resetAddCity = () => {
     setShowAddCity(false)
@@ -891,7 +899,6 @@ export function InfoCard({ mode, selectedCountryId, selectedCityId, matchingTrav
                 // Mouse and keyboard both ask first on the hide tool below.
                 const hideCity = () => {
                   if (!window.confirm(t('editor:hideConfirm', { name: name(memoryCity) }))) return
-                  setDraftCityIds((current) => current.filter((id) => id !== memoryCity.id))
                   setDraftHiddenCityIds((current) => [...new Set([...current, memoryCity.id])])
                 }
 

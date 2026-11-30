@@ -1585,6 +1585,7 @@ button {
 }
 
 .cesium-lab-page .memory-city-card {
+  position: relative;
   border-radius: 7px;
 }
 
