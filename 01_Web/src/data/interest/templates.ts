@@ -110,6 +110,7 @@ export type RowVersion = { id: string; revision: number }
 export type InterestWrite =
   | { op: 'add'; kind: InterestKind; layerId: string; object: InterestInput; activity: ActivityInput }
   | { op: 'edit-object'; object: InterestInput; entity: RowVersion }
+  | { op: 'apply-reimport'; entity: RowVersion; externalKey: string; title?: string; details: Record<string, string> }
   | { op: 'save-filming-location'; entity: RowVersion; placeId: string; relation?: RowVersion }
   | { op: 'add-activity'; layerId: string; entity: RowVersion; activity: ActivityInput }
   | { op: 'edit-activity'; entry: RowVersion; activity: ActivityInput }

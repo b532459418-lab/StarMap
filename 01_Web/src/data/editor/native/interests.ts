@@ -220,6 +220,19 @@ function planWrite(reader: OfficialReader, value: unknown, ctx: NativeWriteConte
       batch.update('entities', existing, { ...existing, title: names(required(row.title, 'title')), fields })
       return finish({ id: existing.id })
     }
+    case 'apply-reimport': {
+      const existing = current(request.entity, entity)
+      const kind = kindFor(existing)
+      if (typeof request.externalKey !== 'string' || !/^wikidata:Q[1-9]\d{0,14}$/.test(request.externalKey)
+        || existing.fields.externalKey !== request.externalKey) return invalid('source')
+      const details = input(request.details, 'details')
+      if (Object.hasOwn(details, 'sourceUrl')) return invalid('sourceUrl')
+      const selected = objectFields({ details }, kind)
+      const title = request.title === undefined ? existing.title : names(required(request.title, 'title'))
+      if (!Object.keys(selected).length && title === existing.title) return finish({ id: existing.id })
+      batch.update('entities', existing, { ...existing, title, fields: { ...existing.fields, ...selected } })
+      return finish({ id: existing.id })
+    }
     case 'save-filming-location': {
       const film = current(request.entity, entity)
       if (film.typeId !== interestTypeId('movie')) return invalid('entity')

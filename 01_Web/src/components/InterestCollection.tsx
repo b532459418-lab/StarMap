@@ -20,6 +20,7 @@ type Draft =
   | { mode: 'object'; kind: InterestKind; entity: StoreEntity }
   | { mode: 'activity'; kind: InterestKind; entity: StoreEntity; layerId: string; record?: InterestRecord }
 type FilmingDraft = { mode: 'filming'; entity: StoreEntity; relation?: StoreRelation }
+type Reimport = { entityId: string; externalKey: string; candidate: InterestInput }
 type FilmingLink = { relation: StoreRelation; placeName: string }
 type Blocker = { id: string; table: string; field: string; title?: string; date?: string }
 
@@ -101,8 +102,58 @@ function ActivityFields({ draft, places, tr }: { draft: Extract<Draft, { mode: '
   </fieldset>
 }
 
-function InterestEditor({ draft, places, layers, tr, busy, setDraft, onSave, onCancel }: {
-  draft: Draft; places: Data['places']; layers: Data['layers']; tr: Translate; busy: boolean
+function reimportDifferences(entity: StoreEntity, kind: InterestKind, candidate: InterestInput, tr: Translate) {
+  const fields = recordFields(kind).filter(({ key }) => key !== 'sourceUrl').map(({ key, label }) => ({
+    key, label: tr(label.zh, label.en), current: fieldText(entity, key), incoming: candidate.details[key]?.trim(),
+  }))
+  return [{ key: 'title', label: tr('名称', 'Name'), current: seenTitle(entity, tr), incoming: candidate.title.trim() }, ...fields]
+    .filter(({ incoming, current }) => incoming && incoming !== current)
+}
+
+function ReimportReview({ entity, kind, review, tr, busy, onSave, onCancel }: {
+  entity?: StoreEntity; kind: InterestKind; review: Reimport; tr: Translate; busy: boolean
+  onSave: (request: InterestWrite) => void; onCancel: () => void
+}) {
+  const fields = entity ? reimportDifferences(entity, kind, review.candidate, tr) : []
+  const title = tr('核对重导差异', 'Review import changes')
+  return <section className="interest-editor" aria-label={title}>
+    <h3>{title}{entity && ' · ' + seenTitle(entity, tr)}</h3>
+    {entity && fields.length > 0
+      ? <p>{tr('勾选要采用的来源值。其余资料和个人记录保留。', 'Select the source values to use. Your other details and personal records are kept.')}</p>
+      : <p>{entity ? tr('没有待更新的字段。', 'No fields to update.') : tr('原收藏已变更，请重新打开导入。', 'The original collection entry changed. Reopen the import.')}</p>}
+    <form key={entity?.revision} onSubmit={(event) => {
+      event.preventDefault()
+      if (!entity) return
+      const selected = new FormData(event.currentTarget)
+      const details = Object.fromEntries(fields.flatMap(({ key, incoming }) => (
+        key !== 'title' && incoming && selected.has(key) ? [[key, incoming]] : []
+      )))
+      onSave({
+        op: 'apply-reimport', entity: version(entity), externalKey: review.externalKey, details,
+        ...(selected.has('title') ? { title: review.candidate.title } : {}),
+      })
+    }}>
+      {fields.length > 0 && <fieldset disabled={busy}>
+        <legend>{tr('Wikidata 来源值', 'Wikidata source values')}</legend>
+        {fields.map(({ key, label, current, incoming }) => <label key={key} className="interest-import-difference">
+          <input type="checkbox" name={key} aria-label={tr('采用来源值 · ', 'Use source value · ') + label} />
+          <span>
+            <strong>{label}</strong>
+            <span>{tr('现有值：', 'Current: ')}{current || tr('未填写', 'Empty')}</span>
+            <span>{tr('来源值：', 'Source: ')}{incoming}</span>
+          </span>
+        </label>)}
+      </fieldset>}
+      <div className="interest-actions">
+        {fields.length > 0 && <button type="submit" className="interest-primary" disabled={busy}>{tr('确认更新', 'Apply changes')}</button>}
+        <button type="button" disabled={busy} onClick={onCancel}>{tr('取消', 'Cancel')}</button>
+      </div>
+    </form>
+  </section>
+}
+
+function InterestEditor({ draft, places, layers, records, tr, busy, setDraft, onSave, onCancel }: {
+  draft: Draft; places: Data['places']; layers: Data['layers']; records: Data['records']; tr: Translate; busy: boolean
   setDraft: (draft: Draft) => void; onSave: (request: InterestWrite) => void; onCancel: () => void
 }) {
   const [link, setLink] = useState('')
@@ -110,8 +161,21 @@ function InterestEditor({ draft, places, layers, tr, busy, setDraft, onSave, onC
   const [previewMessage, setPreviewMessage] = useState('')
   const [fromLink, setFromLink] = useState(false)
   const [formKey, setFormKey] = useState(0)
+  const [review, setReview] = useState<Reimport>()
+  const editorForm = useRef<HTMLFormElement>(null)
   const running = useRef<AbortController | undefined>(undefined)
   const config = interestTemplates[draft.kind]
+  const showPreviewFailure = (message: string) => {
+    setPreviewMessage(message)
+    const source = editorForm.current?.elements.namedItem('sourceUrl')
+    if (!(source instanceof HTMLInputElement) || source.readOnly || source.value.trim()) return
+    try {
+      const url = new URL(link.trim())
+      if (url.protocol === 'https:' && !url.username && !url.password && url.href.length <= source.maxLength) {
+        source.value = url.href
+      }
+    } catch { /* Keep invalid input in the link box for correction. */ }
+  }
   const preview = async () => {
     if (draft.mode !== 'add' || previewing || !link.trim()) return
     const controller = new AbortController()
@@ -121,15 +185,26 @@ function InterestEditor({ draft, places, layers, tr, busy, setDraft, onSave, onC
     const timeout = window.setTimeout(() => controller.abort(), 10000)
     try {
       const candidate = await readWikidataInterest(link.trim(), draft.kind, tr('zh', 'en') === 'zh', controller.signal)
+      if (running.current !== controller) return
       if (candidate) {
+        const externalKey = candidate.imported?.key
+        if (externalKey) {
+          const existing = records.find(({ entity, kind, layer }) => (
+            kind === draft.kind && layer.id === draft.layerId && entity.fields.externalKey === externalKey
+          ))
+          if (existing && reimportDifferences(existing.entity, draft.kind, candidate, tr).length > 0) {
+            setReview({ entityId: existing.entity.id, externalKey, candidate })
+            return
+          }
+        }
         setDraft({ ...draft, object: candidate })
         setFormKey((key) => key + 1)
         setPreviewMessage(tr('已预填 Wikidata 资料，请核对后保存。', 'Wikidata fields are ready to review before saving.'))
       } else {
-        setPreviewMessage(tr('此链接或条目类型暂未支持。可以手动填写资料及来源链接。', 'This link or item type is unsupported. Enter its details and source URL manually.'))
+        showPreviewFailure(tr('此链接或条目类型暂未支持。可以手动填写资料及来源链接。', 'This link or item type is unsupported. Enter its details and source URL manually.'))
       }
     } catch {
-      if (running.current === controller) setPreviewMessage(tr('读取来源失败，可以重试或手动填写。', 'The source could not be read. Retry or enter the details manually.'))
+      if (running.current === controller) showPreviewFailure(tr('读取来源失败，可以重试或手动填写。', 'The source could not be read. Retry or enter the details manually.'))
     } finally {
       window.clearTimeout(timeout)
       if (running.current === controller) {
@@ -171,6 +246,10 @@ function InterestEditor({ draft, places, layers, tr, busy, setDraft, onSave, onC
       })
     }
   }
+  if (review && draft.mode === 'add') {
+    const current = records.find(({ entity, layer }) => entity.id === review.entityId && layer.id === draft.layerId)?.entity
+    return <ReimportReview entity={current} kind={draft.kind} review={review} tr={tr} busy={busy} onSave={onSave} onCancel={onCancel} />
+  }
   return <section className="interest-editor" aria-label={tr('兴趣编辑', 'Edit interest')}>
     <h3>{draft.mode === 'add' ? tr('新增兴趣', 'Add interest')
       : draft.mode === 'object' ? tr('编辑对象资料', 'Edit details')
@@ -202,7 +281,7 @@ function InterestEditor({ draft, places, layers, tr, busy, setDraft, onSave, onC
         {previewMessage && <p role="status">{previewMessage}</p>}
       </div>}
     </>}
-    <form onSubmit={submit}>
+    <form ref={editorForm} onSubmit={submit}>
       {draft.mode !== 'activity' && <ObjectFields key={formKey} draft={draft} places={places} tr={tr} />}
       {draft.mode !== 'object' && <ActivityFields key={draft.kind} draft={draft} places={places} tr={tr} />}
       <div className="interest-actions">
@@ -575,7 +654,7 @@ export function InterestCollection({ filters, onFilters, onMap, selection }: {
       <div ref={editor}>{draft?.mode === 'filming' ? <FilmingLocationEditor key={draftKey}
         draft={draft} places={locationOptions} tr={tr} busy={busy} onSave={(input) => void saveDraft(input)}
         onCancel={() => setDraft(undefined)} /> : draft && <InterestEditor key={draftKey} draft={draft} places={locationOptions} layers={data.layers} tr={tr}
-        busy={busy} setDraft={setDraft} onSave={(input) => void saveDraft(input)} onCancel={() => setDraft(undefined)} />}</div>
+        records={data.records} busy={busy} setDraft={setDraft} onSave={(input) => void saveDraft(input)} onCancel={() => setDraft(undefined)} />}</div>
       <section aria-label={selectedPlace ? tr('地点查询结果', 'Place results') : tr('个人记录', 'Interest records')}>
         {selectedPlace && <h3 className="interest-results-title">{tr('地点查询结果', 'Place results')} · {seenTitle(selectedPlace, tr)}</h3>}
         <div className={list ? 'interest-list' : 'interest-grid'}>
