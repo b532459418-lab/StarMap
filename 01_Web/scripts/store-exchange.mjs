@@ -16,9 +16,10 @@ import { emptyLibraryCommands } from './store-init.mjs'
 import { assetSourcesOf, directoryOf, pathKeyOf, validMediaBlock } from './store-media-registry.mjs'
 import { uuidv7 } from '../src/data/canonical/uuidv7.ts'
 import { OFFICIAL_POLICY } from '../src/data/store/officialDefinitions.ts'
+import { planOfficialExchange } from '../src/data/store/officialExchange.ts'
 import { PUBLIC_EXTENSION_KEYS, PUBLIC_ASSET_ATTRIBUTES_REMOVED } from '../src/data/store/publicReadModel.ts'
 import { emptyFormalState, FORMAL_TABLES, readFormalState } from '../src/worldgraph/store/formal.ts'
-import { EXCHANGE_FORMAT, EXCHANGE_VERSION, planExchange, selectExchangeGraph } from '../src/worldgraph/store/exchange.ts'
+import { EXCHANGE_FORMAT, EXCHANGE_VERSION, selectExchangeGraph } from '../src/worldgraph/store/exchange.ts'
 import { jsonKey, opaqueId, reject, shape } from '../src/worldgraph/store/primitives.ts'
 import { applyChangeSet, planCommands } from '../src/worldgraph/store/planner.ts'
 import { memoryReader } from '../src/worldgraph/store/reader.ts'
@@ -264,8 +265,8 @@ export async function importExchange(privatePaths, { from, apply = false } = {})
     const target = targetState(privatePaths, now)
     const pending = new Set(target.registry?.pendingFileOps.filter(op => op.kind === 'delete-generated').map(op => op.target))
     if (incoming.block.files.some(file => pending.has(directoryOf(file.sha256)))) reject('E_EXCHANGE_MEDIA_PENDING', 'media')
-    const plan = planExchange(target.graph, incoming.graph, OFFICIAL_POLICY)
-    const result = { scope: incoming.scope.kind, added: plan.upserts.length, unchanged: plan.unchanged,
+    const plan = planOfficialExchange(target.graph, incoming.graph, OFFICIAL_POLICY, incoming.scope)
+    const result = { scope: incoming.scope.kind, added: plan.added, unchanged: plan.unchanged,
       tombstones: plan.tombstones.length, photosAndVariants: incoming.files.length, revision: plan.nextRevision }
     const created = [], directories = []
     let handle
@@ -281,7 +282,7 @@ export async function importExchange(privatePaths, { from, apply = false } = {})
       }
       if (!apply) return { ...result, applied: false }
       const requestId = uuidv7()
-      const exchange = { graph: incoming.graph, media: incoming.block, requestId, baseRevision: plan.baseRevision }
+      const exchange = { graph: incoming.graph, scope: incoming.scope, media: incoming.block, requestId, baseRevision: plan.baseRevision }
       const store = storeFileOf(privatePaths)
       if (target.exists) {
         handle = openStore(store, { privatePaths, policy: OFFICIAL_POLICY })
