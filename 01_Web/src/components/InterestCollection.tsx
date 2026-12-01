@@ -162,8 +162,20 @@ function InterestEditor({ draft, places, layers, records, tr, busy, setDraft, on
   const [fromLink, setFromLink] = useState(false)
   const [formKey, setFormKey] = useState(0)
   const [review, setReview] = useState<Reimport>()
+  const editorForm = useRef<HTMLFormElement>(null)
   const running = useRef<AbortController | undefined>(undefined)
   const config = interestTemplates[draft.kind]
+  const showPreviewFailure = (message: string) => {
+    setPreviewMessage(message)
+    const source = editorForm.current?.elements.namedItem('sourceUrl')
+    if (!(source instanceof HTMLInputElement) || source.readOnly || source.value.trim()) return
+    try {
+      const url = new URL(link.trim())
+      if (url.protocol === 'https:' && !url.username && !url.password && url.href.length <= source.maxLength) {
+        source.value = url.href
+      }
+    } catch { /* Keep invalid input in the link box for correction. */ }
+  }
   const preview = async () => {
     if (draft.mode !== 'add' || previewing || !link.trim()) return
     const controller = new AbortController()
@@ -189,10 +201,10 @@ function InterestEditor({ draft, places, layers, records, tr, busy, setDraft, on
         setFormKey((key) => key + 1)
         setPreviewMessage(tr('已预填 Wikidata 资料，请核对后保存。', 'Wikidata fields are ready to review before saving.'))
       } else {
-        setPreviewMessage(tr('此链接或条目类型暂未支持。可以手动填写资料及来源链接。', 'This link or item type is unsupported. Enter its details and source URL manually.'))
+        showPreviewFailure(tr('此链接或条目类型暂未支持。可以手动填写资料及来源链接。', 'This link or item type is unsupported. Enter its details and source URL manually.'))
       }
     } catch {
-      if (running.current === controller) setPreviewMessage(tr('读取来源失败，可以重试或手动填写。', 'The source could not be read. Retry or enter the details manually.'))
+      if (running.current === controller) showPreviewFailure(tr('读取来源失败，可以重试或手动填写。', 'The source could not be read. Retry or enter the details manually.'))
     } finally {
       window.clearTimeout(timeout)
       if (running.current === controller) {
@@ -269,7 +281,7 @@ function InterestEditor({ draft, places, layers, records, tr, busy, setDraft, on
         {previewMessage && <p role="status">{previewMessage}</p>}
       </div>}
     </>}
-    <form onSubmit={submit}>
+    <form ref={editorForm} onSubmit={submit}>
       {draft.mode !== 'activity' && <ObjectFields key={formKey} draft={draft} places={places} tr={tr} />}
       {draft.mode !== 'object' && <ActivityFields key={draft.kind} draft={draft} places={places} tr={tr} />}
       <div className="interest-actions">
