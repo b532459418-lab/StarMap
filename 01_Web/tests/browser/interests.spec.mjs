@@ -17,6 +17,83 @@ const sampleEntities = {
 
 test.beforeEach(async () => { await createBrowserFixture(process.env.STARMAP_BROWSER_TEST_ROOT) })
 
+test('Wikidata reimport keeps unselected fields and the existing visit', async ({ page }) => {
+  const context = page.context()
+  const id = 'Q2263744'
+  const restaurant = sampleEntities[id]
+  let sourceAddress = 'Original address'
+  let sourceDescription = 'Original description'
+  await context.route('https://www.wikidata.org/w/api.php?**', (route) => route.fulfill({
+    headers: { 'Access-Control-Allow-Origin': '*' },
+    json: { entities: { [id]: {
+      ...restaurant, descriptions: { en: { value: sourceDescription } },
+      claims: { ...restaurant.claims, P6375: [claim({ text: sourceAddress })] },
+    } } },
+  }))
+  await openMap(page)
+  await openCollection(page)
+  await page.getByRole('button', { name: 'Interests', exact: true }).click()
+  const preview = async () => {
+    await page.getByRole('button', { name: 'Add interest', exact: true }).click()
+    const editor = page.getByRole('region', { name: 'Edit interest', exact: true })
+    await editor.getByRole('combobox', { name: 'Template', exact: true }).selectOption('food')
+    await editor.getByRole('button', { name: 'Fill from a link', exact: true }).click()
+    await editor.getByLabel('Wikidata URL').fill('https://www.wikidata.org/wiki/' + id)
+    await editor.getByRole('button', { name: 'Preview import', exact: true }).click()
+    return editor
+  }
+  const save = async (button) => {
+    const pending = page.waitForResponse((response) => response.url().endsWith('/__travelatlas/editor/interests')
+      && response.request().method() === 'POST')
+    await button.click()
+    const response = await pending
+    const body = await response.json()
+    expect(response.ok(), JSON.stringify(body)).toBe(true)
+    return body
+  }
+  const editor = await preview()
+  await expect(editor.getByLabel('Address', { exact: true })).toHaveValue(sourceAddress)
+  await editor.getByLabel('Opening hours', { exact: true }).fill('My original hours')
+  await editor.getByRole('combobox', { name: 'Status', exact: true }).selectOption('done')
+  await editor.getByLabel('Visit date', { exact: true }).fill('2026-11-08')
+  await editor.getByLabel('My rating (0–5)').fill('4.5')
+  await editor.getByLabel('My notes').fill('My original visit notes')
+  const created = await save(editor.getByRole('button', { name: 'Save', exact: true }))
+  await expect(editor).toHaveCount(0)
+
+  sourceAddress = 'Updated source address'
+  sourceDescription = 'Updated source description'
+  await preview()
+  const review = page.getByRole('region', { name: 'Review import changes', exact: true })
+  const address = review.getByRole('checkbox', { name: 'Use source value · Address', exact: true })
+  const description = review.getByRole('checkbox', { name: 'Use source value · Description', exact: true })
+  await expect(review.getByRole('checkbox')).toHaveCount(2)
+  await expect(review.getByText('Current: Original description', { exact: true })).toBeVisible()
+  await expect(review.getByText('Source: Updated source address', { exact: true })).toBeVisible()
+  await expect(address).not.toBeChecked()
+  await expect(description).not.toBeChecked()
+  await address.check()
+  const updated = await save(review.getByRole('button', { name: 'Apply changes', exact: true }))
+  expect(updated.id).toBe(created.entityId)
+  await expect(review).toHaveCount(0)
+
+  await page.close()
+  const reopened = await context.newPage()
+  await openMap(reopened)
+  await openCollection(reopened)
+  await reopened.getByRole('button', { name: 'Interests', exact: true }).click()
+  await expect(reopened.locator('.interest-card')).toHaveCount(1)
+  const card = reopened.locator('#interest-' + created.id)
+  await expect(card).toContainText('2026-11-08')
+  await expect(card).toContainText('4.5 / 5')
+  await expect(card).toContainText('My original visit notes')
+  await card.getByText('Details and source', { exact: true }).click()
+  await expect(card.getByText(sourceAddress, { exact: true })).toBeVisible()
+  await expect(card.getByText('Original description', { exact: true })).toBeVisible()
+  await expect(card.getByText('My original hours', { exact: true })).toBeVisible()
+  await expect(card.getByText(sourceDescription, { exact: true })).toHaveCount(0)
+})
+
 async function addFilmWithFilmingLocation(page, filmName, placeName) {
   await page.getByRole('button', { name: 'Add interest', exact: true }).click()
   const editor = page.getByRole('region', { name: 'Edit interest', exact: true })

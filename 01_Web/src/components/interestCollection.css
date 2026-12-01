@@ -38,6 +38,11 @@
 .interest-coordinates { margin-top: .5rem; }
 .interest-preview { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .5rem; }
 .interest-preview p { grid-column: 1 / -1; }
+.interest-shell .interest-import-difference {
+  grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .6rem; padding: .4rem 0;
+}
+.interest-import-difference input[type="checkbox"] { width: 1rem; min-height: 1rem; margin-top: .15rem; }
+.interest-import-difference span { display: block; overflow-wrap: anywhere; }
 .interest-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: .8rem; }
 .interest-list { display: grid; gap: .55rem; }
 .interest-shell .interest-results-title { margin-block-end: .65rem; }
