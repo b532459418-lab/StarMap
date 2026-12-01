@@ -22,7 +22,7 @@ import {
   StoreHostError, closeQuietly, openConnection, pragmaValue, scratchConnection, sqliteDetail, storeErrorFrom, transactionState,
 } from './store-sqlite.mjs'
 import { FORMAL_TABLES, readFormalState as readFormalStateCore } from '../src/worldgraph/store/formal.ts'
-import { planExchange } from '../src/worldgraph/store/exchange.ts'
+import { planOfficialExchange } from '../src/data/store/officialExchange.ts'
 import { memoryReader, refKey, referencesOf } from '../src/worldgraph/store/reader.ts'
 import { planCommands } from '../src/worldgraph/store/planner.ts'
 import { readModelOf } from '../src/worldgraph/readModel/build.ts'
@@ -625,15 +625,15 @@ function applyRequest(db, request, digest, at, settings, phase) {
   return { receipt: deepFreeze(receipt), changes: deepFreeze(changes) }
 }
 
-function applyExchange(db, { graph, media, requestId, baseRevision }, settings, at) {
+function applyExchange(db, { graph, scope, media, requestId, baseRevision }, settings, at) {
   if (currentRevision(db) !== baseRevision) fail('E_STALE', { path: 'exchange.baseRevision' })
-  const changes = core(() => planExchange(formalStateValue(db), graph, settings.policy), 'not_committed')
+  const changes = core(() => planOfficialExchange(formalStateValue(db), graph, settings.policy, scope), 'not_committed')
   executeChangeSet(db, changes, () => {})
   const sql = writeStatements(db)
   if (changes.nextRevision !== baseRevision && sql.revision.run(changes.nextRevision, baseRevision).changes !== 1) inconsistent('store_meta')
   applyMediaBlock(db, validMediaBlock(media), { requestId, at })
   checkWrittenAssets(db, changes.upserts)
-  const result = { revision: changes.nextRevision, added: changes.upserts.length, unchanged: changes.unchanged, tombstones: changes.tombstones.length }
+  const result = { revision: changes.nextRevision, added: changes.added, unchanged: changes.unchanged, tombstones: changes.tombstones.length }
   if (result.revision !== baseRevision) sql.opLogAdd.run(requestId, at, 'store:import-exchange', 'store.exchange', JSON.stringify(result))
   return result
 }

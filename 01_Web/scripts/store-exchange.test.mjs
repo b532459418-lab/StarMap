@@ -10,7 +10,8 @@ import { storeFileOf } from './private-data-source.mjs'
 import { openReadOnly } from './store-backup.mjs'
 import { openStore } from './store-host.mjs'
 import { tempPrivateRoot } from './store-mode.fixture.mjs'
-import { OFFICIAL, OFFICIAL_POLICY } from '../src/data/store/officialDefinitions.ts'
+import { createBrowserFixture } from './browser-fixture.mjs'
+import { OFFICIAL, OFFICIAL_POLICY, V2_SOURCES } from '../src/data/store/officialDefinitions.ts'
 import { uuidv7 } from '../src/data/canonical/uuidv7.ts'
 import { readInterests } from '../src/data/interest/read.ts'
 import { defaultLayerId, interestEntityDefinition, interestKinds, interestLayerDefinition, interestLayerOrder } from '../src/data/interest/templates.ts'
@@ -106,6 +107,48 @@ test('personal round trip preserves three layers, their order, photos and typed 
   await writeFile(path.join(out, fixture.thumb), fixture.original)
   await assert.rejects(importExchange(second.paths, { from: out, apply: true }), { code: 'E_EXCHANGE_MEDIA_BYTES' })
   assert.deepEqual(await readFile(path.join(second.root, fixture.thumb)), fixture.thumbBytes)
+})
+
+test('a migrated V2 library fills the metadata placeholder only in empty whole-library targets', async (t) => {
+  const source = await tempPrivateRoot(t, 'starmap-v2-exchange-')
+  const initialized = await tempPrivateRoot(t, 'starmap-v2-exchange-')
+  const uninitialized = await tempPrivateRoot(t, 'starmap-v2-exchange-')
+  const occupied = await tempPrivateRoot(t, 'starmap-v2-exchange-')
+  const stateOf = async (paths) => {
+    const handle = openReadOnly(storeFileOf(paths))
+    try { return handle.readFormalState() } finally { await handle.close() }
+  }
+  const v2Source = (state) => state.sources.find(({ id }) => id === V2_SOURCES.import)
+
+  await createBrowserFixture(source.paths.root)
+  await createEmptyLibrary(initialized.paths)
+  await writeSample(occupied.paths)
+  const sourceState = await stateOf(source.paths)
+  const v2Metadata = v2Source(sourceState).extensions.v2
+  const untouched = await stateOf(initialized.paths)
+  const packagePath = path.join(source.directory, 'exchange')
+  await exportExchange(source.paths, { out: packagePath })
+
+  const preview = await importExchange(initialized.paths, { from: packagePath })
+  assert.equal(preview.applied, false)
+  assert.deepEqual(await stateOf(initialized.paths), untouched)
+  for (const target of [initialized, uninitialized]) {
+    const applied = await importExchange(target.paths, { from: packagePath, apply: true })
+    assert.equal(applied.added, preview.added)
+    const restored = await stateOf(target.paths)
+    assert.deepEqual(v2Source(restored).extensions.v2, v2Metadata)
+    assert.equal(v2Source(restored).revision, v2Source(untouched).revision + 1)
+    assert.deepEqual(restored.entries.map(({ id }) => id), sourceState.entries.map(({ id }) => id))
+    const replay = await importExchange(target.paths, { from: packagePath, apply: true })
+    assert.equal(replay.added, 0)
+    assert.equal(replay.revision, restored.revision)
+  }
+
+  const occupiedBefore = await stateOf(occupied.paths)
+  await assert.rejects(importExchange(occupied.paths, { from: packagePath, apply: true }), {
+    code: 'E_EXCHANGE_CONFLICT', message: /sources\.v2:import/,
+  })
+  assert.deepEqual(await stateOf(occupied.paths), occupiedBefore)
 })
 
 test('selected copy excludes unrelated layers and media and preserves a recipient edit on conflict', async (t) => {
