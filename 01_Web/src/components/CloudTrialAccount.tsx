@@ -116,9 +116,6 @@ export function CloudTrialAccountPage({ session, onSignOut }: { session: CloudTr
     }
   }
 
-  const status = !trial?.expiresAt ? 'appShell:cloudTrialNotStarted'
-    : trial.active ? 'appShell:cloudTrialActive' : 'appShell:cloudTrialExpired'
-
   return (
     <div className="atlas-journey-scroll selector-scrollbar h-full overflow-y-auto overscroll-contain">
       <section aria-labelledby="cloud-trial-account-title" className="mx-auto max-w-2xl px-5 pb-16 text-slate-100">
@@ -136,7 +133,10 @@ export function CloudTrialAccountPage({ session, onSignOut }: { session: CloudTr
             {!failed && !trial ? <p role="status">{t('appShell:cloudLoadingTrial')}</p> : null}
             {trial ? (
               <div role="status" className="grid gap-2">
-                <p className="font-medium">{t(status)}</p>
+                <p className="font-medium">
+                  {t(!trial.expiresAt ? 'appShell:cloudTrialNotStarted'
+                    : trial.active ? 'appShell:cloudTrialActive' : 'appShell:cloudTrialExpired')}
+                </p>
                 {trial.expiresAt ? (
                   <p className="text-sm text-slate-300">
                     {t('appShell:cloudTrialExpiry')}{' '}
