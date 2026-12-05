@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { interestTitle } from '../data/interest/read'
 import { OFFICIAL_POLICY } from '../data/store/officialDefinitions'
-import { confirmStructuredR15, readBoundStructuredR15, readStructuredR15, saveStructuredR15Note, type CloudTrialSession } from '../extensions/cloudTrialPreview'
+import { CloudNoteStaleError, confirmStructuredR15, readBoundStructuredR15, readStructuredR15, saveStructuredR15Note, type CloudTrialSession } from '../extensions/cloudTrialPreview'
 import { useUiLocale } from '../i18n/useUiLocale'
 import { EXCHANGE_FORMAT, EXCHANGE_VERSION } from '../worldgraph/store/exchange'
 import { readFormalState } from '../worldgraph/store/formal'
@@ -65,7 +65,7 @@ export function BoundStructuredCloudLibrary({ session, fallback }: { session: Cl
 export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
   session: CloudTrialSession; targetId: string; initialLibrary?: CloudLibrary
 }) {
-  const { locale } = useUiLocale()
+  const { locale, t } = useUiLocale()
   const zh = locale.startsWith('zh')
   const tr = (chinese: string, english: string) => zh ? chinese : english
   const ref = useRef<AbortController>(null)
@@ -139,10 +139,11 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
       const entity = entities.get(entry.entityId)
       const title = entity ? interestTitle(entity, zh) : entry.entityId
       const note = typeof entry.fields.note === 'string' ? entry.fields.note : ''
+      const conflict = editable && edit?.id === entry.id && library && edit.revision < library.revision
       return (
         <li key={entry.id} data-entry-id={entry.id} className="rounded-lg border border-slate-600 p-3">
           <p className="font-medium">{title}</p>
-          {note ? <p className="whitespace-pre-wrap">{note}</p> : null}
+          {note && !conflict ? <p className="whitespace-pre-wrap">{note}</p> : null}
           {editable && library && !edit ? (
             <button type="button" className={button} disabled={busy}
               onClick={() => setEdit({ id: entry.id, note, revision: library.revision })}>{tr('编辑云端备注', 'Edit Cloud note')}</button>
@@ -150,21 +151,38 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
           {edit?.id === entry.id && editable ? (
             <form className="mt-2 grid gap-2" onSubmit={event => {
               event.preventDefault()
+              if (conflict) return
               void run(async signal => {
-                const saved = await saveStructuredR15Note(session, targetId, edit.id, edit.revision, edit.note, signal)
-                setLibrary(readLibrary(saved))
-                setEdit(undefined)
-                setMessage({ text: tr('云端备注已保存。', 'Cloud note saved.') })
+                try {
+                  const saved = await saveStructuredR15Note(session, targetId, edit.id, edit.revision, edit.note, signal)
+                  setLibrary(readLibrary(saved))
+                  setEdit(undefined)
+                  setMessage({ text: tr('云端备注已保存。', 'Cloud note saved.') })
+                } catch (error) {
+                  if (!(error instanceof CloudNoteStaleError)) throw error
+                  const latest = readLibrary(await readStructuredR15(session, targetId, signal))
+                  if (latest.revision <= edit.revision || !latest.graph.entries.some(item => item.id === edit.id)) throw error
+                  if (!signal.aborted) setLibrary(latest)
+                }
               })
             }}>
-              <label className="grid gap-1">{tr('云端备注', 'Cloud note')}
+              {conflict ? (
+                <div className="grid gap-2 rounded-lg border border-amber-300/60 p-3">
+                  <p role="status">{tr('云端备注已更新，草稿已保留。', 'The cloud note changed. Your draft is still here.')}</p>
+                  <div role="group" aria-label={t('appShell:cloudMovieNoteCloudVersion')}>
+                    <p className="font-medium">{t('appShell:cloudMovieNoteCloudVersion')}</p>
+                    <p className="whitespace-pre-wrap break-words">{note || tr('（空备注）', '(Empty note)')}</p>
+                  </div>
+                </div>
+              ) : null}
+              <label className="grid gap-1">{conflict ? t('appShell:cloudMovieNoteLocalDraft') : tr('云端备注', 'Cloud note')}
                 <textarea className="rounded-lg border border-slate-500 bg-transparent p-2" disabled={busy}
                   maxLength={2000} value={edit.note} onChange={event => setEdit({ ...edit, note: event.target.value })} />
               </label>
               <div className="flex justify-end gap-2">
                 <button type="button" className={button} disabled={busy}
                   onClick={() => setEdit(undefined)}>{tr('取消编辑', 'Cancel edit')}</button>
-                <button type="submit" className={button} disabled={busy || edit.note === note}>{tr('保存云端备注', 'Save Cloud note')}</button>
+                <button type="submit" className={button} disabled={busy || conflict || edit.note === note}>{tr('保存云端备注', 'Save Cloud note')}</button>
               </div>
             </form>
           ) : null}
