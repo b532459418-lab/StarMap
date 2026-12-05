@@ -4,7 +4,7 @@ import { useUiLocale } from '../i18n/useUiLocale'
 import { useDialogFocus } from './useDialogFocus'
 import { CloudMovieNoteEditor } from './CloudMovieNoteEditor'
 import { DesktopCloudImportPreview } from './DesktopCloudImportPreview'
-import { StructuredCloudLibrary } from './StructuredCloudLibrary'
+import { BoundStructuredCloudLibrary, StructuredCloudLibrary } from './StructuredCloudLibrary'
 
 const desktopPreviewEnabled = import.meta.env.VITE_DESKTOP_LOCAL === '1' && import.meta.env.VITE_STARMAP_CLOUD_TEST_READ_ONLY === '1'
 
@@ -156,17 +156,21 @@ export function CloudTrialAccountPage({ session, onSignOut }: { session: CloudTr
             </button>
             {noteOpen ? <CloudMovieNoteEditor session={session} /> : null}
           </div>
-          {desktopPreviewEnabled && !cloudStructuredTarget ? (
-            <div className="mt-6 border-t border-slate-700 pt-5">
-              <button type="button" disabled={downloadStatus === 'busy'} onClick={() => void downloadR15()}
-                className="rounded-lg border border-slate-500 px-3 py-2 text-sm">
-                {t('appShell:cloudDownloadR15')}
-              </button>
-              {downloadStatus === 'failed' ? <p role="alert">{t('appShell:cloudDownloadR15Failed')}</p> : null}
-            </div>
-          ) : null}
           {cloudStructuredTarget ? <StructuredCloudLibrary session={session} targetId={cloudStructuredTarget} />
-            : desktopPreviewEnabled ? <DesktopCloudImportPreview session={session} /> : null}
+            : desktopPreviewEnabled ? (
+              <BoundStructuredCloudLibrary key={session.userId} session={session} fallback={
+                <>
+                  <div className="mt-6 border-t border-slate-700 pt-5">
+                    <button type="button" disabled={downloadStatus === 'busy'} onClick={() => void downloadR15()}
+                      className="rounded-lg border border-slate-500 px-3 py-2 text-sm">
+                      {t('appShell:cloudDownloadR15')}
+                    </button>
+                    {downloadStatus === 'failed' ? <p role="alert">{t('appShell:cloudDownloadR15Failed')}</p> : null}
+                  </div>
+                  <DesktopCloudImportPreview session={session} />
+                </>
+              } />
+            ) : null}
         </div>
       </section>
     </div>

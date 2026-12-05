@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { interestTitle } from '../data/interest/read'
 import { OFFICIAL_POLICY } from '../data/store/officialDefinitions'
-import { confirmStructuredR15, readStructuredR15, saveStructuredR15Note, type CloudTrialSession } from '../extensions/cloudTrialPreview'
+import { confirmStructuredR15, readBoundStructuredR15, readStructuredR15, saveStructuredR15Note, type CloudTrialSession } from '../extensions/cloudTrialPreview'
 import { useUiLocale } from '../i18n/useUiLocale'
 import { EXCHANGE_FORMAT, EXCHANGE_VERSION } from '../worldgraph/store/exchange'
 import { readFormalState } from '../worldgraph/store/formal'
@@ -30,7 +30,41 @@ function readLibrary(response: unknown) {
 
 const button = 'rounded-lg border border-slate-500 px-3 py-2 text-sm disabled:opacity-60'
 
-export function StructuredCloudLibrary({ session, targetId }: { session: CloudTrialSession; targetId: string }) {
+type CloudLibrary = ReturnType<typeof readLibrary>
+
+export function BoundStructuredCloudLibrary({ session, fallback }: { session: CloudTrialSession; fallback: ReactNode }) {
+  const { t } = useUiLocale()
+  const [binding, setBinding] = useState<{ targetId: string; library?: CloudLibrary } | null>()
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
+    void readBoundStructuredR15(session, signal).then(response => {
+      if (controller.signal.aborted) return
+      if (response === null) {
+        setBinding(null)
+        return
+      }
+      shape(response, ['libraryId', 'library'])
+      if (typeof response.libraryId !== 'string' || !response.libraryId) throw new Error('Expected a bound cloud library ID')
+      setBinding({ targetId: response.libraryId, library: response.library === null ? undefined : readLibrary(response.library) })
+    }).catch(() => {
+      if (!controller.signal.aborted) setFailed(true)
+    })
+    return () => controller.abort()
+  }, [session])
+
+  if (binding === null) return fallback
+  if (binding) return <StructuredCloudLibrary session={session} targetId={binding.targetId} initialLibrary={binding.library} />
+  return <p role={failed ? 'alert' : 'status'} className="mt-6">
+    {t(failed ? 'appShell:cloudOpenLibraryFailed' : 'appShell:cloudOpeningLibrary')}
+  </p>
+}
+
+export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
+  session: CloudTrialSession; targetId: string; initialLibrary?: CloudLibrary
+}) {
   const { locale } = useUiLocale()
   const zh = locale.startsWith('zh')
   const tr = (chinese: string, english: string) => zh ? chinese : english
@@ -38,7 +72,7 @@ export function StructuredCloudLibrary({ session, targetId }: { session: CloudTr
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ text: string; error?: true }>()
   const [preview, setPreview] = useState<ReturnType<typeof readBundle> & { operationId: string }>()
-  const [library, setLibrary] = useState<ReturnType<typeof readLibrary>>()
+  const [library, setLibrary] = useState(initialLibrary)
   const [edit, setEdit] = useState<{ id: string; note: string; revision: number }>()
   useEffect(() => () => ref.current?.abort(), [])
 

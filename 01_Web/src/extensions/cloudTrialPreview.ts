@@ -57,6 +57,10 @@ export function readStructuredR15(session: CloudTrialSession, targetId: string, 
     signal, session.accessToken)
 }
 
+export function readBoundStructuredR15(session: CloudTrialSession, signal: AbortSignal) {
+  return requestCloud('/rest/v1/rpc/starmap_test_r15_candidate_bound', signal, session.accessToken)
+}
+
 export function confirmStructuredR15(session: CloudTrialSession, targetId: string, operationId: string,
   bundle: object, signal: AbortSignal) {
   return post('/rest/v1/rpc/starmap_test_r15_candidate_import',
