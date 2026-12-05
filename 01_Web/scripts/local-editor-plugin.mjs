@@ -5,6 +5,7 @@ import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { EnvHttpProxyAgent, fetch as proxyAwareFetch } from 'undici'
 import worldCountries from 'world-countries'
+import { searchOfflineCityCatalog } from './offline-city-catalog.mjs'
 import { atomicJsonWrite, exists, readJson } from './json-file.mjs'
 import { isLegacyUnmigrated, legacyDataStateOf, legacyWriteRefusal } from './legacy-data.mjs'
 import {
@@ -314,12 +315,13 @@ const searchOpenStreetMapCityCatalog = async (query, country) => queueCitySearch
     })
   })
 
-const searchCityCatalog = async (query, countryCode, requestReferer) => {
+const searchCityCatalog = async (query, countryCode, requestReferer, offlineOnly) => {
   const normalizedQuery = requireText(query, 'search_query')
   const normalizedCountryCode = requireText(countryCode, 'country_code').toUpperCase()
   if (!/^[A-Z]{2}$/.test(normalizedCountryCode)) throw new V2WriteError('E_NUMBER_INVALID', { field: 'country_code' })
   const country = countryCatalogByCode.get(normalizedCountryCode)
   if (!country) throw new V2WriteError('E_SEARCH_COUNTRY_NOT_FOUND')
+  if (offlineOnly) return searchOfflineCityCatalog(normalizedQuery, country)
   const cacheKey = `${cesiumAccessToken ? 'ion' : 'osm'}:${normalizedCountryCode}:${normalizedQuery.toLocaleLowerCase()}`
   const cached = citySearchCache.get(cacheKey)
   if (cached) return cached
@@ -338,13 +340,19 @@ const searchCityCatalog = async (query, countryCode, requestReferer) => {
     }
   }
 
+  let onlineFailed = false
   try {
     const openStreetMapResults = await searchOpenStreetMapCityCatalog(normalizedQuery, country)
-    citySearchCache.set(cacheKey, openStreetMapResults)
-    return openStreetMapResults
+    if (openStreetMapResults.length > 0) {
+      citySearchCache.set(cacheKey, openStreetMapResults)
+      return openStreetMapResults
+    }
   } catch {
-    throw new V2WriteError(cesiumError ? 'E_CITY_SEARCH_ALL_UNAVAILABLE' : 'E_CITY_SEARCH_UNAVAILABLE')
+    onlineFailed = true
   }
+  const offlineResults = await searchOfflineCityCatalog(normalizedQuery, country)
+  if (offlineResults.length > 0 || !onlineFailed) return offlineResults
+  throw new V2WriteError(cesiumError ? 'E_CITY_SEARCH_ALL_UNAVAILABLE' : 'E_CITY_SEARCH_UNAVAILABLE')
 }
 
 const requireText = (value, field) => {
@@ -469,6 +477,7 @@ const notWritableResponse = (state) => {
 }
 
 export function travelAtlasLocalEditor(options = {}) {
+  const offlineCitySearch = options.mapSource?.trim().toLowerCase() === 'local'
   const profile = options.profile === 'personal' ? 'personal' : 'public'
   configurePrivatePaths(options.privateRoot)
   cesiumAccessToken = typeof options.cesiumAccessToken === 'string'
@@ -766,6 +775,7 @@ export function travelAtlasLocalEditor(options = {}) {
               url.searchParams.get('q') ?? '',
               url.searchParams.get('countryCode') ?? '',
               request.headers.referer ?? request.headers.origin,
+              offlineCitySearch,
             )
             return sendJson(response, 200, { ok: true, results })
           }

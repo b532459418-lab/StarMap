@@ -168,7 +168,7 @@ export type CitySearchOption = {
   lat: number
   lng: number
   detail: string
-  provider: 'cesium' | 'openstreetmap' | 'manual'
+  provider: 'cesium' | 'openstreetmap' | 'geonames' | 'manual'
 }
 
 export const searchLocalCountries = async (query: string, signal?: AbortSignal) => {

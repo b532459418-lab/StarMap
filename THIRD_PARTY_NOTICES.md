@@ -22,6 +22,7 @@ summary alone.
 | [Tailwind CSS](https://tailwindcss.com/), `@tailwindcss/vite` | MIT | |
 | [undici](https://undici.nodejs.org/) | MIT | |
 | [world-countries](https://mledoze.github.io/countries/) | ODbL-1.0 | Country dataset. The Open Database License requires attribution and share-alike for the **database**; StarMap uses it unmodified. |
+| [GeoNames](https://www.geonames.org/export/) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | Offline city search in the local editor. Adapted from [cities15000.zip](https://download.geonames.org/export/dump/cities15000.zip) and [admin1CodesASCII.txt](https://download.geonames.org/export/dump/admin1CodesASCII.txt), retrieved December 5, 2026. StarMap retains city names, selected aliases, coordinates, population and administrative areas, grouped by country. |
 
 ## Development dependencies
 

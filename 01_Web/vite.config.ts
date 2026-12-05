@@ -71,6 +71,7 @@ export default defineConfig(async ({ mode, command, isPreview }): Promise<UserCo
         profile,
         privateRoot: privatePaths.root,
         cesiumAccessToken: personalEnv.VITE_CESIUM_ION_TOKEN,
+        mapSource: personalEnv.VITE_MAP_SOURCE,
         forceSample: (personalEnv.VITE_TRAVEL_ATLAS_DATA_MODE ?? process.env.VITE_TRAVEL_ATLAS_DATA_MODE) === 'sample',
       }),
       react(),
