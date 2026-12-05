@@ -1,0 +1,168 @@
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { interestTitle } from '../data/interest/read'
+import { OFFICIAL_POLICY } from '../data/store/officialDefinitions'
+import { confirmStructuredR15, readStructuredR15, saveStructuredR15Note, type CloudTrialSession } from '../extensions/cloudTrialPreview'
+import { useUiLocale } from '../i18n/useUiLocale'
+import { EXCHANGE_FORMAT, EXCHANGE_VERSION } from '../worldgraph/store/exchange'
+import { readFormalState } from '../worldgraph/store/formal'
+import { shape } from '../worldgraph/store/primitives'
+
+function readBundle(bundle: unknown) {
+  shape(bundle, ['format', 'version', 'scope', 'graph', 'media'])
+  shape(bundle.scope, ['kind'])
+  shape(bundle.media, ['files', 'registrations', 'links'])
+  if (bundle.format !== EXCHANGE_FORMAT || bundle.version !== EXCHANGE_VERSION || bundle.scope.kind !== 'library'
+    || Object.values(bundle.media).some(rows => !Array.isArray(rows) || rows.length > 0)) {
+    throw new Error('Expected a library without attachments')
+  }
+  const graph = readFormalState(bundle.graph, OFFICIAL_POLICY)
+  if (graph.assets.length) throw new Error('Expected a library without assets')
+  return { bundle, graph }
+}
+
+function readLibrary(response: unknown) {
+  shape(response, ['revision', 'bundle'])
+  if (typeof response.revision !== 'number' || !Number.isSafeInteger(response.revision) || response.revision < 1) {
+    throw new Error('Expected a cloud library revision')
+  }
+  return { revision: response.revision, ...readBundle(response.bundle) }
+}
+
+const button = 'rounded-lg border border-slate-500 px-3 py-2 text-sm disabled:opacity-60'
+
+export function StructuredCloudLibrary({ session, targetId }: { session: CloudTrialSession; targetId: string }) {
+  const { locale } = useUiLocale()
+  const zh = locale.startsWith('zh')
+  const tr = (chinese: string, english: string) => zh ? chinese : english
+  const ref = useRef<AbortController>(null)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<{ text: string; error?: true }>()
+  const [preview, setPreview] = useState<ReturnType<typeof readBundle> & { operationId: string }>()
+  const [library, setLibrary] = useState<ReturnType<typeof readLibrary>>()
+  const [edit, setEdit] = useState<{ id: string; note: string; revision: number }>()
+  useEffect(() => () => ref.current?.abort(), [])
+
+  const run = async (action: (signal: AbortSignal) => Promise<void>) => {
+    if (ref.current) return
+    const controller = new AbortController()
+    ref.current = controller
+    setBusy(true)
+    setMessage(undefined)
+    try {
+      await action(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
+    } catch {
+      if (!controller.signal.aborted) {
+        setMessage({ text: tr('云端操作未完成，请重试或刷新资料库。', 'Cloud request did not complete. Retry or refresh the library.'), error: true })
+      }
+    } finally {
+      if (!controller.signal.aborted) setBusy(false)
+      ref.current = null
+    }
+  }
+
+  const selectFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    setPreview(undefined)
+    void run(async signal => {
+      if (file.size > 1024 * 1024) throw new Error('R15 sample size')
+      const value = readBundle(JSON.parse(await file.text()))
+      if (!signal.aborted) setPreview({ ...value, operationId: crypto.randomUUID() })
+    })
+  }
+
+  const refresh = (download: boolean) => run(async signal => {
+    const reply = await readStructuredR15(session, targetId, signal)
+    if (reply === null && !download) {
+      setLibrary(undefined)
+      setMessage({ text: tr('云端库为空。', 'Cloud library is empty.') })
+      return
+    }
+    const value = readLibrary(reply)
+    setLibrary(value)
+    if (!download) return
+    const url = URL.createObjectURL(new Blob([JSON.stringify(value.bundle) + '\n'], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'exchange.json'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  })
+
+  const confirm = (pending: NonNullable<typeof preview>) => run(async signal => {
+    const receipt = await confirmStructuredR15(session, targetId, pending.operationId, pending.bundle, signal)
+    shape(receipt, ['operationId', 'revision', 'entries'])
+    if (receipt.operationId !== pending.operationId || receipt.entries !== pending.graph.entries.length || receipt.revision !== 1) {
+      throw new Error('Unexpected import receipt')
+    }
+    setPreview(undefined)
+    setMessage({ text: tr('已迁入云端资料库。', 'Imported to the Cloud library.') })
+  })
+
+  function entryRows(graph: ReturnType<typeof readFormalState>, editable: boolean) {
+    const entities = new Map(graph.entities.map(entity => [entity.id, entity]))
+    return graph.entries.map(entry => {
+      const entity = entities.get(entry.entityId)
+      const title = entity ? interestTitle(entity, zh) : entry.entityId
+      const note = typeof entry.fields.note === 'string' ? entry.fields.note : ''
+      return (
+        <li key={entry.id} data-entry-id={entry.id} className="rounded-lg border border-slate-600 p-3">
+          <p className="font-medium">{title}</p>
+          {note ? <p className="whitespace-pre-wrap">{note}</p> : null}
+          {editable && library && !edit ? (
+            <button type="button" className={button} disabled={busy}
+              onClick={() => setEdit({ id: entry.id, note, revision: library.revision })}>{tr('编辑云端备注', 'Edit Cloud note')}</button>
+          ) : null}
+          {edit?.id === entry.id && editable ? (
+            <form className="mt-2 grid gap-2" onSubmit={event => {
+              event.preventDefault()
+              void run(async signal => {
+                const saved = await saveStructuredR15Note(session, targetId, edit.id, edit.revision, edit.note, signal)
+                setLibrary(readLibrary(saved))
+                setEdit(undefined)
+                setMessage({ text: tr('云端备注已保存。', 'Cloud note saved.') })
+              })
+            }}>
+              <label className="grid gap-1">{tr('云端备注', 'Cloud note')}
+                <textarea className="rounded-lg border border-slate-500 bg-transparent p-2" disabled={busy}
+                  maxLength={2000} value={edit.note} onChange={event => setEdit({ ...edit, note: event.target.value })} />
+              </label>
+              <div className="flex justify-end gap-2">
+                <button type="button" className={button} disabled={busy}
+                  onClick={() => setEdit(undefined)}>{tr('取消编辑', 'Cancel edit')}</button>
+                <button type="submit" className={button} disabled={busy || edit.note === note}>{tr('保存云端备注', 'Save Cloud note')}</button>
+              </div>
+            </form>
+          ) : null}
+        </li>
+      )
+    })
+  }
+
+  return (
+    <section aria-label={tr('R15 云端资料库', 'R15 Cloud library')} className="mt-6 grid gap-3 border-t border-slate-700 pt-5">
+      <label className="grid gap-2">{tr('选择 R15 清单', 'Choose R15 manifest')}
+        <input type="file" className={button} disabled={busy || !!edit} accept=".json,application/json" onChange={selectFile} />
+      </label>
+      {preview ? (
+        <section aria-label={tr('R15 预览', 'R15 preview')} className="grid gap-2">
+          <ul className="grid gap-2">{entryRows(preview.graph, false)}</ul>
+          <button type="button" className={button} disabled={busy} onClick={() => void confirm(preview)}>
+            {tr('确认迁入 R15', 'Confirm R15 import')}
+          </button>
+        </section>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={button} disabled={busy || !!edit}
+          onClick={() => void refresh(false)}>{tr('刷新云端资料库', 'Refresh Cloud library')}</button>
+        <button type="button" className={button} disabled={busy || !!edit}
+          onClick={() => void refresh(true)}>{tr('下载 R15 资料库', 'Download R15 library')}</button>
+      </div>
+      {message ? <p role={message.error ? 'alert' : 'status'}>{message.text}</p> : null}
+      {library ? (
+        <ul aria-label={tr('云端记录', 'Cloud records')} data-revision={library.revision}
+          className="grid gap-2">{entryRows(library.graph, '__TAURI__' in window)}</ul>
+      ) : null}
+    </section>
+  )
+}

@@ -1,24 +1,25 @@
 import { LanguageSelector } from './LanguageSelector'
 import { useUiLocale } from '../i18n/useUiLocale'
 
-export type AtlasPage = 'map' | 'journey' | 'collection' | 'about'
+export type AtlasPage = 'map' | 'journey' | 'collection' | 'about' | 'account'
 
 type AtlasHeaderProps = {
   activePage: AtlasPage
   onPageChange: (page: AtlasPage) => void
+  cloudAccount?: { signedIn: boolean; onOpen: () => void }
   /** 当前页面已滚离顶部：标题换上玻璃背景，避免与下面滚过的内容叠在一起。 */
   scrolled?: boolean
   /** 当前页面滚动条的宽度（px）：玻璃背景右侧让出这一段，不压暗经典滚动条。 */
   scrollbarWidth?: number
 }
 
-const navItems: { id: AtlasPage }[] = [
+const navItems = [
   { id: 'map' },
   { id: 'journey' },
   { id: 'collection' },
-]
+] as const
 
-export function AtlasHeader({ activePage, onPageChange, scrolled, scrollbarWidth = 0 }: AtlasHeaderProps) {
+export function AtlasHeader({ activePage, onPageChange, cloudAccount, scrolled, scrollbarWidth = 0 }: AtlasHeaderProps) {
   const { t } = useUiLocale()
   return (
     <header
@@ -53,6 +54,16 @@ export function AtlasHeader({ activePage, onPageChange, scrolled, scrollbarWidth
               {t(item.id)}
             </button>
           ))}
+          {cloudAccount ? (
+            <button
+              type="button"
+              onClick={cloudAccount.onOpen}
+              aria-current={activePage === 'account' ? 'page' : undefined}
+              className="rounded-full px-4 py-2 transition"
+            >
+              {t(cloudAccount.signedIn ? 'appShell:cloudAccount' : 'appShell:cloudSignIn')}
+            </button>
+          ) : null}
         </nav>
         <LanguageSelector />
       </div>

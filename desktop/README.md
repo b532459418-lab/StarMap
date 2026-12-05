@@ -13,14 +13,14 @@ cargo build --manifest-path desktop/native/Cargo.toml --locked --bin starmap-man
 
 $stage = 'C:\starmap-desktop-payload'
 New-Item -ItemType Directory -Path $stage
-git archive --format=tar --output="$stage.tar" HEAD 01_Web LICENSE NOTICE.md THIRD_PARTY_NOTICES.md
+git archive --format=tar --output="$stage.tar" HEAD 01_Web desktop/desktop-service.mjs LICENSE NOTICE.md THIRD_PARTY_NOTICES.md
 tar.exe -xf "$stage.tar" -C $stage
+Move-Item "$stage\desktop\desktop-service.mjs" "$stage\desktop-service.mjs"
 Push-Location "$stage\01_Web"
 npm ci --include=dev
 Pop-Location
 
 Copy-Item desktop/native/target/debug/starmap-managed-spike.exe "$stage\StarMap.exe"
-Copy-Item desktop/desktop-service.mjs "$stage\desktop-service.mjs"
 New-Item -ItemType Directory -Path "$stage\runtime"
 Set-Content -LiteralPath "$stage\version.txt" -Value '0.1.1'
 ```
@@ -40,6 +40,8 @@ makensis /DPACKAGE_VERSION=0.1.1 StarMap.nsi
 ```
 
 The installer writes `packages/StarMap-0.1.1-x64-setup.exe`. Upgrades replace the installed payload and leave the data profile in its separate directory.
+
+The payload includes the account panel, R15 migration and retrieval, and structured note sync from the same commit as the local editor. The default launch uses local data and bundled imagery without signing in. To enable the cloud panel for an isolated test, supply the desktop launch settings listed in [`01_Web/.env.example`](../01_Web/.env.example) as process environment variables. Use a separate desktop profile and a test library. Keep configuration values outside the installer and the source tree.
 
 ## Back up or restore a library
 
