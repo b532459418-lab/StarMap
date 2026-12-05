@@ -139,7 +139,8 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
       const entity = entities.get(entry.entityId)
       const title = entity ? interestTitle(entity, zh) : entry.entityId
       const note = typeof entry.fields.note === 'string' ? entry.fields.note : ''
-      const conflict = editable && edit?.id === entry.id && library && edit.revision < library.revision
+      const displayedRevision = library?.revision
+      const conflict = editable && edit?.id === entry.id && displayedRevision !== undefined && edit.revision < displayedRevision
       return (
         <li key={entry.id} data-entry-id={entry.id} className="rounded-lg border border-slate-600 p-3">
           <p className="font-medium">{title}</p>
@@ -151,17 +152,17 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
           {edit?.id === entry.id && editable ? (
             <form className="mt-2 grid gap-2" onSubmit={event => {
               event.preventDefault()
-              if (conflict) return
+              const baseRevision = displayedRevision ?? edit.revision
               void run(async signal => {
                 try {
-                  const saved = await saveStructuredR15Note(session, targetId, edit.id, edit.revision, edit.note, signal)
+                  const saved = await saveStructuredR15Note(session, targetId, edit.id, baseRevision, edit.note, signal)
                   setLibrary(readLibrary(saved))
                   setEdit(undefined)
                   setMessage({ text: tr('云端备注已保存。', 'Cloud note saved.') })
                 } catch (error) {
                   if (!(error instanceof CloudNoteStaleError)) throw error
                   const latest = readLibrary(await readStructuredR15(session, targetId, signal))
-                  if (latest.revision <= edit.revision || !latest.graph.entries.some(item => item.id === edit.id)) throw error
+                  if (latest.revision <= baseRevision || !latest.graph.entries.some(item => item.id === edit.id)) throw error
                   if (!signal.aborted) setLibrary(latest)
                 }
               })
@@ -170,7 +171,10 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
                 <div className="grid gap-2 rounded-lg border border-amber-300/60 p-3">
                   <p role="status">{tr('云端备注已更新，草稿已保留。', 'The cloud note changed. Your draft is still here.')}</p>
                   <div role="group" aria-label={t('appShell:cloudMovieNoteCloudVersion')}>
-                    <p className="font-medium">{t('appShell:cloudMovieNoteCloudVersion')}</p>
+                    <p className="font-medium">
+                      {t('appShell:cloudMovieNoteCloudVersion')}{' · '}
+                      {t('appShell:cloudMovieNoteRevision', { revision: displayedRevision })}
+                    </p>
                     <p className="whitespace-pre-wrap break-words">{note || tr('（空备注）', '(Empty note)')}</p>
                   </div>
                 </div>
@@ -182,7 +186,9 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
               <div className="flex justify-end gap-2">
                 <button type="button" className={button} disabled={busy}
                   onClick={() => setEdit(undefined)}>{tr('取消编辑', 'Cancel edit')}</button>
-                <button type="submit" className={button} disabled={busy || conflict || edit.note === note}>{tr('保存云端备注', 'Save Cloud note')}</button>
+                <button type="submit" className={button} disabled={busy || edit.note === note}>
+                  {conflict ? t('appShell:cloudMovieNoteKeepDraft') : tr('保存云端备注', 'Save Cloud note')}
+                </button>
               </div>
             </form>
           ) : null}
