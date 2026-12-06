@@ -29,8 +29,23 @@ function readLibrary(response: unknown) {
 }
 
 const button = 'rounded-lg border border-slate-500 px-3 py-2 text-sm disabled:opacity-60'
+const noteLimit = 2000
 
 type CloudLibrary = ReturnType<typeof readLibrary>
+type CloudNoteDraft = { id: string; note: string; revision: number }
+
+function readNoteDraft(key: string, id: string): CloudNoteDraft | undefined {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
+    if (value && typeof value === 'object' && 'id' in value && value.id === id
+      && 'revision' in value && typeof value.revision === 'number' && Number.isSafeInteger(value.revision) && value.revision > 0
+      && 'note' in value && typeof value.note === 'string' && value.note.length <= noteLimit) {
+      return { id, note: value.note, revision: value.revision }
+    }
+  } catch {
+    // An unreadable draft leaves the current cloud note available.
+  }
+}
 
 export function BoundStructuredCloudLibrary({ session, fallback }: { session: CloudTrialSession; fallback: ReactNode }) {
   const { t } = useUiLocale()
@@ -73,8 +88,27 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
   const [message, setMessage] = useState<{ text: string; error?: true }>()
   const [preview, setPreview] = useState<ReturnType<typeof readBundle> & { operationId: string }>()
   const [library, setLibrary] = useState(initialLibrary)
-  const [edit, setEdit] = useState<{ id: string; note: string; revision: number }>()
+  const [edit, setEdit] = useState<CloudNoteDraft>()
+  const [storageFailed, setStorageFailed] = useState(false)
   useEffect(() => () => ref.current?.abort(), [])
+
+  const draftKey = (id: string) => 'starmap:cloud-r15:note-draft:' + JSON.stringify([session.userId, targetId, id])
+
+  const updateDraft = (next: CloudNoteDraft | undefined) => {
+    setEdit(next)
+    try {
+      if (next) {
+        localStorage.setItem(draftKey(next.id), JSON.stringify(next))
+      } else if (edit) {
+        const key = draftKey(edit.id)
+        const stored = readNoteDraft(key, edit.id)
+        if (stored?.revision === edit.revision && stored.note === edit.note) localStorage.removeItem(key)
+      }
+      setStorageFailed(false)
+    } catch {
+      setStorageFailed(true)
+    }
+  }
 
   const run = async (action: (signal: AbortSignal) => Promise<void>) => {
     if (ref.current) return
@@ -147,17 +181,19 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
           {note && !conflict ? <p className="whitespace-pre-wrap">{note}</p> : null}
           {editable && library && !edit ? (
             <button type="button" className={button} disabled={busy}
-              onClick={() => setEdit({ id: entry.id, note, revision: library.revision })}>{tr('编辑云端备注', 'Edit Cloud note')}</button>
+              onClick={() => setEdit(readNoteDraft(draftKey(entry.id), entry.id)
+                ?? { id: entry.id, note, revision: library.revision })}>{tr('编辑云端备注', 'Edit Cloud note')}</button>
           ) : null}
           {edit?.id === entry.id && editable ? (
-            <form className="mt-2 grid gap-2" onSubmit={event => {
+            <form className="mt-2 grid gap-2" data-draft-base-revision={edit.revision} onSubmit={event => {
               event.preventDefault()
               const baseRevision = displayedRevision ?? edit.revision
               void run(async signal => {
                 try {
                   const saved = await saveStructuredR15Note(session, targetId, edit.id, baseRevision, edit.note, signal)
+                  if (signal.aborted) return
                   setLibrary(readLibrary(saved))
-                  setEdit(undefined)
+                  updateDraft(undefined)
                   setMessage({ text: tr('云端备注已保存。', 'Cloud note saved.') })
                 } catch (error) {
                   if (!(error instanceof CloudNoteStaleError)) throw error
@@ -181,11 +217,11 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
               ) : null}
               <label className="grid gap-1">{conflict ? t('appShell:cloudMovieNoteLocalDraft') : tr('云端备注', 'Cloud note')}
                 <textarea className="rounded-lg border border-slate-500 bg-transparent p-2" disabled={busy}
-                  maxLength={2000} value={edit.note} onChange={event => setEdit({ ...edit, note: event.target.value })} />
+                  maxLength={noteLimit} value={edit.note} onChange={event => updateDraft({ ...edit, note: event.target.value })} />
               </label>
               <div className="flex justify-end gap-2">
                 <button type="button" className={button} disabled={busy}
-                  onClick={() => setEdit(undefined)}>{tr('取消编辑', 'Cancel edit')}</button>
+                  onClick={() => updateDraft(undefined)}>{tr('取消编辑', 'Cancel edit')}</button>
                 <button type="submit" className={button} disabled={busy || edit.note === note}>
                   {conflict ? t('appShell:cloudMovieNoteKeepDraft') : tr('保存云端备注', 'Save Cloud note')}
                 </button>
@@ -217,6 +253,7 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
           onClick={() => void refresh(true)}>{tr('下载 R15 资料库', 'Download R15 library')}</button>
       </div>
       {message ? <p role={message.error ? 'alert' : 'status'}>{message.text}</p> : null}
+      {storageFailed ? <p role="alert">{t('appShell:cloudMovieNoteDraftStorageFailed')}</p> : null}
       {library ? (
         <ul aria-label={tr('云端记录', 'Cloud records')} data-revision={library.revision}
           className="grid gap-2">{entryRows(library.graph, '__TAURI__' in window)}</ul>
