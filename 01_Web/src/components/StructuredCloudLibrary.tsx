@@ -51,6 +51,7 @@ export function BoundStructuredCloudLibrary({ session, fallback }: { session: Cl
   const { t } = useUiLocale()
   const [binding, setBinding] = useState<{ targetId: string; library?: CloudLibrary } | null>()
   const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -68,13 +69,22 @@ export function BoundStructuredCloudLibrary({ session, fallback }: { session: Cl
       if (!controller.signal.aborted) setFailed(true)
     })
     return () => controller.abort()
-  }, [session])
+  }, [session, attempt])
 
   if (binding === null) return fallback
   if (binding) return <StructuredCloudLibrary session={session} targetId={binding.targetId} initialLibrary={binding.library} />
-  return <p role={failed ? 'alert' : 'status'} className="mt-6">
-    {t(failed ? 'appShell:cloudOpenLibraryFailed' : 'appShell:cloudOpeningLibrary')}
-  </p>
+  if (failed) return (
+    <div className="mt-6 space-y-2">
+      <p role="alert">{t('appShell:cloudOpenLibraryFailed')}</p>
+      <button type="button" className={button} onClick={() => {
+        setFailed(false)
+        setAttempt(value => value + 1)
+      }}>
+        {t('appShell:errorRetry')}
+      </button>
+    </div>
+  )
+  return <p role="status" className="mt-6">{t('appShell:cloudOpeningLibrary')}</p>
 }
 
 export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
