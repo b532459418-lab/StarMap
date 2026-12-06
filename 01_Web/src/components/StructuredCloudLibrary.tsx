@@ -221,7 +221,9 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
               </label>
               <div className="flex justify-end gap-2">
                 <button type="button" className={button} disabled={busy}
-                  onClick={() => updateDraft(undefined)}>{tr('取消编辑', 'Cancel edit')}</button>
+                  onClick={() => updateDraft(undefined)}>
+                  {conflict ? t('appShell:cloudMovieNoteKeepCloud') : tr('取消编辑', 'Cancel edit')}
+                </button>
                 <button type="submit" className={button} disabled={busy || edit.note === note}>
                   {conflict ? t('appShell:cloudMovieNoteKeepDraft') : tr('保存云端备注', 'Save Cloud note')}
                 </button>
