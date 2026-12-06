@@ -89,6 +89,7 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
   const [preview, setPreview] = useState<ReturnType<typeof readBundle> & { operationId: string }>()
   const [library, setLibrary] = useState(initialLibrary)
   const [edit, setEdit] = useState<CloudNoteDraft>()
+  const [unconfirmedSave, setUnconfirmedSave] = useState<(CloudNoteDraft & { recordRevision: number })>()
   const [storageFailed, setStorageFailed] = useState(false)
   useEffect(() => () => ref.current?.abort(), [])
 
@@ -142,13 +143,25 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
   const refresh = (download: boolean) => run(async signal => {
     const reply = await readStructuredR15(session, targetId, signal)
     if (reply === null && !download) {
+      if (unconfirmedSave) throw new Error('Could not verify the cloud note')
       setLibrary(undefined)
       setMessage({ text: tr('云端库为空。', 'Cloud library is empty.') })
       return
     }
     const value = readLibrary(reply)
     setLibrary(value)
-    if (!download) return
+    if (!download) {
+      if (unconfirmedSave) {
+        const entry = value.graph.entries.find(item => item.id === unconfirmedSave.id)
+        if (value.revision > unconfirmedSave.revision && entry && entry.revision > unconfirmedSave.recordRevision
+          && entry.fields.note === unconfirmedSave.note) {
+          updateDraft(undefined)
+          setMessage({ text: tr('已在云端读回备注。', 'Cloud note confirmed.') })
+        }
+        setUnconfirmedSave(undefined)
+      }
+      return
+    }
     const url = URL.createObjectURL(new Blob([JSON.stringify(value.bundle) + '\n'], { type: 'application/json' }))
     const link = document.createElement('a')
     link.href = url
@@ -187,6 +200,7 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
           {edit?.id === entry.id && editable ? (
             <form className="mt-2 grid gap-2" data-draft-base-revision={edit.revision} onSubmit={event => {
               event.preventDefault()
+              if (unconfirmedSave) return
               const baseRevision = displayedRevision ?? edit.revision
               void run(async signal => {
                 try {
@@ -196,6 +210,11 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
                   updateDraft(undefined)
                   setMessage({ text: tr('云端备注已保存。', 'Cloud note saved.') })
                 } catch (error) {
+                  if (error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError')) {
+                    setUnconfirmedSave({ ...edit, revision: baseRevision, recordRevision: entry.revision })
+                    setMessage({ text: tr('未收到保存结果，请刷新云端资料库核对。', 'Save confirmation was lost. Refresh the Cloud library to check.'), error: true })
+                    return
+                  }
                   if (!(error instanceof CloudNoteStaleError)) throw error
                   const latest = readLibrary(await readStructuredR15(session, targetId, signal))
                   if (latest.revision <= baseRevision || !latest.graph.entries.some(item => item.id === edit.id)) throw error
@@ -216,15 +235,21 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
                 </div>
               ) : null}
               <label className="grid gap-1">{conflict ? t('appShell:cloudMovieNoteLocalDraft') : tr('云端备注', 'Cloud note')}
-                <textarea className="rounded-lg border border-slate-500 bg-transparent p-2" disabled={busy}
+                <textarea className="rounded-lg border border-slate-500 bg-transparent p-2" disabled={busy || !!unconfirmedSave}
                   maxLength={noteLimit} value={edit.note} onChange={event => updateDraft({ ...edit, note: event.target.value })} />
               </label>
               <div className="flex justify-end gap-2">
                 <button type="button" className={button} disabled={busy}
-                  onClick={() => updateDraft(undefined)}>
+                  onClick={() => {
+                    updateDraft(undefined)
+                    if (unconfirmedSave) {
+                      setUnconfirmedSave(undefined)
+                      setMessage(undefined)
+                    }
+                  }}>
                   {conflict ? t('appShell:cloudMovieNoteKeepCloud') : tr('取消编辑', 'Cancel edit')}
                 </button>
-                <button type="submit" className={button} disabled={busy || edit.note === note}>
+                <button type="submit" className={button} disabled={busy || !!unconfirmedSave || edit.note === note}>
                   {conflict ? t('appShell:cloudMovieNoteKeepDraft') : tr('保存云端备注', 'Save Cloud note')}
                 </button>
               </div>
@@ -249,7 +274,7 @@ export function StructuredCloudLibrary({ session, targetId, initialLibrary }: {
         </section>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={button} disabled={busy || !!edit}
+        <button type="button" className={button} disabled={busy || (!!edit && !unconfirmedSave)}
           onClick={() => void refresh(false)}>{tr('刷新云端资料库', 'Refresh Cloud library')}</button>
         <button type="button" className={button} disabled={busy || !!edit}
           onClick={() => void refresh(true)}>{tr('下载 R15 资料库', 'Download R15 library')}</button>
