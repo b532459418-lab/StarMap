@@ -96,7 +96,7 @@ function referencesAndRegistry(graph, registeredFiles, links) {
   return required
 }
 
-function readPackage(value) {
+export function readPackage(value) {
   shape(value, ['format', 'version', 'scope', 'graph', 'media'])
   if (value.format !== EXCHANGE_FORMAT || value.version !== EXCHANGE_VERSION) reject('E_EXCHANGE_VERSION', 'version')
   const scope = readScope(value.scope)
