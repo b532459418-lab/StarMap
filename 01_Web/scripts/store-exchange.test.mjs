@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
 import sharp from 'sharp'
-import { exportExchange, importExchange } from './store-exchange.mjs'
+import { exportExchange, importExchange, readPackage } from './store-exchange.mjs'
 import { createEmptyLibrary } from './store-init.mjs'
 import { storeFileOf } from './private-data-source.mjs'
 import { openReadOnly } from './store-backup.mjs'
@@ -26,12 +26,12 @@ async function writeSample(paths) {
   await createEmptyLibrary(paths, { now: NOW })
   const placeId = uuidv7(), assetId = uuidv7(), photoId = uuidv7(), unrelatedId = uuidv7()
   const image = sharp({ create: { width: 4, height: 3, channels: 3, background: '#276759' } })
-  const original = await image.clone().jpeg().toBuffer()
+  const original = await image.clone().gif().toBuffer()
   const thumb = await image.clone().resize({ width: 2 }).webp().toBuffer()
   const hash = sha256(original)
   const directory = 'media/user/' + hash.slice(0, 16)
-  const photo = directory + '/original.jpg'
-  const unrelated = 'media/user/other.jpg'
+  const photo = directory + '/original.gif'
+  const unrelated = 'media/user/other.gif'
   await mkdir(path.join(paths.root, directory), { recursive: true })
   await writeFile(path.join(paths.root, photo), original)
   await writeFile(path.join(paths.root, directory, 'thumb.webp'), thumb)
@@ -39,7 +39,7 @@ async function writeSample(paths) {
   const commands = [
     create('entities', { id: placeId, typeId: OFFICIAL.place, title: title('Sample point'), fields: { subtype: 'interest-point' }, source: source(placeId), visibility: 'private' }),
     create('anchors', { id: uuidv7(), entityId: placeId, kind: 'location', lat: 52, lng: 5, precision: 'exact', source: source(placeId) }),
-    create('assets', { id: assetId, source: source(assetId), attributes: { kind: 'photo', src: '/' + photo, originalFileName: 'fixture.jpg',
+    create('assets', { id: assetId, source: source(assetId), attributes: { kind: 'photo', src: '/' + photo, originalFileName: 'fixture.gif',
       variants: { thumb: { src: '/' + directory + '/thumb.webp', width: 2, height: 2 } } } }),
     create('assets', { id: unrelatedId, source: source(unrelatedId), attributes: { kind: 'photo', src: '/' + unrelated } }),
     create('entities', { id: photoId, typeId: OFFICIAL.media, title: title('Sample photo'), fields: { place: placeId, asset: assetId }, source: source(photoId), visibility: 'private' }),
@@ -63,8 +63,8 @@ async function writeSample(paths) {
   try {
     await handle.commit({ kind: 'test.exchange', actor: 'test', requestId: uuidv7(), baseRevision: handle.meta().revision, commands,
       media: {
-        files: [{ op: 'put', sha256: hash, extension: '.jpg', bytes: original.length, outputs: [
-          { name: 'original.jpg', bytes: original.length, sha256: hash },
+        files: [{ op: 'put', sha256: hash, extension: '.gif', bytes: original.length, outputs: [
+          { name: 'original.gif', bytes: original.length, sha256: hash },
           { name: 'thumb.webp', bytes: thumb.length, sha256: sha256(thumb) },
         ] }],
         assetFiles: [{ op: 'put', assetId, sha256: hash }],
@@ -87,6 +87,8 @@ test('personal round trip preserves three layers, their order, photos and typed 
   const fixture = await writeSample(first.paths)
   const out = path.join(first.directory, 'exchange')
   assert.equal((await exportExchange(first.paths, { out })).photosAndVariants, 3)
+  const manifest = JSON.parse(await readFile(path.join(out, 'exchange.json'), 'utf8'))
+  assert.doesNotThrow(() => readPackage(manifest))
   const preview = await importExchange(second.paths, { from: out })
   assert.equal(preview.applied, false)
   assert.equal((await importExchange(second.paths, { from: out, apply: true })).added, preview.added)

@@ -4,7 +4,6 @@ import type { CollectionPage as CollectionPageComponent } from './components/Col
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react'
 import { AtlasHeader } from './components/AtlasHeader'
 import type { AtlasPage } from './components/AtlasHeader'
-import { CloudTrialAccountPage, CloudTrialSignInDialog } from './components/CloudTrialAccount'
 import { CesiumAtlasGlobe } from './components/CesiumAtlasGlobe'
 import { ErrorBoundary, type ErrorFallbackProps } from './components/ErrorBoundary'
 import { ErrorNotice } from './components/ErrorNotice'
@@ -44,7 +43,6 @@ import { includedBrowseRecordKeys, countMappedTravelRecords } from './data/deriv
 import { coordinateForRecord } from './data/derive/travelAtlas'
 import { wantToGoCardRecordOf, type WantToGoCardRecord } from './data/derive/wantToGo'
 import { City3DToggle } from './extensions/City3DToggle'
-import { cloudTrialPreviewEnabled, signOutCloudTrial, type CloudTrialSession } from './extensions/cloudTrialPreview'
 import { rememberCity3DEnabled, resolveInitialCity3DEnabled } from './extensions/city3dPreference'
 import { googleConfigured } from './extensions/googleImagery'
 import { LabelsToggle } from './extensions/LabelsToggle'
@@ -248,8 +246,6 @@ function App() {
   const [globeDistance, setGlobeDistance] = useState(restoredGlobeDistance)
   const [globeResetVersion, setGlobeResetVersion] = useState(0)
   const [activePage, setActivePage] = useState<AtlasPage>(restoredActivePage)
-  const [cloudSession, setCloudSession] = useState<CloudTrialSession>()
-  const [cloudSignInOpen, setCloudSignInOpen] = useState(false)
   const [interestMode, setInterestMode] = useState(false)
   const [interestOpened, setInterestOpened] = useState(false)
   const [interestFilters, setInterestFilters] = useState(allInterests)
@@ -265,7 +261,6 @@ function App() {
   const journeyStageRef = useRef<HTMLDivElement>(null)
   const collectionStageRef = useRef<HTMLDivElement>(null)
   const updateStageRef = useRef<HTMLDivElement>(null)
-  const accountStageRef = useRef<HTMLDivElement>(null)
   const [pageBeforeUpdate, setPageBeforeUpdate] = useState<Exclude<AtlasPage, 'about'>>(restoredPageBeforeUpdate)
   const [imageryTuning, setImageryTuning] = useState(imageryTuningDefaults)
   const [mapSource, setMapSource] = useState<MapSourceId>(getInitialMapSource)
@@ -361,7 +356,6 @@ function App() {
 
   // 页面的滚动容器：Journey、Collection、About 的舞台里都只有一个子元素，就是该页的滚动容器；地图页没有。
   const getPageScroller = (page: AtlasPage) => {
-    if (page === 'account') return accountStageRef.current?.firstElementChild ?? null
     const stage = page === 'journey'
       ? journeyStageRef.current
       : page === 'collection'
@@ -840,10 +834,6 @@ function App() {
       <AtlasHeader
         activePage={activePage}
         onPageChange={changePrimaryPage}
-        cloudAccount={cloudTrialPreviewEnabled ? {
-          signedIn: Boolean(cloudSession),
-          onOpen: () => cloudSession ? changePrimaryPage('account') : setCloudSignInOpen(true),
-        } : undefined}
         scrolled={pageScrolled}
         scrollbarWidth={pageScrollbarWidth}
       />
@@ -1190,27 +1180,7 @@ function App() {
               </ErrorBoundary>
             ) : null}
           </div>
-          {activePage === 'account' && cloudSession ? (
-            <div ref={accountStageRef} className="absolute inset-0 z-30">
-              <CloudTrialAccountPage session={cloudSession} onSignOut={() => {
-                setCloudSession(undefined)
-                changePrimaryPage('map')
-                void signOutCloudTrial(cloudSession, AbortSignal.timeout(15000))
-                  .catch(() => console.warn('Cloud session revocation failed'))
-              }} />
-            </div>
-          ) : null}
       </section>
-
-      {cloudSignInOpen ? (
-        <CloudTrialSignInDialog
-          onClose={() => setCloudSignInOpen(false)}
-          onSignedIn={(session) => {
-            setCloudSession(session)
-            setCloudSignInOpen(false)
-          }}
-        />
-      ) : null}
 
       {panoramaModalItem ? (
         <ErrorBoundary name="dialog:panorama" fallback={dialogNotice(t('appShell:errorPartPanorama'), () => setPanoramaModalItem(undefined))}>

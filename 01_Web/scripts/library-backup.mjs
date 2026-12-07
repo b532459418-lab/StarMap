@@ -22,7 +22,7 @@ export const MEDIA_SOURCE_INDEX = INDEX
 /** The media folders of a private root (portable paths). */
 export const MEDIA_FOLDERS = Object.freeze(['MediaInbox', 'media/user'])
 const dataPaths = Object.fromEntries(Object.entries(V2_DATA_FILE_NAMES).map(([key, name]) => [key, `data/v2/${name}`]))
-const mediaExtensions = new Set(['.jpg', '.jpeg', '.png', '.webp', '.avif', '.mp4', '.webm', '.heic', '.heif', '.tif', '.tiff', '.raw', '.dng', '.cr2', '.cr3', '.nef', '.arw', '.mov'])
+const mediaExtensions = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.mp4', '.webm', '.heic', '.heif', '.tif', '.tiff', '.raw', '.dng', '.cr2', '.cr3', '.nef', '.arw', '.mov'])
 const fail = (code) => { throw new Error(code) }
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 

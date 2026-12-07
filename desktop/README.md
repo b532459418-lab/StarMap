@@ -41,8 +41,6 @@ makensis /DPACKAGE_VERSION=0.1.1 StarMap.nsi
 
 The installer writes `packages/StarMap-0.1.1-x64-setup.exe`. Upgrades replace the installed payload and leave the data profile in its separate directory.
 
-The payload includes the account panel, R15 migration and retrieval, and structured note sync from the same commit as the local editor. The default launch uses local data and bundled imagery without signing in. To enable the cloud panel for an isolated test, supply the desktop launch settings listed in [`01_Web/.env.example`](../01_Web/.env.example) as process environment variables. Use a separate desktop profile and a test library. Keep configuration values outside the installer and the source tree.
-
 ## Back up or restore a library
 
 Use the existing [SQLite backup and restore commands](../docs/local-backup.md#new-library-storebackup-storerestore) from `01_Web`. For backup, point `STARMAP_PRIVATE_ROOT` at the desktop profile's `library` directory. For recovery, set `--to` to the `library` child of a new desktop profile. Open the recovered library by launching the desktop app with `STARMAP_PACKAGE_PROFILE` set to that new profile.
