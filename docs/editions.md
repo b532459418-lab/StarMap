@@ -50,6 +50,67 @@ connectivity*, never the user's own local features.
 - Team and enterprise features, permissions, audit
 - Subscription and billing
 
+## Planned V0.7 launch
+
+The first launch plans one StarMap desktop app for Windows.
+The desktop app is intended to support account-free local editing, backup, and
+import/export. Users can sign in within the same app and choose a library to
+sync after previewing and confirming what will be uploaded. Membership applies
+to the account in the same app. Installable macOS, Android, and iOS clients are
+planned for later releases. The desktop app is for organizing your library.
+Phone apps focus on recording on the go and viewing your trips.
+
+The free online account is planned to include ongoing sync, standard maps,
+travel records, and 100 MB of cloud storage. The planned personal membership
+includes 5 GB at USD 10 per quarter or USD 30 per year. Original artwork and
+photos stay on the device. The app creates smaller copies for cloud browsing.
+Live Photos can include their paired motion clips. Standalone video uploads
+are deferred. Canceling renewal keeps the current term's benefits. After
+membership ends, existing friends, layers, and structured records stay in place
+without a required retention choice. Over-limit layers become read-only in the
+cloud, and new friends and media uploads are subject to free-tier limits. Local
+editing and export remain available. After a 30-day grace period, cleanup removes
+only the owner's R2 media copies needed to return to the free storage limit.
+Users can export copies scheduled for cleanup during the grace period.
+
+Free accounts with 180 days of no qualifying cloud activity may enter an
+inactivity cleanup process. Reminder emails with local sync and export options
+are scheduled 30 and seven days before cleanup. Signing in, using an active
+cloud session, or syncing before cleanup resets the inactivity clock and
+cancels the scheduled action.
+
+For online maps in a self-hosted build, the deployer configures the provider
+credentials and pays for their usage. The bundled offline basemap remains
+available. The official installer plans to offer an explicit option to use your
+own key. Platform-funded high-resolution satellite imagery and photorealistic
+city 3D are planned membership features with a monthly point allowance. When
+the available points are used up, the app switches to the standard map. The
+features will follow separate provider authorization and metering checks.
+
+Plus commercial licensing remains available by project. The inquiry is based on
+the proposed product, delivery model, and rights the customer needs.
+
+## Planned V0.8 sharing
+
+Open a valid share link in a browser to see the routes, places, photos, and
+trip notes the author has shared. Free accounts can create five links per
+month, each valid for one, three, or seven days. Members can create 30 links
+per month and can also choose one month or three months. Friends-only shares
+require sign-in and permission. Private layers remain visible to their
+creators, who can invite people to shared layers. The reading page uses the
+standard map. Browser editing is a later option, based on how people use the
+reading page and what they repeatedly try to edit.
+
+Before public sharing opens, V0.8 plans registration and publishing safeguards,
+request limits for free-account uploads and sharing, a public reporting entry,
+and takedown controls for share pages and their media.
+
+Free accounts can create 25 online layers. Personal members can create 300.
+System layers and layers joined as a guest are exempt from these counts. The
+later friends release plans limits of 100 mutual friends for free accounts
+and 500 for personal members. Authorized members of shared layers will be
+able to rate and comment.
+
 ## What the licenses actually mean
 
 - **MIT** allows use, copying, modification, distribution, sublicensing, and
