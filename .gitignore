@@ -9,7 +9,9 @@ lerna-debug.log*
 
 node_modules
 dist
+dist-desktop
 dist-ssr
+desktop/.slim-build/
 .codex/
 *.tsbuildinfo
 01_Web/test-results/
