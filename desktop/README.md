@@ -4,7 +4,17 @@ This Windows x64 prototype opens the existing StarMap personal editor in a Tauri
 
 The desktop bridge handles adding Want to Go items, saving their notes, changing visibility, and deleting hidden items. Marking a place as visited and editing photos use the existing local editor endpoints. Journey timeline cards open the city's photos or take you to the city editor when its gallery is empty.
 
-## Build a local payload
+## Build a slim release installer (recommended)
+
+Use `desktop/scripts/build-windows-slim.mjs` to build a stripped `--release` `StarMap.exe`, a prebuilt `01_Web/dist-desktop` bundle (zero Vite runtime), pruned server-only `node_modules`, and an LZMA-compressed NSIS installer enforced against the `<= 120 MiB` size budget:
+
+```powershell
+node desktop/scripts/build-windows-slim.mjs --version 0.1.8 --sign-dry-run
+```
+
+See [desktop/docs/release-signing.md](./docs/release-signing.md) for Windows Authenticode (`signtool.exe`) and macOS notarization configuration.
+
+## Build a local payload (legacy dev workflow)
 
 Use Windows x64, the MSVC Rust toolchain, Node.js 24, and WebView2. From the repository root, build the Tauri host and stage the committed Web app in a fresh directory outside the source tree.
 
