@@ -11,23 +11,6 @@ type MapSourceSwitcherProps = {
 
 const BYOK_PROVIDERS: readonly MapCredentialProviderId[] = ['google', 'cesium', 'tianditu']
 
-function translatePayer(t: (key: string) => string, payer: MapPayerId): string {
-  switch (payer) {
-    case 'standard': return t('payer.standard')
-    case 'deployer': return t('payer.deployer')
-    case 'platform': return t('payer.platform')
-    case 'user-key': return t('payer.user-key')
-  }
-}
-
-function translateProviderLabel(t: (key: string) => string, provider: MapCredentialProviderId): string {
-  switch (provider) {
-    case 'google': return t('source.google.label')
-    case 'cesium': return t('source.cesium.label')
-    case 'tianditu': return t('source.tianditu.label')
-  }
-}
-
 export function MapSourceSwitcher({ value, onChange }: MapSourceSwitcherProps) {
   const { t } = useTranslation('mapMenu')
   const [open, setOpen] = useState(false)
@@ -36,6 +19,18 @@ export function MapSourceSwitcher({ value, onChange }: MapSourceSwitcherProps) {
   const [keyDraft, setKeyDraft] = useState('')
   const [payerSnapshot, setPayerSnapshot] = useState(() => mapPayerController.getSnapshot())
   const shellRef = useRef<HTMLDivElement>(null)
+
+  const payerLabels: Record<MapPayerId, string> = {
+    standard: t('payer.standard'),
+    deployer: t('payer.deployer'),
+    platform: t('payer.platform'),
+    'user-key': t('payer.user-key'),
+  }
+  const providerLabels: Record<MapCredentialProviderId, string> = {
+    google: t('source.google.label'),
+    cesium: t('source.cesium.label'),
+    tianditu: t('source.tianditu.label'),
+  }
 
   useEffect(() => mapPayerController.subscribe(setPayerSnapshot), [])
 
@@ -59,7 +54,7 @@ export function MapSourceSwitcher({ value, onChange }: MapSourceSwitcherProps) {
 
   const activeOption = mapSourceOptions.find((option) => option.id === value)
   const activeLabel = t(`source.${activeOption?.id ?? 'local'}.label`)
-  const payerName = translatePayer(t, payerSnapshot.context.payer)
+  const payerName = payerLabels[payerSnapshot.context.payer]
   const selectedKeyState = payerSnapshot.userKeys[byokProvider]
 
   const handleSaveKey = () => {
@@ -145,7 +140,7 @@ export function MapSourceSwitcher({ value, onChange }: MapSourceSwitcherProps) {
                     className="bg-black/40 border border-white/15 rounded px-1.5 py-0.5 text-xs"
                   >
                     {BYOK_PROVIDERS.map((p) => (
-                      <option key={p} value={p}>{translateProviderLabel(t, p)}</option>
+                      <option key={p} value={p}>{providerLabels[p]}</option>
                     ))}
                   </select>
                 </label>
