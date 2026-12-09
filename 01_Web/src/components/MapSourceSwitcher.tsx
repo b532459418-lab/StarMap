@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, KeyRound, Layers3 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { mapPayerController, mapSourceOptions } from '../extensions/mapSources'
-import type { MapCredentialProviderId, MapSourceId } from '../extensions/mapSources'
+import type { MapCredentialProviderId, MapPayerId, MapSourceId } from '../extensions/mapSources'
 
 type MapSourceSwitcherProps = {
   value: MapSourceId
@@ -10,6 +10,23 @@ type MapSourceSwitcherProps = {
 }
 
 const BYOK_PROVIDERS: readonly MapCredentialProviderId[] = ['google', 'cesium', 'tianditu']
+
+function translatePayer(t: (key: string) => string, payer: MapPayerId): string {
+  switch (payer) {
+    case 'standard': return t('payer.standard')
+    case 'deployer': return t('payer.deployer')
+    case 'platform': return t('payer.platform')
+    case 'user-key': return t('payer.user-key')
+  }
+}
+
+function translateProviderLabel(t: (key: string) => string, provider: MapCredentialProviderId): string {
+  switch (provider) {
+    case 'google': return t('source.google.label')
+    case 'cesium': return t('source.cesium.label')
+    case 'tianditu': return t('source.tianditu.label')
+  }
+}
 
 export function MapSourceSwitcher({ value, onChange }: MapSourceSwitcherProps) {
   const { t } = useTranslation('mapMenu')
@@ -42,7 +59,7 @@ export function MapSourceSwitcher({ value, onChange }: MapSourceSwitcherProps) {
 
   const activeOption = mapSourceOptions.find((option) => option.id === value)
   const activeLabel = t(`source.${activeOption?.id ?? 'local'}.label`)
-  const payerName = t(`payer.${payerSnapshot.context.payer}`)
+  const payerName = translatePayer(t, payerSnapshot.context.payer)
   const selectedKeyState = payerSnapshot.userKeys[byokProvider]
 
   const handleSaveKey = () => {
@@ -128,7 +145,7 @@ export function MapSourceSwitcher({ value, onChange }: MapSourceSwitcherProps) {
                     className="bg-black/40 border border-white/15 rounded px-1.5 py-0.5 text-xs"
                   >
                     {BYOK_PROVIDERS.map((p) => (
-                      <option key={p} value={p}>{t(`source.${p}.label`)}</option>
+                      <option key={p} value={p}>{translateProviderLabel(t, p)}</option>
                     ))}
                   </select>
                 </label>
