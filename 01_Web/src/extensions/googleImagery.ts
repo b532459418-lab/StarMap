@@ -32,13 +32,14 @@ const describeFailure = (layer: string) => (
  * satisfy the `ImageryProvider` interface they are handed to. The assertions below bridge that gap
  * and must stay until the upstream types are fixed.
  */
-export const createGoogleImagery = (onFailure?: () => void): Promise<ImageryProvider> => {
-  if (!googleMapsTilesKey) {
+export const createGoogleImagery = (onFailure?: () => void, apiKeyOverride?: string): Promise<ImageryProvider> => {
+  const effectiveKey = (apiKeyOverride ?? googleMapsTilesKey).trim()
+  if (!effectiveKey) {
     return createLocalImagery()
   }
 
   return Google2DImageryProvider.fromUrl({
-    key: googleMapsTilesKey,
+    key: effectiveKey,
     mapType: 'satellite',
     language: googleLanguage,
     region: googleRegion,
@@ -56,13 +57,15 @@ export const createGoogleImagery = (onFailure?: () => void): Promise<ImageryProv
  */
 export const createGoogleRoadmapOverlay = (
   onFailure?: () => void,
+  apiKeyOverride?: string,
 ): Promise<ImageryProvider> | undefined => {
-  if (!googleMapsTilesKey) {
+  const effectiveKey = (apiKeyOverride ?? googleMapsTilesKey).trim()
+  if (!effectiveKey) {
     return undefined
   }
 
   return Google2DImageryProvider.fromUrl({
-    key: googleMapsTilesKey,
+    key: effectiveKey,
     overlayLayerType: 'layerRoadmap',
     language: googleLanguage,
     region: googleRegion,

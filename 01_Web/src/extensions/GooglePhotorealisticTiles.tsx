@@ -7,6 +7,8 @@ type GooglePhotorealisticTilesProps = {
   enabled: boolean
   /** The Map page is showing. Other pages only hide the tiles; see city3DTilesPresence. */
   visible: boolean
+  /** Optional opaque connection identity key (source|identity|payer|vN) to remount tileset on identity/payer switch. */
+  connectionKey?: string
   /** The tileset could not be created (invalid key, billing, origin not allowed): the caller turns City 3D off. */
   onUnavailable?: () => void
 }
@@ -27,12 +29,13 @@ type GooglePhotorealisticTilesProps = {
 const CACHE_BYTES = 1536 * 1024 * 1024
 const MAXIMUM_CACHE_OVERFLOW_BYTES = 1024 * 1024 * 1024
 
-export function GooglePhotorealisticTiles({ enabled, visible, onUnavailable }: GooglePhotorealisticTilesProps) {
+export function GooglePhotorealisticTiles({ enabled, visible, connectionKey, onUnavailable }: GooglePhotorealisticTilesProps) {
   const { mounted, show } = city3DTilesPresence(enabled, googleConfigured, visible)
   if (!mounted) return null
 
   return (
     <GooglePhotorealistic3DTileset
+      key={connectionKey}
       show={show}
       showCreditsOnScreen
       onlyUsingWithGoogleGeocoder

@@ -31,7 +31,7 @@ import type { CesiumComponentRef } from 'resium'
 import { useDroneMedia } from '../data/droneMedia'
 import type { DroneMediaItem } from '../data/droneMedia'
 import { GooglePhotorealisticTiles } from '../extensions/GooglePhotorealisticTiles'
-import { createMapSourceLayers } from '../extensions/mapSources'
+import { createMapSourceLayers, mapPayerController } from '../extensions/mapSources'
 import type { MapSourceId } from '../extensions/mapSources'
 import { publishCameraAttitude, registerOrientationResetHandler, wrapHeadingDegrees } from '../data/cameraOrientation'
 // 可渲染集合由 layerData prop 提供（PR3 / FR-MR-1）；选中项与相机的数据来源
@@ -943,7 +943,12 @@ export const CesiumAtlasGlobe = memo(function CesiumAtlasGlobe({
   const [visibleCityIds, setVisibleCityIds] = useState<Set<CityId> | null>(null)
   const [visibleRouteIds, setVisibleRouteIds] = useState<Set<string> | null>(null)
   const selectedAccent = selectedCountry?.accent ?? '#38bdf8'
-  const mapSourceLayers = useMemo(() => createMapSourceLayers(mapSource), [mapSource])
+  const [mapPayerSnapshot, setMapPayerSnapshot] = useState(() => mapPayerController.getSnapshot())
+  useEffect(() => mapPayerController.subscribe(setMapPayerSnapshot), [])
+  const mapSourceLayers = useMemo(
+    () => createMapSourceLayers(mapSource, mapPayerSnapshot.context),
+    [mapSource, mapPayerSnapshot.context],
+  )
 
   const drawCursorTrail = useCallback((now: number) => {
     const canvas = cursorTrailRef.current
@@ -2304,7 +2309,7 @@ export const CesiumAtlasGlobe = memo(function CesiumAtlasGlobe({
         showRenderLoopErrors={false}
       >
         <ImageryLayer
-          key={`${mapSource}-base`}
+          key={`${mapSource}-${mapPayerSnapshot.cacheKey}-base`}
           imageryProvider={mapSourceLayers.base}
           brightness={imageryBrightness}
           contrast={imageryContrast}
@@ -2313,7 +2318,7 @@ export const CesiumAtlasGlobe = memo(function CesiumAtlasGlobe({
         />
         {mapSourceLayers.labels ? (
           <ImageryLayer
-            key={`${mapSource}-labels`}
+            key={`${mapSource}-${mapPayerSnapshot.cacheKey}-labels`}
             imageryProvider={mapSourceLayers.labels}
             brightness={imageryBrightness}
             contrast={imageryContrast}
@@ -2321,7 +2326,7 @@ export const CesiumAtlasGlobe = memo(function CesiumAtlasGlobe({
             show={showMapContent && showLabelsOverlay}
           />
         ) : null}
-        <GooglePhotorealisticTiles enabled={showCity3DTiles} visible={showMapContent} onUnavailable={onCity3DUnavailable} />
+        <GooglePhotorealisticTiles enabled={showCity3DTiles} visible={showMapContent} connectionKey={mapPayerSnapshot.cacheKey} onUnavailable={onCity3DUnavailable} />
         <Scene backgroundColor={Color.fromCssColorString('#010409')} />
         <CesiumGlobe
           baseColor={Color.fromCssColorString('#07111f')}
