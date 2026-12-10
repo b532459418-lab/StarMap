@@ -19,7 +19,7 @@ test('Saving a user Key does NOT enable it until enableUserKey is explicitly cal
   assert.equal(ctrl.getActiveUserKey('google'), undefined)
   assert.equal(afterSave.cacheKey.includes(secret), false)
 
-  // Explicit activation switches payer to user-key
+  // Explicit activation switches source to user-key
   const afterEnable = ctrl.enableUserKey('google')
   assert.equal(afterEnable.context.source, 'google')
   assert.equal(afterEnable.context.payer, 'user-key')
@@ -30,34 +30,33 @@ test('Saving a user Key does NOT enable it until enableUserKey is explicitly cal
   assert.equal(afterEnable.cacheKey.includes(secret), false)
 })
 
-test('Switching account identity, credential version, or source closes old connection and discards late results', () => {
+test('Rotating a key or switching scope closes old connection and discards late results', () => {
   const ctrl = createMapPayerController({
     initialSource: 'google',
-    identityScope: 'acct:alice',
-    platformConfigured: { google: true },
+    identityScope: 'local:profile-a',
+    deployerConfigured: { google: true },
   })
-  assert.equal(ctrl.getSnapshot().context.payer, 'platform')
+  assert.equal(ctrl.getSnapshot().context.payer, 'deployer')
 
   let disposedCount = 0
   ctrl.registerActiveConnection(ctrl.getSnapshot().cacheKey, () => { disposedCount += 1 })
   const oldRequest = ctrl.beginRequest()
   assert.equal(oldRequest.isCurrent(), true)
 
-  // Account switch closes old paid connection and invalidates old in-flight request
-  ctrl.setIdentityScope('acct:bob')
+  // Scope switch closes old connection and invalidates old in-flight request
+  ctrl.setIdentityScope('local:profile-b')
   assert.equal(disposedCount, 1)
   assert.equal(oldRequest.isCurrent(), false)
   assert.equal(oldRequest.accept({ tiles: ['stale'] }), undefined)
-  assert.equal(ctrl.getSnapshot().context.payer, 'standard')
-  assert.equal(ctrl.getSnapshot().context.source, 'local')
+  assert.equal(ctrl.getSnapshot().cacheKey, 'google|local:profile-b|deployer|v0')
 
-  // Activate Bob's user key, then rotate to a new key -> old key connection torn down, must explicitly re-enable
-  ctrl.saveUserKey('cesium', 'eyJ-bob-v1')
+  // Activate user key, then rotate to a new key -> old key connection torn down, must explicitly re-enable
+  ctrl.saveUserKey('cesium', 'eyJ-local-v1')
   ctrl.enableUserKey('cesium')
   const v1Req = ctrl.beginRequest()
   ctrl.registerActiveConnection(ctrl.getSnapshot().cacheKey, () => { disposedCount += 1 })
 
-  ctrl.saveUserKey('cesium', 'eyJ-bob-v2')
+  ctrl.saveUserKey('cesium', 'eyJ-local-v2')
   assert.equal(disposedCount, 2)
   assert.equal(v1Req.isCurrent(), false)
   assert.equal(ctrl.getSnapshot().context.payer, 'standard')
@@ -65,36 +64,28 @@ test('Switching account identity, credential version, or source closes old conne
   assert.equal(ctrl.getSnapshot().userKeys.cesium.active, false)
 
   ctrl.enableUserKey('cesium')
-  assert.equal(ctrl.getSnapshot().cacheKey, 'cesium|acct:bob|user-key|v2')
+  assert.equal(ctrl.getSnapshot().cacheKey, 'cesium|local:profile-b|user-key|v2')
 })
 
-test('Platform unavailability falls back to local standard basemap without silently enabling saved user Key', () => {
-  const ctrl = createMapPayerController({
-    initialSource: 'google',
-    identityScope: 'acct:member-1',
-    platformConfigured: { google: true },
-  })
-  ctrl.saveUserKey('google', 'AIzaSy-SAVED-BUT-INACTIVE')
-  assert.equal(ctrl.getSnapshot().context.payer, 'platform')
+test('Clearing active user Key returns safely to standard local basemap without auto-enabling other saved keys', () => {
+  const ctrl = createMapPayerController({ initialSource: 'local' })
+  ctrl.saveUserKey('google', 'AIzaSy-GOOGLE-SAVED')
+  ctrl.saveUserKey('cesium', 'eyJ-CESIUM-SAVED')
+  ctrl.enableUserKey('google')
+  assert.equal(ctrl.getSnapshot().context.source, 'google')
 
   let disposed = 0
   ctrl.registerActiveConnection(ctrl.getSnapshot().cacheKey, () => { disposed += 1 })
 
-  const afterFallback = ctrl.handlePlatformUnavailable()
+  const afterClear = ctrl.clearUserKey('google')
   assert.equal(disposed, 1)
-  assert.equal(afterFallback.context.source, 'local')
-  assert.equal(afterFallback.context.payer, 'standard')
-  assert.equal(afterFallback.platformUnavailableNotice, true)
-  // Saved user key remains saved, NOT auto-enabled!
-  assert.equal(afterFallback.userKeys.google.saved, true)
-  assert.equal(afterFallback.userKeys.google.active, false)
-  assert.equal(ctrl.getActiveUserKey('google'), undefined)
-
-  // User explicitly chooses to enable their own Key afterward
-  const afterManualEnable = ctrl.enableUserKey('google')
-  assert.equal(afterManualEnable.context.source, 'google')
-  assert.equal(afterManualEnable.context.payer, 'user-key')
-  assert.equal(afterManualEnable.platformUnavailableNotice, false)
+  assert.equal(afterClear.context.source, 'local')
+  assert.equal(afterClear.context.payer, 'standard')
+  assert.equal(afterClear.userKeys.google.saved, false)
+  // Saved cesium key remains saved, NOT auto-enabled
+  assert.equal(afterClear.userKeys.cesium.saved, true)
+  assert.equal(afterClear.userKeys.cesium.active, false)
+  assert.equal(ctrl.getActiveUserKey('cesium'), undefined)
 })
 
 test('mapConnectionCacheKey formats deterministic opaque identity key without secrets', () => {
