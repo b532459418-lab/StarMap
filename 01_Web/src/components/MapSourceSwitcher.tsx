@@ -23,7 +23,6 @@ export function MapSourceSwitcher({ value, onChange }: MapSourceSwitcherProps) {
   const payerLabels: Record<MapPayerId, string> = {
     standard: t('payer.standard'),
     deployer: t('payer.deployer'),
-    platform: t('payer.platform'),
     'user-key': t('payer.user-key'),
   }
   const providerLabels: Record<MapCredentialProviderId, string> = {
@@ -83,11 +82,6 @@ export function MapSourceSwitcher({ value, onChange }: MapSourceSwitcherProps) {
           <p className="text-[11px] opacity-80 px-2 pb-1" data-testid="map-payer-indicator">
             {t('payerLabel', { payer: payerName })}
           </p>
-          {payerSnapshot.platformUnavailableNotice ? (
-            <p className="text-[11px] text-amber-300 px-2 pb-1" role="status">
-              {t('platformUnavailableFallback')}
-            </p>
-          ) : null}
           {mapSourceOptions.map((option) => {
             const usable = option.configured || mapPayerController.isSourceUsable(option.id)
             return (

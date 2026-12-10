@@ -1,6 +1,6 @@
 export type MapSourceId = 'cesium' | 'tianditu' | 'google' | 'local'
 export type MapCredentialProviderId = 'cesium' | 'tianditu' | 'google'
-export type MapPayerId = 'standard' | 'deployer' | 'platform' | 'user-key'
+export type MapPayerId = 'standard' | 'deployer' | 'user-key'
 
 export type MapConnectionContext = {
   readonly source: MapSourceId
@@ -20,8 +20,6 @@ export type MapUserKeySummary = {
 export type MapPayerSnapshot = {
   readonly context: MapConnectionContext
   readonly cacheKey: string
-  readonly platformAvailable: boolean
-  readonly platformUnavailableNotice: boolean
   readonly userKeys: Readonly<Record<MapCredentialProviderId, MapUserKeySummary>>
 }
 
@@ -36,14 +34,13 @@ export type MapPayerControllerOptions = {
   initialSource?: MapSourceId
   identityScope?: string
   deployerConfigured?: Partial<Record<MapCredentialProviderId, boolean>>
-  platformConfigured?: Partial<Record<MapCredentialProviderId, boolean>>
 }
 
 const PROVIDERS: readonly MapCredentialProviderId[] = ['cesium', 'tianditu', 'google']
 
 /**
- * Deterministic cache & connection identity key (V0.7 §3.2):
- * Keyed strictly by source, identity scope (account or deployment), payer, and opaque credential version.
+ * Deterministic local cache & connection identity key:
+ * Keyed strictly by source, local scope, credential mode, and opaque credential version.
  * Raw API keys are NEVER placed in cache keys, localStorage, or logs.
  */
 export function mapConnectionCacheKey(context: Pick<MapConnectionContext, 'source' | 'identityScope' | 'payer' | 'credentialVersion'>): string {
@@ -61,11 +58,6 @@ export function createMapPayerController(options: MapPayerControllerOptions = {}
     tianditu: Boolean(options.deployerConfigured?.tianditu),
     google: Boolean(options.deployerConfigured?.google),
   }
-  const platformConfigured: Record<MapCredentialProviderId, boolean> = {
-    cesium: Boolean(options.platformConfigured?.cesium),
-    tianditu: Boolean(options.platformConfigured?.tianditu),
-    google: Boolean(options.platformConfigured?.google),
-  }
 
   // Saved user BYOK credentials live strictly in memory (never localStorage or World Graph).
   const savedKeys = new Map<MapCredentialProviderId, { key: string; version: number }>()
@@ -76,14 +68,12 @@ export function createMapPayerController(options: MapPayerControllerOptions = {}
   let activePayer: MapPayerId = resolveInitialPayer(activeSource)
   let activeCredentialVersion = 0
   let epoch = 1
-  let platformUnavailableNotice = false
 
   const activeConnections = new Map<string, () => void>()
   const listeners = new Set<(snapshot: MapPayerSnapshot) => void>()
 
   function resolveInitialPayer(source: MapSourceId): MapPayerId {
     if (source === 'local') return 'standard'
-    if (platformConfigured[source]) return 'platform'
     if (deployerConfigured[source]) return 'deployer'
     return 'standard'
   }
@@ -113,8 +103,6 @@ export function createMapPayerController(options: MapPayerControllerOptions = {}
     return {
       context,
       cacheKey: mapConnectionCacheKey(context),
-      platformAvailable: PROVIDERS.some((p) => platformConfigured[p]),
-      platformUnavailableNotice,
       userKeys,
     }
   }
@@ -172,17 +160,17 @@ export function createMapPayerController(options: MapPayerControllerOptions = {}
       return savedKeys.get(provider)?.key
     },
 
-    /** Returns whether a provider is currently usable under any authorized payer (platform, deployer, or saved user key). */
+    /** Returns whether a provider is currently usable under local deployer config or a saved user key. */
     isSourceUsable(source: MapSourceId): boolean {
       if (source === 'local') return true
-      return Boolean(platformConfigured[source] || deployerConfigured[source] || savedKeys.has(source))
+      return Boolean(deployerConfigured[source] || savedKeys.has(source))
     },
 
     /**
-     * Step 1 of BYOK (V0.7 §3.2): Saving a user Key stores it and bumps its credential version
-     * WITHOUT automatically enabling it or switching away from the current payer.
+     * Step 1 of local BYOK: Saving a user Key stores it in memory and bumps its credential version
+     * WITHOUT automatically enabling it or switching away from the current source.
      * If that same provider is already active under 'user-key', tears down the old key's connection
-     * and requires explicit re-enable or refreshes safely only on explicit enableUserKey().
+     * and returns to local standard until enableUserKey() is explicitly called.
      */
     saveUserKey(provider: MapCredentialProviderId, rawKey: string): MapUserKeySummary {
       const trimmed = rawKey.trim()
@@ -205,15 +193,13 @@ export function createMapPayerController(options: MapPayerControllerOptions = {}
     },
 
     /**
-     * Step 2 of BYOK (V0.7 §3.2): Explicitly activate a previously saved user Key.
-     * Subsequent map requests bill the user's own provider account under a fresh epoch.
+     * Step 2 of local BYOK: Explicitly activate a previously saved user Key under a fresh epoch.
      */
     enableUserKey(provider: MapCredentialProviderId): MapPayerSnapshot {
       const saved = savedKeys.get(provider)
       if (!saved) {
         throw new Error('STARMAP_USER_KEY_NOT_SAVED')
       }
-      platformUnavailableNotice = false
       transition(provider, 'user-key', saved.version, true)
       return buildSnapshot()
     },
@@ -232,54 +218,18 @@ export function createMapPayerController(options: MapPayerControllerOptions = {}
     },
 
     /**
-     * Switch active account or deployment identity.
-     * Closes any active paid connection and increments epoch so late responses from the old identity are discarded.
+     * Switch active local deployment/profile scope.
+     * Closes any active provider connection and increments epoch so late responses from the old scope are discarded.
      */
     setIdentityScope(nextIdentityScope: string): MapPayerSnapshot {
       const normalized = nextIdentityScope.trim() || 'local-anonymous'
       if (normalized === identityScope) return buildSnapshot()
       identityScope = normalized
-      platformUnavailableNotice = false
-      // On identity change, fall back from platform/user-key paid connections to safe non-billed or rebuilt state.
-      if (activePayer === 'platform') {
-        transition('local', 'standard', 0, true)
-      } else {
-        transition(activeSource, activePayer, activeCredentialVersion, true)
-      }
+      transition(activeSource, activePayer, activeCredentialVersion, true)
       return buildSnapshot()
     },
 
-    /** Update whether a platform-funded provider is currently authorized by the Cloud entitlement/quota layer. */
-    setPlatformProviderAvailability(provider: MapCredentialProviderId, available: boolean): MapPayerSnapshot {
-      platformConfigured[provider] = available
-      if (!available && activePayer === 'platform' && activeSource === provider) {
-        platformUnavailableNotice = true
-        transition('local', 'standard', 0, true)
-      } else {
-        if (available) platformUnavailableNotice = false
-        emit()
-      }
-      return buildSnapshot()
-    },
-
-    /**
-     * Called when platform authorization fails or monthly map quota is exhausted (V0.7 §3.2):
-     * Immediately falls back to local standard basemap without silently enabling any saved user Key.
-     */
-    handlePlatformUnavailable(): MapPayerSnapshot {
-      for (const provider of PROVIDERS) {
-        platformConfigured[provider] = false
-      }
-      platformUnavailableNotice = true
-      if (activePayer === 'platform') {
-        transition('local', 'standard', 0, true)
-      } else {
-        emit()
-      }
-      return buildSnapshot()
-    },
-
-    /** Select a map source under an explicit or resolved payer. Never silently switches to a saved user key unless preferredPayer === 'user-key'. */
+    /** Select a map source under local standard, deployer env credentials, or an explicitly enabled user key. */
     selectSource(source: MapSourceId, preferredPayer?: MapPayerId): MapPayerSnapshot {
       if (source === 'local') {
         transition('local', 'standard', 0)
@@ -287,16 +237,6 @@ export function createMapPayerController(options: MapPayerControllerOptions = {}
       }
       if (preferredPayer === 'user-key') {
         return this.enableUserKey(source)
-      }
-      if (preferredPayer === 'platform') {
-        if (!platformConfigured[source]) {
-          platformUnavailableNotice = true
-          transition('local', 'standard', 0, true)
-          return buildSnapshot()
-        }
-        platformUnavailableNotice = false
-        transition(source, 'platform', 0)
-        return buildSnapshot()
       }
       if (preferredPayer === 'deployer') {
         if (!deployerConfigured[source]) {
@@ -307,15 +247,12 @@ export function createMapPayerController(options: MapPayerControllerOptions = {}
         return buildSnapshot()
       }
 
-      // Default resolution for standard source switch: keep active user-key only if already active for this source;
-      // otherwise prefer platform -> deployer -> local (never auto-activating an inactive saved user key).
+      // Default resolution for source switch: keep active user-key only if already active for this source;
+      // otherwise prefer deployer -> local (never auto-activating an inactive saved user key).
       if (activePayer === 'user-key' && activeSource === source && savedKeys.has(source)) {
         return buildSnapshot()
       }
-      if (platformConfigured[source]) {
-        platformUnavailableNotice = false
-        transition(source, 'platform', 0)
-      } else if (deployerConfigured[source]) {
+      if (deployerConfigured[source]) {
         transition(source, 'deployer', 0)
       } else {
         transition('local', 'standard', 0)
@@ -323,7 +260,7 @@ export function createMapPayerController(options: MapPayerControllerOptions = {}
       return buildSnapshot()
     },
 
-    /** Register an active paid provider connection so it is deterministically closed on identity/payer/version switch. */
+    /** Register an active provider connection so it is deterministically closed on scope/source/version switch. */
     registerActiveConnection(cacheKey: string, dispose: () => void): void {
       if (cacheKey !== mapConnectionCacheKey(currentContext())) {
         try { dispose() } catch { /* ignore */ }
