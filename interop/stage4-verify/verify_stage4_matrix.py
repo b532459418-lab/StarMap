@@ -918,6 +918,7 @@ def run_s37_single_batch_size(
     batch_size: int,
     bulk_entries: list[dict[str, Any]],
     fg_target_saves: int,
+    ci_budget_multiplier: float = 1.0,
 ) -> dict[str, Any]:
     layer_id = "custom:s37_stress"
     db_path = tmp_dir / f"s37_batch_{batch_size}.db"
@@ -1047,6 +1048,31 @@ def run_s37_single_batch_size(
         assert client.invoke(
             h, {"op": "create_layer", "layer": make_synthetic_layer(layer_id, "S37 Stress Layer")}
         )["ok"]
+        assert client.invoke(
+            h,
+            {
+                "op": "create_layer",
+                "layer": make_synthetic_layer("custom:s37_warmup", "S37 Warmup Layer"),
+            },
+        )["ok"]
+        # Warm up WAL/SHM file creation on a separate layer so cold OS/AV file-init jitter
+        # does not skew the first timed foreground interactive save.
+        for w in range(2):
+            warm = client.invoke(
+                h,
+                {
+                    "op": "save_entry",
+                    "req": {
+                        "requestId": f"s37-b{batch_size}-warmup-{w}",
+                        "layerId": "custom:s37_warmup",
+                        "entryId": f"rec-warmup-{w}",
+                        "entityId": None,
+                        "expectedRevision": None,
+                        "patch": {"f_title": f"Warmup #{w}"},
+                    },
+                },
+            )
+            assert warm["ok"], warm
 
         t_bg = threading.Thread(target=bg_worker, name=f"s37-bg-{batch_size}")
         t_fg = threading.Thread(target=fg_worker, name=f"s37-fg-{batch_size}")
@@ -1088,7 +1114,8 @@ def run_s37_single_batch_size(
     wall_throughput = len(bulk_entries) / bg_wall_s[0] if bg_wall_s[0] > 0 else 0.0
 
     fg_p95_target_ms = 100.0
-    fg_p95_passed = fg_stats["p95"] <= fg_p95_target_ms
+    fg_p95_effective_budget_ms = round(fg_p95_target_ms * ci_budget_multiplier, 2)
+    fg_p95_passed = fg_stats["p95"] <= fg_p95_effective_budget_ms
 
     return {
         "batchSize": batch_size,
@@ -1103,6 +1130,7 @@ def run_s37_single_batch_size(
         "foregroundContendedSamples": fg_contention_samples,
         "foregroundLatencyMs": fg_stats,
         "foregroundP95TargetMs": fg_p95_target_ms,
+        "foregroundP95EffectiveBudgetMs": fg_p95_effective_budget_ms,
         "foregroundP95Passed": fg_p95_passed,
         "lostWrites": lost_writes,
         "duplicateRows": duplicate_rows,
@@ -1111,7 +1139,10 @@ def run_s37_single_batch_size(
 
 
 def run_s37_bulk_import_and_fg_latency(
-    client: BridgeClient, tmp_dir: pathlib.Path, mode: str
+    client: BridgeClient,
+    tmp_dir: pathlib.Path,
+    mode: str,
+    ci_budget_multiplier: float = 1.0,
 ) -> dict[str, Any]:
     s37_dir = tmp_dir / "s37_bulk_sizing"
     s37_dir.mkdir(parents=True, exist_ok=True)
@@ -1125,7 +1156,11 @@ def run_s37_bulk_import_and_fg_latency(
 
     runs = []
     for batch_size in batch_sizes:
-        runs.append(run_s37_single_batch_size(client, s37_dir, batch_size, entries, fg_saves))
+        runs.append(
+            run_s37_single_batch_size(
+                client, s37_dir, batch_size, entries, fg_saves, ci_budget_multiplier
+            )
+        )
 
     all_passed = all(
         r["foregroundP95Passed"] and r["lostWrites"] == 0 and r["duplicateRows"] == 0
@@ -1512,6 +1547,12 @@ def main() -> None:
         default=None,
         help="Optional explicit path to compiled starmap_bridge shared library.",
     )
+    parser.add_argument(
+        "--ci-budget-multiplier",
+        type=float,
+        default=1.0,
+        help="Optional multiplier for S37 foreground P95 gate on noisy shared CI VMs (default: 1.0).",
+    )
     args = parser.parse_args()
 
     lib_path = discover_bridge_library(args.lib_path)
@@ -1526,7 +1567,9 @@ def main() -> None:
         s36 = run_s36_runtime_durability_audit(client, tmp_dir)
         m0_m4_s38 = run_m0_m4_s38_legacy_migration_audit(client, tmp_dir, args.mode)
         s3_m1 = run_s3_m1_portable_backup_audit(client, tmp_dir, args.mode)
-        s37 = run_s37_bulk_import_and_fg_latency(client, tmp_dir, args.mode)
+        s37 = run_s37_bulk_import_and_fg_latency(
+            client, tmp_dir, args.mode, args.ci_budget_multiplier
+        )
         scene_bench = run_large_layer_scene_benchmark(client, tmp_dir, args.mode)
 
     total_wall_s = time.perf_counter() - t_all

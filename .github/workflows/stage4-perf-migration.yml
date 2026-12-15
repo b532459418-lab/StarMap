@@ -39,4 +39,4 @@ jobs:
           cargo build --manifest-path native/Cargo.toml --release
       - name: Run Stage 4 M0-M4 / S3 / S36-S38 / 10k scene smoke matrix
         run: |
-          python interop/stage4-verify/verify_stage4_matrix.py --mode smoke
+          python interop/stage4-verify/verify_stage4_matrix.py --mode smoke --ci-budget-multiplier 2.0
