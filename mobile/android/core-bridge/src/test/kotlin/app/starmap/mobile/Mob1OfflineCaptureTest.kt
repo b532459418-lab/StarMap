@@ -1,0 +1,329 @@
+package app.starmap.mobile
+
+import org.json.JSONObject
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class Mob1OfflineCaptureTest {
+
+    private fun locateArchitectureFixture(): Path {
+        var dir: Path? = Paths.get("").toAbsolutePath().normalize()
+        while (dir != null) {
+            val candidate = dir.resolve("contracts/v15/fixtures/architecture.json")
+            if (Files.isRegularFile(candidate)) {
+                return candidate
+            }
+            dir = dir.parent
+        }
+        error("Could not locate contracts/v15/fixtures/architecture.json from ${Paths.get("").toAbsolutePath()}")
+    }
+
+    private fun seedArchitectureFixture(
+        bridge: StarMapMobileBridge,
+        handle: Long,
+        fixture: JSONObject,
+    ) {
+        val layers = fixture.getJSONArray("layers")
+        for (i in 0 until layers.length()) {
+            bridge.createLayer(handle, layers.getJSONObject(i))
+        }
+
+        val entities = fixture.getJSONArray("entities")
+        for (i in 0 until entities.length()) {
+            bridge.upsertEntity(handle, entities.getJSONObject(i))
+        }
+
+        val entries = fixture.getJSONArray("entries")
+        for (i in 0 until entries.length()) {
+            val entry = entries.getJSONObject(i)
+            val entryId = entry.getString("entryId")
+            bridge.saveEntry(
+                handle = handle,
+                requestId = "seed-$entryId",
+                layerId = entry.getString("layerId"),
+                entryId = entryId,
+                entityId = if (entry.isNull("entityId")) null else entry.getString("entityId"),
+                expectedRevision = null,
+                patch = entry.getJSONObject("values"),
+                taskId = null,
+            )
+        }
+    }
+
+    private fun deleteDbFiles(dbPath: Path) {
+        Files.deleteIfExists(dbPath)
+        Files.deleteIfExists(Paths.get("${dbPath}-wal"))
+        Files.deleteIfExists(Paths.get("${dbPath}-shm"))
+    }
+
+    @Test
+    fun s2AndMob1OfflineCaptureSurvivesProcessKillIdempotentRetryAndPortableBackup() {
+        val bridge = StarMapMobileBridge()
+        assertEquals(1, bridge.bridgeVersion())
+
+        val fixture = JSONObject(Files.readString(locateArchitectureFixture(), StandardCharsets.UTF_8))
+        val libraryId = fixture.getString("libraryId")
+        val timberPavilionEntityId = "ent-01930000-0000-7000-8000-000000000102"
+        val newObservationEntryId = "rec-01930000-0000-7000-8000-000000000304"
+        val captureRequestId = "req-mob1-s2-timber-pavilion-obs-1"
+        val observedAt = "2026-06-15T14:20:00+02:00"
+        val observationNote = "木屋展亭南侧悬挑木构节点，离线无定位权限记录"
+        val photoHandle = PhotoHandleRef(
+            attachmentId = "att-01930000-0000-7000-8000-000000000401",
+            handleUri = "content://media/picker/0/com.android.providers.media.photopicker/media/10042",
+            mimeType = "image/jpeg",
+            byteSize = 312_480L,
+            sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            displayName = "timber_pavilion_joinery.jpg",
+        )
+
+        val tempDir = Files.createTempDirectory("starmap-mob1-s2-")
+        val dbPath = tempDir.resolve("starmap_mobile_v5.db")
+        val backupPath = tempDir.resolve("starmap_mobile_exchange_backup.db")
+
+        try {
+            // 1. Open disk-backed Format v5 SQLite store and verify §10.2.1 WAL-reset runtime audit.
+            val (opened1, controller1) = OfflineCaptureController.open(
+                libraryId = libraryId,
+                dbPath = dbPath.toString(),
+                bridge = bridge,
+            )
+            var controller1Closed = false
+            try {
+                assertEquals(5, opened1.storeFormatVersion)
+
+                val audit = controller1.runtimeAudit()
+                assertNotNull(audit, "Disk-backed Format v5 store must report SqliteRuntimeAudit")
+                assertTrue(audit.walResetFixVerified, "SQLite WAL-reset fix gate must be verified")
+                assertEquals("wal", audit.journalMode.lowercase())
+                assertTrue(audit.synchronousLevel >= 2L, "Expected synchronous >= FULL (2), got ${audit.synchronousLevel}")
+                assertEquals(1L, audit.foreignKeys)
+
+                // 2. Seed 3 buildings + 3 observations from contracts/v15/fixtures/architecture.json.
+                seedArchitectureFixture(bridge, controller1.sessionHandle, fixture)
+
+                val initialArch = controller1.queryLayer(OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID)
+                assertEquals(3, initialArch.totalCount)
+                assertEquals(2, initialArch.placedCount)
+                assertEquals(1, initialArch.unplacedCount)
+
+                val initialObs = controller1.queryObservations()
+                assertEquals(3, initialObs.totalCount)
+                assertEquals(
+                    0,
+                    initialObs.entries.count { it.values.optString("rel_building") == timberPavilionEntityId },
+                    "Timber Pavilion starts with 0 observations in architecture.json",
+                )
+
+                // 3. Capture 4th observation on Timber Pavilion offline with locationPermissionGranted = false
+                //    and a controlled photo handle reference (never raw bytes).
+                val captured = controller1.captureOfflineObservation(
+                    entryId = newObservationEntryId,
+                    targetBuildingEntityId = timberPavilionEntityId,
+                    note = observationNote,
+                    photoHandleRef = photoHandle,
+                    locationPermissionGranted = false,
+                    coordinates = GeoPoint(lat = 0.0, lon = 0.0), // Must be ignored when permission is denied
+                    observedAt = observedAt,
+                    requestId = captureRequestId,
+                )
+
+                assertFalse(captured.receipt.idempotentReplay)
+                assertEquals(1L, captured.receipt.entryRevision)
+                assertEquals("placed", captured.receipt.positionStatus)
+                assertTrue(captured.locationDeniedFallback)
+                assertEquals(
+                    OfflineCaptureController.ATTACHMENT_STATE_LOCAL_REGISTERED,
+                    captured.attachmentState,
+                )
+                assertEquals("placed", captured.resolvedPosition.status)
+                assertEquals(1, captured.resolvedPosition.points.size)
+                assertEquals(47.376887, captured.resolvedPosition.points[0].lat, 1e-6)
+                assertEquals(8.541694, captured.resolvedPosition.points[0].lon, 1e-6)
+
+                // 4. Simulate Android OS process kill by closing the library handle completely.
+                controller1.close()
+                controller1Closed = true
+            } finally {
+                if (!controller1Closed) {
+                    runCatching { controller1.close() }
+                }
+            }
+
+            // Verify closed handle is rejected by Rust bridge.
+            val closedErr = assertFailsWith<StarMapBridgeException> {
+                bridge.queryView(controller1.sessionHandle, OfflineCaptureController.DEFAULT_OBSERVATION_LAYER_ID)
+            }
+            assertEquals("LIBRARY_CLOSED", closedErr.code)
+
+            // 5. Reopen a brand-new session on the exact same Format v5 SQLite path.
+            val (opened2, controller2) = OfflineCaptureController.open(
+                libraryId = libraryId,
+                dbPath = dbPath.toString(),
+                bridge = bridge,
+            )
+            try {
+                assertTrue(opened2.libraryRevision >= opened1.libraryRevision)
+
+                val reopenedObs = controller2.queryObservations()
+                assertEquals(4, reopenedObs.totalCount)
+                assertEquals(3, reopenedObs.placedCount)
+                assertEquals(1, reopenedObs.unplacedCount)
+
+                val timberObsList = reopenedObs.entries.filter {
+                    it.values.optString("rel_building") == timberPavilionEntityId
+                }
+                assertEquals(1, timberObsList.size, "Timber Pavilion must have exactly 1 observation after restart")
+
+                val timberObs = timberObsList.single()
+                assertEquals(newObservationEntryId, timberObs.entryId)
+                assertEquals(observationNote, timberObs.values.getString("f_note"))
+                assertTrue(
+                    timberObs.values.isNull("f_capture_point"),
+                    "Denied location permission must not store GPS coordinates in f_capture_point",
+                )
+                assertEquals(
+                    OfflineCaptureController.ATTACHMENT_STATE_LOCAL_REGISTERED,
+                    timberObs.values.getString("f_attachment_state"),
+                )
+
+                val persistedAttachment = OfflineCaptureController.extractAttachmentMetadata(timberObs)
+                assertNotNull(persistedAttachment)
+                assertEquals(photoHandle.attachmentId, persistedAttachment.attachmentId)
+                assertEquals(photoHandle.handleUri, persistedAttachment.handleRef)
+                assertEquals(photoHandle.mimeType, persistedAttachment.mimeType)
+                assertEquals(
+                    OfflineCaptureController.ATTACHMENT_STATE_LOCAL_REGISTERED,
+                    persistedAttachment.attachmentState,
+                )
+                assertEquals(photoHandle.byteSize, persistedAttachment.byteSize)
+                assertEquals(photoHandle.sha256, persistedAttachment.sha256)
+                assertEquals(photoHandle.displayName, persistedAttachment.displayName)
+
+                // 6. Replay the exact same offline capture request after restart (S2 idempotency).
+                val retry = controller2.captureOfflineObservation(
+                    entryId = newObservationEntryId,
+                    targetBuildingEntityId = timberPavilionEntityId,
+                    note = observationNote,
+                    photoHandleRef = photoHandle,
+                    locationPermissionGranted = false,
+                    coordinates = null,
+                    observedAt = observedAt,
+                    requestId = captureRequestId,
+                )
+                assertTrue(retry.receipt.idempotentReplay, "Retry with same requestId must be an idempotent replay")
+                assertEquals(1L, retry.receipt.entryRevision)
+                assertEquals(4, controller2.queryObservations().totalCount, "Idempotent retry must produce zero duplicates")
+
+                // 7. Export portable offline exchange backup (VACUUM INTO) for Windows desktop readback.
+                val exported = controller2.exportOfflineExchangeBackup(backupPath.toString())
+                assertTrue(exported.exported)
+                assertEquals(backupPath.toString(), exported.targetPath)
+                assertTrue(Files.isRegularFile(backupPath) && Files.size(backupPath) > 0L)
+            } finally {
+                controller2.close()
+            }
+
+            // 8. Open the exported portable backup as a brand-new session and confirm full readback.
+            val (_, backupController) = OfflineCaptureController.open(
+                libraryId = libraryId,
+                dbPath = backupPath.toString(),
+                bridge = bridge,
+            )
+            try {
+                val backupArch = backupController.queryLayer(OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID)
+                assertEquals(3, backupArch.totalCount)
+
+                val backupObs = backupController.queryObservations()
+                assertEquals(4, backupObs.totalCount)
+                val backupTimberObs = backupObs.entries.single { it.entryId == newObservationEntryId }
+                assertEquals(observationNote, backupTimberObs.values.getString("f_note"))
+                val backupAttachment = OfflineCaptureController.extractAttachmentMetadata(backupTimberObs)
+                assertNotNull(backupAttachment)
+                assertEquals(photoHandle.handleUri, backupAttachment.handleRef)
+                assertEquals(
+                    OfflineCaptureController.ATTACHMENT_STATE_LOCAL_REGISTERED,
+                    backupAttachment.attachmentState,
+                )
+
+                val backupPos = backupController.resolvePosition(newObservationEntryId)
+                assertEquals("placed", backupPos.status)
+                assertEquals(47.376887, backupPos.points.single().lat, 1e-6)
+                assertEquals(8.541694, backupPos.points.single().lon, 1e-6)
+            } finally {
+                backupController.close()
+            }
+        } finally {
+            deleteDbFiles(dbPath)
+            deleteDbFiles(backupPath)
+            Files.deleteIfExists(tempDir)
+        }
+    }
+
+    @Test
+    fun deniedLocationOnUnplacedBuildingSavesUnplacedAndRejectsInlinePhotoBytes() {
+        val bridge = StarMapMobileBridge()
+        val fixture = JSONObject(Files.readString(locateArchitectureFixture(), StandardCharsets.UTF_8))
+        val libraryId = fixture.getString("libraryId")
+        val northbankWarehouseEntityId = "ent-01930000-0000-7000-8000-000000000103"
+
+        val tempDir = Files.createTempDirectory("starmap-mob1-unplaced-")
+        val dbPath = tempDir.resolve("starmap_unplaced_v5.db")
+
+        try {
+            val (_, controller) = OfflineCaptureController.open(
+                libraryId = libraryId,
+                dbPath = dbPath.toString(),
+                bridge = bridge,
+            )
+            try {
+                seedArchitectureFixture(bridge, controller.sessionHandle, fixture)
+
+                // Reject inline data URI raw bytes before crossing bridge (§4.1).
+                assertFailsWith<IllegalArgumentException> {
+                    controller.captureOfflineObservation(
+                        entryId = "rec-inline-rejected",
+                        targetBuildingEntityId = northbankWarehouseEntityId,
+                        note = "Should never accept raw base64 photo bytes",
+                        photoHandleRef = PhotoHandleRef(
+                            attachmentId = "att-bad",
+                            handleUri = "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+                        ),
+                        locationPermissionGranted = false,
+                    )
+                }
+
+                // Capture on unplaced building with denied location permission -> saves cleanly as unplaced.
+                val res = controller.captureOfflineObservation(
+                    entryId = "rec-01930000-0000-7000-8000-000000000305",
+                    targetBuildingEntityId = northbankWarehouseEntityId,
+                    note = "北岸旧仓外立面砖墙补记（无 GPS、建筑未落点）",
+                    photoHandleRef = null,
+                    locationPermissionGranted = false,
+                    coordinates = null,
+                    observedAt = "2026-06-16T08:15:00+02:00",
+                    requestId = "req-mob1-unplaced-warehouse",
+                )
+                assertEquals("unplaced", res.receipt.positionStatus)
+                assertEquals("unplaced", res.resolvedPosition.status)
+                assertTrue(res.resolvedPosition.points.isEmpty())
+                assertTrue(res.locationDeniedFallback)
+                assertNull(res.attachmentState)
+            } finally {
+                controller.close()
+            }
+        } finally {
+            deleteDbFiles(dbPath)
+            Files.deleteIfExists(tempDir)
+        }
+    }
+}
