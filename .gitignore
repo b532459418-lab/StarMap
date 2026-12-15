@@ -22,6 +22,8 @@ desktop/.slim-build/
 native/target/
 interop/csharp-tests/bin/
 interop/csharp-tests/obj/
+desktop/windows/**/bin/
+desktop/windows/**/obj/
 interop/kotlin-tests/.gradle/
 interop/kotlin-tests/build/
 interop/swift-tests/.build/

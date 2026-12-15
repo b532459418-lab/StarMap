@@ -1,0 +1,158 @@
+{
+  "generatedBy": "verify_g1_scene.py",
+  "planar2d": {
+    "diagnostics": [],
+    "effectiveThemeId": "editorial_light",
+    "features": [
+      {
+        "colorRole": "accent_primary",
+        "effectivePresetId": "pin.architectural.minimal",
+        "entryId": "rec-01930000-0000-7000-8000-000000000201",
+        "fallbackApplied": false,
+        "featureId": "lref-01::rec-01930000-0000-7000-8000-000000000201::0",
+        "label": "河湾图书馆",
+        "lat": 35.681236,
+        "layerId": "custom:architecture",
+        "layerRefId": "lref-01",
+        "lon": 139.767125,
+        "precision": "exact",
+        "requestedPresetId": "pin.architectural.minimal",
+        "shape": "circle"
+      },
+      {
+        "colorRole": "accent_primary",
+        "effectivePresetId": "pin.architectural.minimal",
+        "entryId": "rec-01930000-0000-7000-8000-000000000202",
+        "fallbackApplied": false,
+        "featureId": "lref-01::rec-01930000-0000-7000-8000-000000000202::0",
+        "label": "木屋展亭",
+        "lat": 47.376887,
+        "layerId": "custom:architecture",
+        "layerRefId": "lref-01",
+        "lon": 8.541694,
+        "precision": "exact",
+        "requestedPresetId": "pin.architectural.minimal",
+        "shape": "circle"
+      }
+    ],
+    "frameGeneration": 10,
+    "libraryRevision": 12,
+    "mapId": "map-01930000-0000-7000-8000-000000000501",
+    "mapRevision": 1,
+    "paritySha256": "d0bc8d5d65f01f44f549a0f275869f2fd2af14246626d81c19b3d91ce8ee09db",
+    "projection": "planar2d",
+    "requestedThemeId": "editorial_light",
+    "themeFallbackApplied": false,
+    "worldReleaseId": "W42"
+  },
+  "globe3d": {
+    "diagnostics": [],
+    "effectiveThemeId": "editorial_light",
+    "features": [
+      {
+        "colorRole": "accent_primary",
+        "effectivePresetId": "pin.architectural.minimal",
+        "entryId": "rec-01930000-0000-7000-8000-000000000201",
+        "fallbackApplied": false,
+        "featureId": "lref-01::rec-01930000-0000-7000-8000-000000000201::0",
+        "label": "河湾图书馆",
+        "lat": 35.681236,
+        "layerId": "custom:architecture",
+        "layerRefId": "lref-01",
+        "lon": 139.767125,
+        "precision": "exact",
+        "requestedPresetId": "pin.architectural.minimal",
+        "shape": "circle"
+      },
+      {
+        "colorRole": "accent_primary",
+        "effectivePresetId": "pin.architectural.minimal",
+        "entryId": "rec-01930000-0000-7000-8000-000000000202",
+        "fallbackApplied": false,
+        "featureId": "lref-01::rec-01930000-0000-7000-8000-000000000202::0",
+        "label": "木屋展亭",
+        "lat": 47.376887,
+        "layerId": "custom:architecture",
+        "layerRefId": "lref-01",
+        "lon": 8.541694,
+        "precision": "exact",
+        "requestedPresetId": "pin.architectural.minimal",
+        "shape": "circle"
+      }
+    ],
+    "frameGeneration": 11,
+    "libraryRevision": 12,
+    "mapId": "map-01930000-0000-7000-8000-000000000501",
+    "mapRevision": 1,
+    "paritySha256": "d0bc8d5d65f01f44f549a0f275869f2fd2af14246626d81c19b3d91ce8ee09db",
+    "projection": "globe3d",
+    "requestedThemeId": "editorial_light",
+    "themeFallbackApplied": false,
+    "worldReleaseId": "W42"
+  },
+  "fallbackS12": {
+    "diagnostics": [
+      {
+        "effective": "editorial_light",
+        "fallbackApplied": true,
+        "requested": "future_theme_v99",
+        "targetId": "map-01930000-0000-7000-8000-000000000502"
+      },
+      {
+        "effective": "pin.default.neutral",
+        "fallbackApplied": true,
+        "requested": "future.unknown.preset",
+        "targetId": "lref-02"
+      }
+    ],
+    "effectiveThemeId": "editorial_light",
+    "features": [
+      {
+        "colorRole": "neutral",
+        "effectivePresetId": "pin.default.neutral",
+        "entryId": "rec-01930000-0000-7000-8000-000000000201",
+        "fallbackApplied": true,
+        "featureId": "lref-02::rec-01930000-0000-7000-8000-000000000201::0",
+        "label": "河湾图书馆",
+        "lat": 35.681236,
+        "layerId": "custom:architecture",
+        "layerRefId": "lref-02",
+        "lon": 139.767125,
+        "precision": "exact",
+        "requestedPresetId": "future.unknown.preset",
+        "shape": "circle"
+      },
+      {
+        "colorRole": "neutral",
+        "effectivePresetId": "pin.default.neutral",
+        "entryId": "rec-01930000-0000-7000-8000-000000000202",
+        "fallbackApplied": true,
+        "featureId": "lref-02::rec-01930000-0000-7000-8000-000000000202::0",
+        "label": "木屋展亭",
+        "lat": 47.376887,
+        "layerId": "custom:architecture",
+        "layerRefId": "lref-02",
+        "lon": 8.541694,
+        "precision": "exact",
+        "requestedPresetId": "future.unknown.preset",
+        "shape": "circle"
+      }
+    ],
+    "frameGeneration": 12,
+    "libraryRevision": 12,
+    "mapId": "map-01930000-0000-7000-8000-000000000502",
+    "mapRevision": 1,
+    "paritySha256": "a2ed2c911c436ac0a257d66b37589f94f3f3b91f7ec48288a57a01d0a9b9f6ae",
+    "projection": "planar2d",
+    "requestedThemeId": "future_theme_v99",
+    "themeFallbackApplied": true,
+    "worldReleaseId": "W42"
+  },
+  "benchmark1000Frames": {
+    "totalMs": 61.69,
+    "p50Ms": 0.0482,
+    "p95Ms": 0.1124,
+    "budget60HzMs": 16.67,
+    "budget120HzMs": 8.33
+  }
+}

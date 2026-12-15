@@ -4,6 +4,7 @@ members = [
   "domain",
   "store",
   "application",
+  "render",
   "bridge",
 ]
 

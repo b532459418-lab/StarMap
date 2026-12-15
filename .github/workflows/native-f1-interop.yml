@@ -36,6 +36,10 @@ jobs:
         shell: pwsh
         run: |
           python interop/abi-smoke/verify_cdylib.py
+      - name: Validate G1 scene resolver, 2D/3D parity SHA and 120Hz budget
+        shell: pwsh
+        run: |
+          python interop/render-bench/verify_g1_scene.py
       - name: Build and run C# P/Invoke interop suite
         shell: pwsh
         run: |
@@ -61,6 +65,9 @@ jobs:
       - name: Validate A1 JSON fixtures and live C-ABI smoke
         run: |
           python3 interop/abi-smoke/verify_cdylib.py
+      - name: Validate G1 scene resolver, 2D/3D parity SHA and 120Hz budget
+        run: |
+          python3 interop/render-bench/verify_g1_scene.py
       - name: Build and run Kotlin JNA interop suite
         working-directory: interop/kotlin-tests
         run: |
@@ -78,6 +85,9 @@ jobs:
       - name: Validate A1 JSON fixtures and live C-ABI smoke
         run: |
           python3 interop/abi-smoke/verify_cdylib.py
+      - name: Validate G1 scene resolver, 2D/3D parity SHA and 120Hz budget
+        run: |
+          python3 interop/render-bench/verify_g1_scene.py
       - name: Build and run Swift SPM interop suite
         working-directory: interop/swift-tests
         env:
