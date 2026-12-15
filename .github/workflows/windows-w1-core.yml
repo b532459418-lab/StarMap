@@ -1,0 +1,38 @@
+name: Windows W1 Native Core E2E
+
+on:
+  pull_request:
+    paths:
+      - "contracts/**"
+      - "native/**"
+      - "desktop/windows/**"
+      - ".github/workflows/windows-w1-core.yml"
+  push:
+    branches:
+      - main
+      - "feat/v15-*"
+    paths:
+      - "contracts/**"
+      - "native/**"
+      - "desktop/windows/**"
+      - ".github/workflows/windows-w1-core.yml"
+  workflow_dispatch:
+
+jobs:
+  windows-w1-e2e:
+    name: Windows Rust + W1 Core (.NET 8)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build Rust release cdylib
+        shell: pwsh
+        run: |
+          cargo build --manifest-path native/Cargo.toml --release
+      - name: Build and run W1 Windows Core E2E suite
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD\native\target\release;$env:PATH"
+          dotnet run --project desktop/windows/StarMap.Windows.Core.Tests/StarMap.Windows.Core.Tests.csproj -c Release
