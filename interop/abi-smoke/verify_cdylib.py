@@ -7,6 +7,7 @@ import json
 import pathlib
 import statistics
 import sys
+import tempfile
 import time
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -230,8 +231,183 @@ def main() -> None:
     after_close = invoke(h, {"op": "undo"})
     assert not after_close["ok"] and after_close["error"]["code"] == "LIBRARY_CLOSED"
 
+    # 3. Disk-Backed Format v5 Persistence E2E test
+    sqlite_ver = run_disk_backed_v5_e2e(arch, pub)
+
     print(f"ABI SMOKE PASSED ({lib_path.name})")
     print(f"  1,000 C-ABI roundtrips: total={total_ms:.2f} ms | P50={p50:.1f} us | P95={p95:.1f} us")
+    print(f"  Format v5 SQLite E2E PASSED (bundled sqlite_version={sqlite_ver}, 152 persisted entries, portable backup sanitized)")
+
+
+def run_disk_backed_v5_e2e(arch: dict, pub: dict) -> str:
+    p17 = pub["places"][0]
+    with tempfile.TemporaryDirectory(prefix="starmap_v5_e2e_") as tmpdir:
+        tmp = pathlib.Path(tmpdir)
+        temp_db = str(tmp / "library_v5.db")
+        backup_path = str(tmp / "library_v5_portable_backup.db")
+
+        # Open disk-backed v5 store
+        opened = open_lib({
+            "libraryId": "lib-v5-disk-e2e",
+            "hostBridgeVersion": 1,
+            "distribution": "community",
+            "dbPath": temp_db,
+        })
+        assert opened["ok"], opened
+        h_disk = opened["data"]["handle"]
+
+        try:
+            # Verify SQLite WAL-reset >= 3.51.3 runtime gate & durability pragmas
+            audit_resp = invoke(h_disk, {"op": "runtime_audit"})
+            assert audit_resp["ok"], audit_resp
+            audit = audit_resp["data"]
+            assert audit is not None
+            assert audit["walResetFixVerified"] is True, audit
+            assert audit["journalMode"].lower() == "wal", audit
+            assert audit["synchronousLevel"] >= 2, audit
+            assert audit["foreignKeys"] == 1, audit
+            sqlite_ver = audit["version"]
+
+            # Create layer
+            r_layer = invoke(h_disk, {"op": "create_layer", "layer": arch["layers"][0]})
+            assert r_layer["ok"], r_layer
+
+            # Save unplaced entry
+            r_unplaced = invoke(h_disk, {
+                "op": "save_entry",
+                "req": {
+                    "requestId": "v5-e2e-unplaced",
+                    "layerId": "custom:architecture",
+                    "entryId": "rec-v5-unplaced",
+                    "entityId": None,
+                    "expectedRevision": None,
+                    "patch": {"f_title": "Unplaced Draft", "f_point": None},
+                    "taskId": None,
+                },
+            })
+            assert r_unplaced["ok"] and r_unplaced["data"]["positionStatus"] == "unplaced", r_unplaced
+
+            # Save placed entry
+            r_placed = invoke(h_disk, {
+                "op": "save_entry",
+                "req": {
+                    "requestId": "v5-e2e-placed",
+                    "layerId": "custom:architecture",
+                    "entryId": "rec-v5-placed",
+                    "entityId": None,
+                    "expectedRevision": None,
+                    "patch": {
+                        "f_title": "Placed Landmark",
+                        "f_point": {"lat": 35.681236, "lon": 139.767125, "precision": "exact"},
+                    },
+                    "taskId": None,
+                },
+            })
+            assert r_placed["ok"] and r_placed["data"]["positionStatus"] == "placed", r_placed
+
+            # Save non-portable L1 snapshot (portable defaults to False)
+            r_snap = invoke(h_disk, {
+                "op": "put_bound_snapshot",
+                "snapshot": {
+                    "publicPlaceId": p17["publicPlaceId"],
+                    "placeRevision": p17["placeRevision"],
+                    "worldReleaseId": pub["worldReleaseId"],
+                    "sourcePolicyRevision": pub["sourcePolicyRevision"],
+                    "restrictionEpoch": pub["restrictionEpoch"],
+                    "status": "partial",
+                    "verifiedAt": "2026-12-16T00:00:00Z",
+                    "expiresAt": "2027-01-15T00:00:00Z",
+                    "fieldMask": p17["offlineAllowedFields"],
+                    "names": p17["names"],
+                    "category": p17["category"],
+                    "point": p17["point"],
+                    "address": p17["address"],
+                },
+            })
+            assert r_snap["ok"], r_snap
+
+            # Bulk import 150 rows in 50-row chunks -> 3 committed batches
+            bulk_rows = [
+                {
+                    "entryId": f"rec-v5-bulk-{i:04d}",
+                    "layerId": "custom:architecture",
+                    "entityId": None,
+                    "revision": 1,
+                    "values": {"f_title": f"Synthetic Structure {i}"},
+                }
+                for i in range(150)
+            ]
+            r_bulk = invoke(h_disk, {
+                "op": "bulk_import_entries",
+                "entries": bulk_rows,
+                "chunk_size": 50,
+            })
+            assert r_bulk["ok"], r_bulk
+            assert r_bulk["data"]["totalEntries"] == 150, r_bulk
+            assert r_bulk["data"]["committedBatches"] == 3, r_bulk
+            assert r_bulk["data"]["chunkSize"] == 50, r_bulk
+
+            # Export sanitized portable backup
+            r_export = invoke(h_disk, {
+                "op": "export_portable_backup",
+                "target_path": backup_path,
+            })
+            assert r_export["ok"], r_export
+        finally:
+            assert close_lib(h_disk)["ok"]
+
+        # Re-open original temp_db via fresh handle -> assert all 152 entries & L1 snapshot intact
+        reopened = open_lib({
+            "libraryId": "lib-v5-disk-e2e",
+            "hostBridgeVersion": 1,
+            "distribution": "community",
+            "dbPath": temp_db,
+        })
+        assert reopened["ok"], reopened
+        h_reopen = reopened["data"]["handle"]
+        try:
+            view_reopen = invoke(h_reopen, {"op": "query_view", "layer_id": "custom:architecture"})
+            assert view_reopen["ok"], view_reopen
+            assert view_reopen["data"]["totalCount"] == 152, view_reopen["data"]
+            assert view_reopen["data"]["placedCount"] == 1, view_reopen["data"]
+            assert view_reopen["data"]["unplacedCount"] == 151, view_reopen["data"]
+
+            snap_reopen = invoke(h_reopen, {
+                "op": "read_bound_place",
+                "public_place_id": "P17",
+                "locale_chain": ["zh-Hant-TW", "zh-Hant", "en"],
+            })
+            assert snap_reopen["ok"], snap_reopen
+            assert snap_reopen["data"]["resolvedName"] == "河灣圖書館", snap_reopen
+            assert snap_reopen["data"]["address"] is None, snap_reopen
+        finally:
+            assert close_lib(h_reopen)["ok"]
+
+        # Open portable backup -> assert all 152 entries intact while non-portable L1 snapshot stripped
+        opened_bak = open_lib({
+            "libraryId": "lib-v5-disk-e2e-backup",
+            "hostBridgeVersion": 1,
+            "distribution": "community",
+            "dbPath": backup_path,
+        })
+        assert opened_bak["ok"], opened_bak
+        h_bak = opened_bak["data"]["handle"]
+        try:
+            view_bak = invoke(h_bak, {"op": "query_view", "layer_id": "custom:architecture"})
+            assert view_bak["ok"], view_bak
+            assert view_bak["data"]["totalCount"] == 152, view_bak["data"]
+            assert view_bak["data"]["placedCount"] == 1, view_bak["data"]
+
+            snap_bak = invoke(h_bak, {
+                "op": "read_bound_place",
+                "public_place_id": "P17",
+                "locale_chain": ["en"],
+            })
+            assert not snap_bak["ok"] and snap_bak["error"]["code"] == "NOT_FOUND", snap_bak
+        finally:
+            assert close_lib(h_bak)["ok"]
+
+        return sqlite_ver
 
 
 if __name__ == "__main__":

@@ -269,6 +269,7 @@ dependencies = [
  "serde",
  "serde_json",
  "starmap-domain",
+ "starmap-store",
 ]
 
 [[package]]

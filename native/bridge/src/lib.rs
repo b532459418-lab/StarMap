@@ -3,8 +3,8 @@ use starmap_application::{BatchPatchRequest, LibrarySession, OpenLibraryRequest,
 use starmap_domain::map_doc::{MapChangeIntent, MapDocument};
 use starmap_domain::rollup::RollupOp;
 use starmap_domain::{
-    validate_relation_acyclic, BoundPlaceSnapshot, DomainError, EntityRecord, LayerDef,
-    PlaceBinding, BRIDGE_CONTRACT_VERSION,
+    validate_relation_acyclic, BoundPlaceSnapshot, DomainError, EntityRecord, EntryRecord,
+    LayerDef, PlaceBinding, BRIDGE_CONTRACT_VERSION,
 };
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
@@ -65,6 +65,10 @@ unsafe fn read_c_str(ptr: *const c_char) -> Result<String, DomainError> {
         })
 }
 
+fn default_chunk_size() -> usize {
+    100
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum BridgeCommand {
@@ -73,7 +77,11 @@ enum BridgeCommand {
     UpsertEntity { entity: EntityRecord },
     SaveEntry { req: SaveEntryRequest },
     BindPlace { binding: PlaceBinding },
-    PutBoundSnapshot { snapshot: BoundPlaceSnapshot },
+    PutBoundSnapshot {
+        snapshot: BoundPlaceSnapshot,
+        #[serde(default)]
+        portable: bool,
+    },
     BumpRestrictionEpoch { epoch: u64 },
     ReadBoundPlace {
         public_place_id: String,
@@ -95,6 +103,20 @@ enum BridgeCommand {
         target_id: String,
         rollup_op: RollupOp,
         value_field: Option<String>,
+    },
+    RuntimeAudit,
+    ExportPortableBackup {
+        #[serde(alias = "targetPath")]
+        target_path: String,
+    },
+    BulkImportEntries {
+        entries: Vec<EntryRecord>,
+        #[serde(default = "default_chunk_size", alias = "chunkSize")]
+        chunk_size: usize,
+    },
+    ImportLegacyV4 {
+        #[serde(alias = "v4JsonPath")]
+        v4_json_path: String,
     },
 }
 
@@ -181,8 +203,8 @@ pub unsafe extern "C" fn starmap_invoke(handle: u64, cmd_json: *const c_char) ->
         BridgeCommand::BindPlace { binding } => session
             .bind_place(binding)
             .map(|rev| serde_json::json!({ "libraryRevision": rev })),
-        BridgeCommand::PutBoundSnapshot { snapshot } => {
-            session.put_bound_snapshot(snapshot);
+        BridgeCommand::PutBoundSnapshot { snapshot, portable } => {
+            session.put_bound_snapshot_with_portability(snapshot, portable);
             Ok(serde_json::json!({ "saved": true }))
         }
         BridgeCommand::BumpRestrictionEpoch { epoch } => {
@@ -245,6 +267,22 @@ pub unsafe extern "C" fn starmap_invoke(handle: u64, cmd_json: *const c_char) ->
                 value_field.as_deref(),
             )
             .map(|r| serde_json::to_value(r).unwrap()),
+        BridgeCommand::RuntimeAudit => Ok(match session.runtime_audit() {
+            Some(audit) => serde_json::to_value(audit).unwrap(),
+            None => serde_json::Value::Null,
+        }),
+        BridgeCommand::ExportPortableBackup { target_path } => session
+            .export_portable_backup(&target_path)
+            .map(|()| serde_json::json!({ "exported": true, "targetPath": target_path })),
+        BridgeCommand::BulkImportEntries {
+            entries,
+            chunk_size,
+        } => session
+            .bulk_import_entries(entries, chunk_size)
+            .map(|m| serde_json::to_value(m).unwrap()),
+        BridgeCommand::ImportLegacyV4 { v4_json_path } => session
+            .import_legacy_v4(&v4_json_path)
+            .map(|r| serde_json::to_value(r).unwrap()),
     };
     to_c_json(result)
 }
@@ -302,5 +340,118 @@ mod tests {
         let closed_resp = call_and_free(unsafe { starmap_invoke(handle, after_close.as_ptr()) });
         assert_eq!(closed_resp["ok"], false);
         assert_eq!(closed_resp["error"]["code"], "LIBRARY_CLOSED");
+    }
+
+    #[test]
+    fn c_abi_disk_backed_v5_persistence_and_portable_backup() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let db_path = std::env::temp_dir().join(format!("starmap_bridge_v5_{ts}.db"));
+        let backup_path = std::env::temp_dir().join(format!("starmap_bridge_bak_{ts}.db"));
+        let db_str = db_path.to_string_lossy().to_string();
+        let backup_str = backup_path.to_string_lossy().to_string();
+
+        let invoke_val = |h: u64, v: serde_json::Value| -> serde_json::Value {
+            let c = CString::new(serde_json::to_string(&v).unwrap()).unwrap();
+            call_and_free(unsafe { starmap_invoke(h, c.as_ptr()) })
+        };
+
+        let open_req = CString::new(
+            serde_json::json!({
+                "libraryId": "lib-bridge-disk",
+                "hostBridgeVersion": 1,
+                "distribution": "community",
+                "dbPath": db_str
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let opened = call_and_free(unsafe { starmap_open_library(open_req.as_ptr()) });
+        assert_eq!(opened["ok"], true, "{opened}");
+        let h = opened["data"]["handle"].as_u64().unwrap();
+
+        let audit = invoke_val(h, serde_json::json!({"op": "runtime_audit"}));
+        assert_eq!(audit["ok"], true);
+        assert_eq!(audit["data"]["walResetFixVerified"], true);
+        assert_eq!(audit["data"]["journalMode"], "wal");
+        assert!(audit["data"]["synchronousLevel"].as_i64().unwrap() >= 2);
+        assert_eq!(audit["data"]["foreignKeys"], 1);
+
+        let create_layer = invoke_val(
+            h,
+            serde_json::json!({
+                "op": "create_layer",
+                "layer": {
+                    "layerId": "custom:architecture",
+                    "name": {"en": "Architecture"},
+                    "definitionRevision": 1,
+                    "spatialMapping": {
+                        "mode": "direct_or_binding",
+                        "primaryGeometryField": "f_point",
+                        "fallbackRelation": null,
+                        "allowUnplaced": true
+                    },
+                    "fields": []
+                }
+            }),
+        );
+        assert_eq!(create_layer["ok"], true, "{create_layer}");
+
+        let bulk_entries: Vec<serde_json::Value> = (0..10)
+            .map(|i| {
+                serde_json::json!({
+                    "entryId": format!("bulk-{i:03}"),
+                    "layerId": "custom:architecture",
+                    "entityId": null,
+                    "revision": 1,
+                    "values": {"f_title": format!("Row {i}")}
+                })
+            })
+            .collect();
+        let bulk = invoke_val(
+            h,
+            serde_json::json!({
+                "op": "bulk_import_entries",
+                "entries": bulk_entries,
+                "chunk_size": 5
+            }),
+        );
+        assert_eq!(bulk["ok"], true, "{bulk}");
+        assert_eq!(bulk["data"]["totalEntries"], 10);
+        assert_eq!(bulk["data"]["committedBatches"], 2);
+
+        let export = invoke_val(
+            h,
+            serde_json::json!({
+                "op": "export_portable_backup",
+                "target_path": backup_str
+            }),
+        );
+        assert_eq!(export["ok"], true, "{export}");
+
+        assert_eq!(call_and_free(starmap_close_library(h))["ok"], true);
+
+        // Reopen and verify entries survived close
+        let reopened = call_and_free(unsafe { starmap_open_library(open_req.as_ptr()) });
+        assert_eq!(reopened["ok"], true);
+        let h2 = reopened["data"]["handle"].as_u64().unwrap();
+        let view = invoke_val(
+            h2,
+            serde_json::json!({"op": "query_view", "layer_id": "custom:architecture"}),
+        );
+        assert_eq!(view["ok"], true);
+        assert_eq!(view["data"]["totalCount"], 10);
+        assert_eq!(call_and_free(starmap_close_library(h2))["ok"], true);
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("db-shm"));
+        let _ = std::fs::remove_file(&backup_path);
+        let _ = std::fs::remove_file(backup_path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(backup_path.with_extension("db-shm"));
     }
 }
