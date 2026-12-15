@@ -18,6 +18,14 @@ desktop/.slim-build/
 01_Web/playwright-report/
 *.local
 
+# Native Rust workspace build artifacts
+native/target/
+interop/csharp-tests/bin/
+interop/csharp-tests/obj/
+interop/kotlin-tests/.gradle/
+interop/kotlin-tests/build/
+interop/swift-tests/.build/
+
 # External/private profile defense in depth
 06_private/
 .starmap-private/

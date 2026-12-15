@@ -1,0 +1,87 @@
+name: Native F1 Cross-Language Interop
+
+on:
+  pull_request:
+    paths:
+      - "contracts/**"
+      - "native/**"
+      - "interop/**"
+      - ".github/workflows/native-f1-interop.yml"
+  push:
+    branches:
+      - main
+      - "feat/v15-*"
+    paths:
+      - "contracts/**"
+      - "native/**"
+      - "interop/**"
+      - ".github/workflows/native-f1-interop.yml"
+  workflow_dispatch:
+
+jobs:
+  windows-csharp:
+    name: Windows Rust + C# (.NET 8)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Rust unit tests and release cdylib
+        shell: pwsh
+        run: |
+          cargo test --manifest-path native/Cargo.toml
+          cargo build --manifest-path native/Cargo.toml --release
+      - name: Validate A1 JSON fixtures and live C-ABI smoke
+        shell: pwsh
+        run: |
+          python interop/abi-smoke/verify_cdylib.py
+      - name: Build and run C# P/Invoke interop suite
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD\native\target\release;$env:PATH"
+          dotnet run --project interop/csharp-tests/StarMap.Interop.Tests.csproj -c Release
+
+  linux-kotlin:
+    name: Linux Rust + Kotlin (JVM/JNA)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Rust unit tests and release cdylib
+        run: |
+          cargo test --manifest-path native/Cargo.toml
+          cargo build --manifest-path native/Cargo.toml --release
+      - name: Validate A1 JSON fixtures and live C-ABI smoke
+        run: |
+          python3 interop/abi-smoke/verify_cdylib.py
+      - name: Build and run Kotlin JNA interop suite
+        working-directory: interop/kotlin-tests
+        run: |
+          gradle test --no-daemon -Djna.library.path="$GITHUB_WORKSPACE/native/target/release" --info
+
+  macos-swift:
+    name: macOS Rust + Swift (SPM)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust unit tests and release cdylib
+        run: |
+          cargo test --manifest-path native/Cargo.toml
+          cargo build --manifest-path native/Cargo.toml --release
+      - name: Validate A1 JSON fixtures and live C-ABI smoke
+        run: |
+          python3 interop/abi-smoke/verify_cdylib.py
+      - name: Build and run Swift SPM interop suite
+        working-directory: interop/swift-tests
+        env:
+          DYLD_LIBRARY_PATH: ${{ github.workspace }}/native/target/release
+        run: |
+          LIB_DIR="$GITHUB_WORKSPACE/native/target/release"
+          swift test -Xlinker "-L$LIB_DIR" -Xlinker "-rpath" -Xlinker "$LIB_DIR"

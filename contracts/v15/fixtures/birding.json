@@ -1,0 +1,47 @@
+{
+  "fixtureId": "a1-birding-v1",
+  "synthetic": true,
+  "scenarios": ["S7", "S25", "U12"],
+  "libraryId": "lib-01930000-0000-7000-8000-000000000300",
+  "layers": [
+    {
+      "layerId": "custom:birding",
+      "name": { "zh-Hans": "观鸟记录", "en": "Birding Sightings" },
+      "definitionRevision": 1,
+      "spatialMapping": {
+        "mode": "direct_or_binding",
+        "primaryGeometryField": "f_point",
+        "fallbackRelation": null,
+        "allowUnplaced": true
+      },
+      "fields": [
+        { "key": "f_species_sci", "label": { "zh-Hans": "学名", "en": "Scientific Name" }, "type": "text", "required": true },
+        { "key": "f_species_local", "label": { "zh-Hans": "中文/俗名", "en": "Common Name" }, "type": "text", "required": false },
+        { "key": "f_observed_at", "label": { "zh-Hans": "目击时间", "en": "Observed At" }, "type": "datetime", "required": true },
+        { "key": "f_sensitive", "label": { "zh-Hans": "敏感巢区保护", "en": "Sensitive Nest" }, "type": "boolean", "required": true },
+        { "key": "f_point", "label": { "zh-Hans": "观测位置", "en": "Sighting Location" }, "type": "point", "required": false }
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "entryId": "rec-01930000-0000-7000-8000-000000000401",
+      "layerId": "custom:birding",
+      "revision": 1,
+      "visibility": "private",
+      "publicProjectionPrecision": "region",
+      "values": {
+        "f_species_sci": "Platalea minor",
+        "f_species_local": "黑脸琵鹭 / Black-faced Spoonbill",
+        "f_observed_at": "2026-03-29T01:45:00+01:00",
+        "f_sensitive": true,
+        "f_point": { "lat": 22.4951, "lon": 114.0352, "precision": "exact" }
+      }
+    }
+  ],
+  "expectedAssertions": {
+    "privateRetainsExactPoint": true,
+    "publicProjectionStripsExactPoint": true,
+    "publicProjectionPrecision": "region"
+  }
+}
