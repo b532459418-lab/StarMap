@@ -1,0 +1,50 @@
+{
+  "fixtureId": "a1-map-documents-styles-public-v1",
+  "synthetic": true,
+  "scenarios": ["S11", "S12", "S19", "S32", "S33", "S34"],
+  "styleCatalogVersion": 1,
+  "presets": [
+    { "presetId": "pin.architectural.minimal", "shape": "circle", "colorRole": "accent_primary", "labelSize": "md" },
+    { "presetId": "pin.reading.warm", "shape": "diamond", "colorRole": "accent_warm", "labelSize": "sm" }
+  ],
+  "mapDocuments": [
+    {
+      "mapId": "map-01930000-0000-7000-8000-000000000501",
+      "title": "Architectural Concrete & Timber Study",
+      "themeId": "editorial_light",
+      "layerRefs": [
+        { "refId": "lref-01", "layerId": "custom:architecture", "presetId": "pin.architectural.minimal", "visible": true }
+      ],
+      "blocks": [
+        { "blockId": "blk-01", "kind": "heading", "order": 1, "text": "Material Studies" },
+        { "blockId": "blk-02", "kind": "legend", "order": 2, "sourceLayerRef": "lref-01" }
+      ]
+    },
+    {
+      "mapId": "map-01930000-0000-7000-8000-000000000502",
+      "title": "Unknown Preset Fallback Verification",
+      "themeId": "future_theme_v99",
+      "layerRefs": [
+        { "refId": "lref-02", "layerId": "custom:architecture", "presetId": "future.unknown.preset", "visible": true }
+      ],
+      "blocks": []
+    }
+  ],
+  "publicCatalogSample": {
+    "worldReleaseId": "W42",
+    "sourcePolicyRevision": "policy-6",
+    "restrictionEpoch": 12,
+    "places": [
+      {
+        "publicPlaceId": "P17",
+        "placeRevision": 8,
+        "names": { "zh-Hans": "河湾图书馆", "zh-Hant": "河灣圖書館", "en": "Riverbend Library", "ja": "リバーベンド図書館" },
+        "category": "library",
+        "point": { "lat": 35.681236, "lon": 139.767125, "precision": "exact" },
+        "address": "1-2-3 Riverbend Promenade (Online-Only Field Sample)",
+        "offlineAllowedFields": ["names", "category", "region"],
+        "region": { "id": "demo-city", "precision": "city" }
+      }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "starmap-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "starmap_bridge"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+starmap-domain = { path = "../domain" }
+starmap-application = { path = "../application" }
+serde.workspace = true
+serde_json.workspace = true

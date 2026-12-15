@@ -1,0 +1,38 @@
+{
+  "fixtureId": "a1-legacy-travel-v4",
+  "synthetic": true,
+  "sourceFormatVersion": 4,
+  "readOnlyImportOnly": true,
+  "scenarios": ["M0", "M2", "M3", "S38"],
+  "cities": [
+    {
+      "legacyCityId": "city:kyoto",
+      "names": { "en": "Kyoto", "zh-Hans": "京都", "zh-Hant": "京都", "ja": "京都市" },
+      "lat": 35.0116,
+      "lon": 135.7681,
+      "visits": [
+        { "visitId": "visit-001", "date": "2024-11-18", "datePrecision": "day", "note": "Autumn maple walk" }
+      ]
+    },
+    {
+      "legacyCityId": "city:reykjavik",
+      "names": { "en": "Reykjavik", "zh-Hans": "雷克雅未克", "is": "Reykjavík" },
+      "lat": 64.1466,
+      "lon": -21.9426,
+      "visits": []
+    }
+  ],
+  "placelessMedia": [
+    {
+      "mediaId": "med-legacy-001",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "fileName": "boarding_pass_scan.jpg",
+      "hasGps": false
+    }
+  ],
+  "expectedAssertions": {
+    "sourceSnapshotMustRemainUnmodified": true,
+    "preserveOriginalOrderAndIdentity": true,
+    "doNotAutoMatchPublicPlacesWithoutUserConsent": true
+  }
+}

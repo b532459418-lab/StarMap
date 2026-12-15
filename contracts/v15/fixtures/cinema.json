@@ -1,0 +1,60 @@
+{
+  "fixtureId": "a1-cinema-v1",
+  "synthetic": true,
+  "scenarios": ["S6", "S7"],
+  "libraryId": "lib-01930000-0000-7000-8000-000000000200",
+  "layers": [
+    {
+      "layerId": "custom:film",
+      "name": { "zh-Hans": "电影清单", "en": "Films" },
+      "definitionRevision": 1,
+      "spatialMapping": {
+        "mode": "relation_inherited",
+        "primaryGeometryField": null,
+        "fallbackRelation": "rel_locations",
+        "allowUnplaced": true
+      },
+      "fields": [
+        { "key": "f_title", "label": { "zh-Hans": "片名", "en": "Film Title" }, "type": "text", "required": true },
+        { "key": "rel_locations", "label": { "zh-Hans": "取景地", "en": "Filming Locations" }, "type": "relation_multi", "required": false }
+      ]
+    },
+    {
+      "layerId": "custom:screening",
+      "name": { "zh-Hans": "观影记录", "en": "Screenings" },
+      "definitionRevision": 1,
+      "spatialMapping": {
+        "mode": "direct_or_binding",
+        "primaryGeometryField": "f_cinema_point",
+        "fallbackRelation": null,
+        "allowUnplaced": true
+      },
+      "fields": [
+        { "key": "rel_film", "label": { "zh-Hans": "关联电影", "en": "Film" }, "type": "relation", "required": true },
+        { "key": "f_watched_at", "label": { "zh-Hans": "观影时间", "en": "Watched At" }, "type": "datetime", "required": true }
+      ]
+    },
+    {
+      "layerId": "custom:filming_spot",
+      "name": { "zh-Hans": "取景地", "en": "Filming Spots" },
+      "definitionRevision": 1,
+      "spatialMapping": {
+        "mode": "direct_or_binding",
+        "primaryGeometryField": "f_point",
+        "fallbackRelation": null,
+        "allowUnplaced": true
+      },
+      "fields": [
+        { "key": "f_name", "label": { "zh-Hans": "地点名", "en": "Spot Name" }, "type": "text", "required": true },
+        { "key": "f_point", "label": { "zh-Hans": "坐标", "en": "Point" }, "type": "point", "required": false }
+      ]
+    }
+  ],
+  "expectedAssertions": {
+    "filmCount": 1,
+    "screeningCount": 3,
+    "filmingSpotCount": 2,
+    "initialUnplacedFilms": 1,
+    "afterRelationLinkedPositions": 2
+  }
+}

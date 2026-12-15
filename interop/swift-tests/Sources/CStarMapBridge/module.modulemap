@@ -1,0 +1,5 @@
+module CStarMapBridge [system] {
+    header "include/starmap_bridge.h"
+    link "starmap_bridge"
+    export *
+}

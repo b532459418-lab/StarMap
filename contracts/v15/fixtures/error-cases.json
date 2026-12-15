@@ -1,0 +1,45 @@
+{
+  "fixtureId": "a1-error-cases-v1",
+  "synthetic": true,
+  "scenarios": ["S4", "S7", "S8", "S22"],
+  "cases": [
+    {
+      "caseId": "err-bridge-version-too-new",
+      "operation": "open_library",
+      "hostBridgeVersion": 999,
+      "expectedErrorCode": "VERSION_MISMATCH"
+    },
+    {
+      "caseId": "err-missing-spatial-source",
+      "operation": "create_layer",
+      "spatialMapping": { "mode": "direct_or_binding", "primaryGeometryField": null, "fallbackRelation": null },
+      "expectedErrorCode": "MISSING_SPATIAL_SOURCE"
+    },
+    {
+      "caseId": "err-relation-cycle",
+      "operation": "validate_relation_path",
+      "edges": [["A", "B"], ["B", "C"], ["C", "A"]],
+      "expectedErrorCode": "SCHEMA_CYCLE_DETECTED"
+    },
+    {
+      "caseId": "err-idempotency-digest-mismatch",
+      "operation": "save_entry",
+      "requestId": "req-dup-001",
+      "firstPayload": { "f_year": 2019 },
+      "secondPayload": { "f_year": 2020 },
+      "expectedErrorCode": "IDEMPOTENCY_DIGEST_MISMATCH"
+    },
+    {
+      "caseId": "err-optimistic-revision-conflict",
+      "operation": "save_entry",
+      "expectedRevision": 1,
+      "actualRevision": 2,
+      "expectedErrorCode": "REVISION_CONFLICT"
+    },
+    {
+      "caseId": "err-closed-handle",
+      "operation": "invoke_after_close",
+      "expectedErrorCode": "LIBRARY_CLOSED"
+    }
+  ]
+}

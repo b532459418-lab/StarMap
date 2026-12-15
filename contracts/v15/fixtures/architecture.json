@@ -1,0 +1,157 @@
+{
+  "fixtureId": "a1-architecture-v1",
+  "synthetic": true,
+  "scenarios": ["S0", "S1", "S2", "S3", "S4", "S5", "S11", "S19"],
+  "libraryId": "lib-01930000-0000-7000-8000-000000000100",
+  "layers": [
+    {
+      "layerId": "custom:architecture",
+      "name": { "zh-Hans": "建筑观察", "en": "Architecture Notes" },
+      "definitionRevision": 1,
+      "spatialMapping": {
+        "mode": "direct_or_binding",
+        "primaryGeometryField": "f_point",
+        "fallbackRelation": null,
+        "allowUnplaced": true
+      },
+      "fields": [
+        { "key": "f_title", "label": { "zh-Hans": "名称", "en": "Title" }, "type": "text", "required": true },
+        { "key": "f_material", "label": { "zh-Hans": "立面材料", "en": "Facade Material" }, "type": "single_select", "required": false },
+        { "key": "f_year", "label": { "zh-Hans": "建成年份", "en": "Built Year" }, "type": "number", "required": false },
+        { "key": "f_status", "label": { "zh-Hans": "状态", "en": "Status" }, "type": "single_select", "required": false },
+        { "key": "f_point", "label": { "zh-Hans": "主位置", "en": "Location" }, "type": "point", "required": false }
+      ]
+    },
+    {
+      "layerId": "custom:observation",
+      "name": { "zh-Hans": "现场观察", "en": "Field Observations" },
+      "definitionRevision": 1,
+      "spatialMapping": {
+        "mode": "relation_inherited",
+        "primaryGeometryField": "f_capture_point",
+        "fallbackRelation": "rel_building",
+        "allowUnplaced": true
+      },
+      "fields": [
+        { "key": "f_observed_at", "label": { "zh-Hans": "观察时间", "en": "Observed At" }, "type": "datetime", "required": true },
+        { "key": "f_note", "label": { "zh-Hans": "观察笔记", "en": "Note" }, "type": "text", "required": false },
+        { "key": "rel_building", "label": { "zh-Hans": "关联建筑", "en": "Building" }, "type": "relation", "required": true }
+      ]
+    },
+    {
+      "layerId": "custom:reading_space",
+      "name": { "zh-Hans": "阅读空间", "en": "Reading Spaces" },
+      "definitionRevision": 1,
+      "spatialMapping": {
+        "mode": "direct_or_binding",
+        "primaryGeometryField": "f_point",
+        "fallbackRelation": null,
+        "allowUnplaced": true
+      },
+      "fields": [
+        { "key": "f_seat_rating", "label": { "zh-Hans": "座位体验", "en": "Seat Rating" }, "type": "number", "required": false }
+      ]
+    }
+  ],
+  "entities": [
+    {
+      "entityId": "ent-01930000-0000-7000-8000-000000000101",
+      "displayName": { "zh-Hans": "河湾图书馆", "en": "Riverbend Library", "ja": "リバーベンド図書館" },
+      "memberships": ["custom:architecture", "custom:reading_space"]
+    },
+    {
+      "entityId": "ent-01930000-0000-7000-8000-000000000102",
+      "displayName": { "zh-Hans": "木屋展亭", "en": "Timber Pavilion" },
+      "memberships": ["custom:architecture"]
+    },
+    {
+      "entityId": "ent-01930000-0000-7000-8000-000000000103",
+      "displayName": { "zh-Hans": "北岸旧仓", "en": "Northbank Warehouse" },
+      "memberships": ["custom:architecture"]
+    }
+  ],
+  "entries": [
+    {
+      "entryId": "rec-01930000-0000-7000-8000-000000000201",
+      "layerId": "custom:architecture",
+      "entityId": "ent-01930000-0000-7000-8000-000000000101",
+      "revision": 1,
+      "values": {
+        "f_title": "河湾图书馆",
+        "f_material": "concrete",
+        "f_year": 2018,
+        "f_status": "revisit",
+        "f_point": { "lat": 35.681236, "lon": 139.767125, "precision": "exact" }
+      }
+    },
+    {
+      "entryId": "rec-01930000-0000-7000-8000-000000000202",
+      "layerId": "custom:architecture",
+      "entityId": "ent-01930000-0000-7000-8000-000000000102",
+      "revision": 1,
+      "values": {
+        "f_title": "木屋展亭",
+        "f_material": "timber",
+        "f_year": 2021,
+        "f_status": "visited",
+        "f_point": { "lat": 47.376887, "lon": 8.541694, "precision": "exact" }
+      }
+    },
+    {
+      "entryId": "rec-01930000-0000-7000-8000-000000000203",
+      "layerId": "custom:architecture",
+      "entityId": "ent-01930000-0000-7000-8000-000000000103",
+      "revision": 1,
+      "values": {
+        "f_title": "北岸旧仓",
+        "f_material": "brick",
+        "f_year": 1954,
+        "f_status": "queued",
+        "f_point": null
+      }
+    },
+    {
+      "entryId": "rec-01930000-0000-7000-8000-000000000301",
+      "layerId": "custom:observation",
+      "entityId": null,
+      "revision": 1,
+      "values": {
+        "f_observed_at": "2026-03-14T09:30:00+09:00",
+        "f_note": "东侧清水混凝土光影",
+        "rel_building": "ent-01930000-0000-7000-8000-000000000101"
+      }
+    },
+    {
+      "entryId": "rec-01930000-0000-7000-8000-000000000302",
+      "layerId": "custom:observation",
+      "entityId": null,
+      "revision": 1,
+      "values": {
+        "f_observed_at": "2026-04-02T16:15:00+09:00",
+        "f_note": "雨天中庭采光复访",
+        "rel_building": "ent-01930000-0000-7000-8000-000000000101"
+      }
+    },
+    {
+      "entryId": "rec-01930000-0000-7000-8000-000000000303",
+      "layerId": "custom:observation",
+      "entityId": null,
+      "revision": 1,
+      "values": {
+        "f_observed_at": "2026-05-20T11:00:00+02:00",
+        "f_note": "北岸旧仓待核实入口坐标",
+        "rel_building": "ent-01930000-0000-7000-8000-000000000103"
+      }
+    }
+  ],
+  "expectedAssertions": {
+    "architectureCount": 3,
+    "placedArchitectureCount": 2,
+    "unplacedArchitectureCount": 1,
+    "observationCountsByEntity": {
+      "ent-01930000-0000-7000-8000-000000000101": 2,
+      "ent-01930000-0000-7000-8000-000000000102": 0,
+      "ent-01930000-0000-7000-8000-000000000103": 1
+    }
+  }
+}

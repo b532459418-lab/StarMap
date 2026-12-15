@@ -1,0 +1,28 @@
+{
+  "schema": "starmap.contract.manifest/v1",
+  "baseline": "v1.5",
+  "frozenAt": "2026-12-16T00:00:00Z",
+  "versions": {
+    "bridgeContract": 1,
+    "storeFormat": 5,
+    "definitionSchema": 1,
+    "exchangeFormat": 2,
+    "styleCatalog": 1,
+    "publicManifest": 1
+  },
+  "distributions": ["community", "official"],
+  "sqliteMinimum": {
+    "recommended": "3.51.3",
+    "acceptedBackports": ["3.44.6", "3.50.7"],
+    "walResetBugGuard": true
+  },
+  "fixtures": [
+    "fixtures/architecture.json",
+    "fixtures/cinema.json",
+    "fixtures/birding.json",
+    "fixtures/legacy-travel-v4.json",
+    "fixtures/map-documents-and-styles.json",
+    "fixtures/i18n-timezone-vectors.json",
+    "fixtures/error-cases.json"
+  ]
+}
