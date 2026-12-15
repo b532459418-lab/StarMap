@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
-use starmap_application::{LibrarySession, OpenLibraryRequest, SaveEntryRequest};
+use starmap_application::{BatchPatchRequest, LibrarySession, OpenLibraryRequest, SaveEntryRequest};
+use starmap_domain::map_doc::{MapChangeIntent, MapDocument};
+use starmap_domain::rollup::RollupOp;
 use starmap_domain::{
     validate_relation_acyclic, BoundPlaceSnapshot, DomainError, EntityRecord, LayerDef,
     PlaceBinding, BRIDGE_CONTRACT_VERSION,
@@ -82,6 +84,18 @@ enum BridgeCommand {
     Undo,
     CancelTask { task_id: String },
     ValidateRelationAcyclic { edges: Vec<(String, String)> },
+    UpsertMapDocument { doc: MapDocument },
+    PreviewMapChange { intent: MapChangeIntent },
+    ApplyMapChange { intent: MapChangeIntent, expected_preview_digest: String },
+    PreviewBatchPatch { req: BatchPatchRequest },
+    ApplyBatchPatch { req: BatchPatchRequest, expected_preview_digest: String },
+    ComputeLayerRollup {
+        source_layer_id: String,
+        relation_field: String,
+        target_id: String,
+        rollup_op: RollupOp,
+        value_field: Option<String>,
+    },
 }
 
 #[no_mangle]
@@ -195,6 +209,42 @@ pub unsafe extern "C" fn starmap_invoke(handle: u64, cmd_json: *const c_char) ->
         BridgeCommand::ValidateRelationAcyclic { edges } => {
             validate_relation_acyclic(&edges).map(|()| serde_json::json!({ "acyclic": true }))
         }
+        BridgeCommand::UpsertMapDocument { doc } => session
+            .upsert_map_document(doc)
+            .map(|(rev, diagnostics)| serde_json::json!({ "libraryRevision": rev, "diagnostics": diagnostics })),
+        BridgeCommand::PreviewMapChange { intent } => session
+            .preview_map_change(&intent)
+            .map(|p| serde_json::to_value(p).unwrap()),
+        BridgeCommand::ApplyMapChange {
+            intent,
+            expected_preview_digest,
+        } => session
+            .apply_map_change(&intent, &expected_preview_digest)
+            .map(|(doc, diagnostics)| serde_json::json!({ "mapDocument": doc, "diagnostics": diagnostics })),
+        BridgeCommand::PreviewBatchPatch { req } => session
+            .preview_batch_patch(&req)
+            .map(|p| serde_json::to_value(p).unwrap()),
+        BridgeCommand::ApplyBatchPatch {
+            req,
+            expected_preview_digest,
+        } => session
+            .apply_batch_patch(&req, &expected_preview_digest)
+            .map(|r| serde_json::to_value(r).unwrap()),
+        BridgeCommand::ComputeLayerRollup {
+            source_layer_id,
+            relation_field,
+            target_id,
+            rollup_op,
+            value_field,
+        } => session
+            .compute_layer_rollup(
+                &source_layer_id,
+                &relation_field,
+                &target_id,
+                rollup_op,
+                value_field.as_deref(),
+            )
+            .map(|r| serde_json::to_value(r).unwrap()),
     };
     to_c_json(result)
 }
