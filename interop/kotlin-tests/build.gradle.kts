@@ -13,4 +13,7 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    System.getProperty("jna.library.path")?.let {
+        systemProperty("jna.library.path", it)
+    }
 }
