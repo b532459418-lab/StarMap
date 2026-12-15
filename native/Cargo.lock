@@ -280,6 +280,7 @@ dependencies = [
  "serde_json",
  "starmap-application",
  "starmap-domain",
+ "starmap-render",
 ]
 
 [[package]]
@@ -290,6 +291,17 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
+]
+
+[[package]]
+name = "starmap-render"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "starmap-application",
+ "starmap-domain",
 ]
 
 [[package]]
