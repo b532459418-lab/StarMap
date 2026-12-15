@@ -105,7 +105,26 @@ impl V5Store {
             });
         }
 
-        // 2. Apply durability pragmas and verify actual readback values
+        // 2. Verify Format v5 user_version boundary BEFORE any mutating PRAGMAs (e.g. journal_mode=WAL)
+        // so rejected legacy v4 or future v6+ files remain bit-for-bit unmodified (M2).
+        let current_ver: u32 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap_or(0);
+        if current_ver > STORE_FORMAT_VERSION {
+            return Err(DomainError::VersionMismatch {
+                host: STORE_FORMAT_VERSION,
+                core: current_ver,
+            });
+        }
+        if current_ver > 0 && current_ver < STORE_FORMAT_VERSION {
+            return Err(DomainError::InvalidRequest {
+                message: format!(
+                    "legacy format v{current_ver} cannot be opened for write; use read-only v4 importer (M2)"
+                ),
+            });
+        }
+
+        // 3. Apply durability pragmas and verify actual readback values
         conn.pragma_update(None, "foreign_keys", "ON")
             .map_err(|e| DomainError::InvalidRequest {
                 message: format!("pragma foreign_keys failed: {e}"),
@@ -144,24 +163,6 @@ impl V5Store {
         if synchronous_level < 2 {
             return Err(DomainError::InvalidRequest {
                 message: format!("expected synchronous=FULL (>=2), got {synchronous_level}"),
-            });
-        }
-
-        // 3. Verify Format v5 user_version boundary (reject future v6+ or legacy v4 writes)
-        let current_ver: u32 = conn
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap_or(0);
-        if current_ver > STORE_FORMAT_VERSION {
-            return Err(DomainError::VersionMismatch {
-                host: STORE_FORMAT_VERSION,
-                core: current_ver,
-            });
-        }
-        if current_ver > 0 && current_ver < STORE_FORMAT_VERSION {
-            return Err(DomainError::InvalidRequest {
-                message: format!(
-                    "legacy format v{current_ver} cannot be opened for write; use read-only v4 importer (M2)"
-                ),
             });
         }
 
@@ -991,5 +992,25 @@ mod tests {
         assert_eq!(report.imported_placeless_media, 1);
         assert_eq!(report.auto_matched_public_places, 0);
         assert_eq!(store.list_entries("legacy:travel_city").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn rejects_legacy_v4_sqlite_open_without_mutating_bytes() {
+        let v4_path = temp_db_path("legacy_v4_guard");
+        {
+            let conn = Connection::open(&v4_path).unwrap();
+            conn.execute_batch(
+                "PRAGMA journal_mode = DELETE;
+                 PRAGMA user_version = 4;
+                 CREATE TABLE legacy_cities (id TEXT PRIMARY KEY);",
+            )
+            .unwrap();
+        }
+        let before = std::fs::read(&v4_path).unwrap();
+        let err = V5Store::open_file(&v4_path).unwrap_err();
+        assert!(matches!(err, DomainError::InvalidRequest { .. }), "unexpected err: {err:?}");
+        let after = std::fs::read(&v4_path).unwrap();
+        assert_eq!(before, after, "rejected v4 open must not modify a single byte (M2)");
+        let _ = std::fs::remove_file(&v4_path);
     }
 }

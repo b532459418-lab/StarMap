@@ -1,0 +1,42 @@
+name: Stage 4 Perf & Migration Matrix
+
+on:
+  pull_request:
+    paths:
+      - "native/store/**"
+      - "native/render/**"
+      - "native/bridge/**"
+      - "interop/stage4-verify/**"
+      - ".github/workflows/stage4-perf-migration.yml"
+  push:
+    branches:
+      - main
+      - "feat/v15-stage4-*"
+    paths:
+      - "native/store/**"
+      - "native/render/**"
+      - "native/bridge/**"
+      - "interop/stage4-verify/**"
+      - ".github/workflows/stage4-perf-migration.yml"
+  workflow_dispatch:
+
+jobs:
+  stage4-matrix-smoke:
+    name: Stage 4 Matrix (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run Rust unit tests and build release cdylib
+        run: |
+          cargo test --manifest-path native/Cargo.toml
+          cargo build --manifest-path native/Cargo.toml --release
+      - name: Run Stage 4 M0-M4 / S3 / S36-S38 / 10k scene smoke matrix
+        run: |
+          python interop/stage4-verify/verify_stage4_matrix.py --mode smoke
