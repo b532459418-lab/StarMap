@@ -7,7 +7,9 @@ use starmap_domain::{
     ResolvedPositionStatus, BRIDGE_CONTRACT_VERSION, DEFINITION_SCHEMA_VERSION,
     STORE_FORMAT_VERSION, STYLE_CATALOG_VERSION,
 };
+pub use starmap_store::{BatchImportMetrics, LegacyV4ImportReport, SqliteRuntimeAudit, V5Store};
 use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,6 +17,8 @@ pub struct OpenLibraryRequest {
     pub library_id: String,
     pub host_bridge_version: u32,
     pub distribution: Distribution,
+    #[serde(default)]
+    pub db_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -130,7 +134,7 @@ struct StoredReceipt {
     receipt: SaveEntryReceipt,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct LibrarySession {
     pub library_id: String,
     pub distribution: Distribution,
@@ -145,6 +149,7 @@ pub struct LibrarySession {
     receipts: BTreeMap<String, StoredReceipt>,
     undo_stack: Vec<UndoAction>,
     cancelled_tasks: HashSet<String>,
+    store: Option<V5Store>,
 }
 
 impl LibrarySession {
@@ -160,6 +165,70 @@ impl LibrarySession {
                 message: "libraryId must not be empty".to_string(),
             });
         }
+
+        if let Some(db_path) = req.db_path {
+            if db_path.trim().is_empty() {
+                return Err(DomainError::InvalidRequest {
+                    message: "dbPath must not be empty when provided".to_string(),
+                });
+            }
+            let store = V5Store::open_file(Path::new(&db_path))?;
+            let library_revision = store.library_revision();
+            let mut restriction_epoch = store.restriction_epoch();
+
+            let mut layers = BTreeMap::new();
+            for layer in store.list_layers()? {
+                layers.insert(layer.layer_id.clone(), layer);
+            }
+
+            let mut entities = BTreeMap::new();
+            for entity in store.list_entities()? {
+                entities.insert(entity.entity_id.clone(), entity);
+            }
+
+            let mut entries = BTreeMap::new();
+            for entry in store.list_all_entries()? {
+                entries.insert(entry.entry_id.clone(), entry);
+            }
+
+            let mut bindings = BTreeMap::new();
+            for binding in store.list_bindings()? {
+                bindings.insert(binding.binding_id.clone(), binding);
+            }
+
+            let mut snapshots = BTreeMap::new();
+            for snap in store.list_l1_snapshots()? {
+                if snap.restriction_epoch > restriction_epoch {
+                    restriction_epoch = snap.restriction_epoch;
+                }
+                snapshots.insert(snap.public_place_id.clone(), snap);
+            }
+
+            let mut receipts = BTreeMap::new();
+            for (req_id, digest, receipt_json) in store.list_request_receipts()? {
+                if let Ok(receipt) = serde_json::from_str::<SaveEntryReceipt>(&receipt_json) {
+                    receipts.insert(req_id, StoredReceipt { digest, receipt });
+                }
+            }
+
+            return Ok(Self {
+                library_id: req.library_id,
+                distribution: req.distribution,
+                library_revision,
+                restriction_epoch,
+                layers,
+                entities,
+                entries,
+                bindings,
+                map_documents: BTreeMap::new(),
+                snapshots,
+                receipts,
+                undo_stack: Vec::new(),
+                cancelled_tasks: HashSet::new(),
+                store: Some(store),
+            });
+        }
+
         Ok(Self {
             library_id: req.library_id,
             distribution: req.distribution,
@@ -174,7 +243,100 @@ impl LibrarySession {
             receipts: BTreeMap::new(),
             undo_stack: Vec::new(),
             cancelled_tasks: HashSet::new(),
+            store: None,
         })
+    }
+
+    pub fn runtime_audit(&self) -> Option<SqliteRuntimeAudit> {
+        self.store.as_ref().map(|s| s.runtime_audit().clone())
+    }
+
+    pub fn export_portable_backup(&self, target_path: &str) -> Result<(), DomainError> {
+        if target_path.trim().is_empty() {
+            return Err(DomainError::InvalidRequest {
+                message: "targetPath must not be empty".to_string(),
+            });
+        }
+        let store = self.store.as_ref().ok_or_else(|| DomainError::InvalidRequest {
+            message: "export_portable_backup requires a disk-backed v5 store (open with dbPath)"
+                .to_string(),
+        })?;
+        store.export_portable_backup(Path::new(target_path))
+    }
+
+    pub fn bulk_import_entries(
+        &mut self,
+        entries: Vec<EntryRecord>,
+        chunk_size: usize,
+    ) -> Result<BatchImportMetrics, DomainError> {
+        for entry in &entries {
+            if !self.layers.contains_key(&entry.layer_id) {
+                return Err(DomainError::NotFound {
+                    id: entry.layer_id.clone(),
+                });
+            }
+        }
+
+        if let Some(store) = self.store.as_mut() {
+            let metrics = store.bulk_import_entries(&entries, chunk_size, |_| false)?;
+            for entry in entries {
+                self.entries.insert(entry.entry_id.clone(), entry);
+            }
+            self.library_revision = metrics.final_library_revision;
+            return Ok(metrics);
+        }
+
+        let eff_chunk = chunk_size.clamp(1, 1000);
+        let total_entries = entries.len();
+        let mut committed_batches = 0usize;
+        for chunk in entries.chunks(eff_chunk) {
+            for entry in chunk {
+                self.entries.insert(entry.entry_id.clone(), entry.clone());
+            }
+            self.library_revision += 1;
+            committed_batches += 1;
+        }
+        Ok(BatchImportMetrics {
+            total_entries,
+            committed_batches,
+            chunk_size: eff_chunk,
+            foreground_yields: 0,
+            final_library_revision: self.library_revision,
+        })
+    }
+
+    pub fn import_legacy_v4(
+        &mut self,
+        v4_json_path: &str,
+    ) -> Result<LegacyV4ImportReport, DomainError> {
+        if v4_json_path.trim().is_empty() {
+            return Err(DomainError::InvalidRequest {
+                message: "v4JsonPath must not be empty".to_string(),
+            });
+        }
+        let path = Path::new(v4_json_path);
+        if let Some(store) = self.store.as_mut() {
+            let report = store.import_legacy_v4_json_readonly(path)?;
+            for layer in store.list_layers()? {
+                self.layers.insert(layer.layer_id.clone(), layer);
+            }
+            for entry in store.list_all_entries()? {
+                self.entries.insert(entry.entry_id.clone(), entry);
+            }
+            self.library_revision = store.library_revision();
+            return Ok(report);
+        }
+
+        let mut tmp_store = V5Store::open_in_memory()?;
+        let report = tmp_store.import_legacy_v4_json_readonly(path)?;
+        for layer in tmp_store.list_layers()? {
+            self.layers.insert(layer.layer_id.clone(), layer);
+        }
+        for entry in tmp_store.list_all_entries()? {
+            self.entries.insert(entry.entry_id.clone(), entry);
+        }
+        self.library_revision += 1;
+        Ok(report)
     }
 
     pub fn cancel_task(&mut self, task_id: String) {
@@ -183,8 +345,14 @@ impl LibrarySession {
 
     pub fn create_layer(&mut self, layer: LayerDef) -> Result<u64, DomainError> {
         layer.spatial_mapping.validate(&layer.layer_id)?;
-        self.layers.insert(layer.layer_id.clone(), layer);
-        self.library_revision += 1;
+        if let Some(store) = self.store.as_mut() {
+            let rev = store.upsert_layer(&layer)?;
+            self.layers.insert(layer.layer_id.clone(), layer);
+            self.library_revision = rev;
+        } else {
+            self.layers.insert(layer.layer_id.clone(), layer);
+            self.library_revision += 1;
+        }
         Ok(self.library_revision)
     }
 
@@ -198,8 +366,15 @@ impl LibrarySession {
     }
 
     pub fn upsert_entity(&mut self, entity: EntityRecord) -> u64 {
+        if let Some(store) = self.store.as_mut() {
+            match store.upsert_entity(&entity) {
+                Ok(rev) => self.library_revision = rev,
+                Err(_) => self.library_revision += 1,
+            }
+        } else {
+            self.library_revision += 1;
+        }
         self.entities.insert(entity.entity_id.clone(), entity);
-        self.library_revision += 1;
         self.library_revision
     }
 
@@ -287,12 +462,17 @@ impl LibrarySession {
 
         let entry_rev = next.revision;
         let entry_id = next.entry_id.clone();
+        if let Some(store) = self.store.as_mut() {
+            let rev = store.upsert_entry(&next)?;
+            self.library_revision = rev;
+        } else {
+            self.library_revision += 1;
+        }
         self.entries.insert(entry_id.clone(), next.clone());
         self.undo_stack.push(UndoAction::RestoreEntry {
             entry_id: entry_id.clone(),
             previous: prev,
         });
-        self.library_revision += 1;
 
         let pos = self.resolve_entry_position(&entry_id)?;
         let receipt = SaveEntryReceipt {
@@ -303,6 +483,10 @@ impl LibrarySession {
             idempotent_replay: false,
             position_status: pos.status,
         };
+        if let Some(store) = self.store.as_mut() {
+            let receipt_json = serde_json::to_string(&receipt).unwrap();
+            store.put_request_receipt(&req.request_id, &digest, &receipt_json)?;
+        }
         self.receipts.insert(
             req.request_id,
             StoredReceipt {
@@ -317,19 +501,40 @@ impl LibrarySession {
         if let Some(anchor) = binding.private_anchor.as_ref() {
             anchor.validate()?;
         }
+        if let Some(store) = self.store.as_mut() {
+            let rev = store.put_place_binding(&binding)?;
+            self.library_revision = rev;
+        } else {
+            self.library_revision += 1;
+        }
         let prev = self.bindings.get(&binding.binding_id).cloned();
         self.undo_stack.push(UndoAction::RestoreBinding {
             binding_id: binding.binding_id.clone(),
             previous: prev,
         });
         self.bindings.insert(binding.binding_id.clone(), binding);
-        self.library_revision += 1;
         Ok(self.library_revision)
     }
 
     pub fn put_bound_snapshot(&mut self, snap: BoundPlaceSnapshot) {
+        self.put_bound_snapshot_with_portability(snap, false);
+    }
+
+    pub fn put_bound_snapshot_with_portability(
+        &mut self,
+        snap: BoundPlaceSnapshot,
+        portable: bool,
+    ) {
+        let mut epoch_changed = false;
         if snap.restriction_epoch > self.restriction_epoch {
             self.restriction_epoch = snap.restriction_epoch;
+            epoch_changed = true;
+        }
+        if let Some(store) = self.store.as_mut() {
+            let _ = store.put_l1_snapshot(&snap, portable);
+            if epoch_changed {
+                let _ = store.set_restriction_epoch(self.restriction_epoch);
+            }
         }
         self.snapshots.insert(snap.public_place_id.clone(), snap);
     }
@@ -337,6 +542,9 @@ impl LibrarySession {
     pub fn bump_restriction_epoch(&mut self, epoch: u64) {
         if epoch > self.restriction_epoch {
             self.restriction_epoch = epoch;
+            if let Some(store) = self.store.as_mut() {
+                let _ = store.set_restriction_epoch(epoch);
+            }
         }
     }
 
@@ -476,12 +684,25 @@ impl LibrarySession {
 
     pub fn undo(&mut self) -> UndoReceipt {
         if let Some(action) = self.undo_stack.pop() {
+            let mut synced_from_store = false;
             match action {
                 UndoAction::RestoreEntry { entry_id, previous } => match previous {
                     Some(prev) => {
+                        if let Some(store) = self.store.as_mut() {
+                            if let Ok(rev) = store.upsert_entry(&prev) {
+                                self.library_revision = rev;
+                                synced_from_store = true;
+                            }
+                        }
                         self.entries.insert(entry_id, prev);
                     }
                     None => {
+                        if let Some(store) = self.store.as_mut() {
+                            if let Ok(rev) = store.delete_entry(&entry_id) {
+                                self.library_revision = rev;
+                                synced_from_store = true;
+                            }
+                        }
                         self.entries.remove(&entry_id);
                     }
                 },
@@ -490,9 +711,21 @@ impl LibrarySession {
                     previous,
                 } => match previous {
                     Some(prev) => {
+                        if let Some(store) = self.store.as_mut() {
+                            if let Ok(rev) = store.put_place_binding(&prev) {
+                                self.library_revision = rev;
+                                synced_from_store = true;
+                            }
+                        }
                         self.bindings.insert(binding_id, prev);
                     }
                     None => {
+                        if let Some(store) = self.store.as_mut() {
+                            if let Ok(rev) = store.delete_binding(&binding_id) {
+                                self.library_revision = rev;
+                                synced_from_store = true;
+                            }
+                        }
                         self.bindings.remove(&binding_id);
                     }
                 },
@@ -505,12 +738,26 @@ impl LibrarySession {
                     }
                 },
                 UndoAction::RestoreBatchEntries { previous_entries } => {
+                    if let Some(store) = self.store.as_mut() {
+                        let restored: Vec<EntryRecord> =
+                            previous_entries.iter().map(|(_, prev)| prev.clone()).collect();
+                        if !restored.is_empty() {
+                            if let Ok(metrics) =
+                                store.bulk_import_entries(&restored, restored.len(), |_| false)
+                            {
+                                self.library_revision = metrics.final_library_revision;
+                                synced_from_store = true;
+                            }
+                        }
+                    }
                     for (eid, prev) in previous_entries {
                         self.entries.insert(eid, prev);
                     }
                 }
             }
-            self.library_revision += 1;
+            if !synced_from_store {
+                self.library_revision += 1;
+            }
             UndoReceipt {
                 undone: true,
                 library_revision: self.library_revision,
@@ -730,18 +977,34 @@ impl LibrarySession {
             });
         }
         let mut previous_entries = Vec::new();
+        let mut updated_entries = Vec::new();
         for eid in &req.entry_ids {
-            if let Some(entry) = self.entries.get_mut(eid) {
+            if let Some(entry) = self.entries.get(eid) {
                 previous_entries.push((eid.clone(), entry.clone()));
-                entry
-                    .values
+                let mut next = entry.clone();
+                next.values
                     .insert(req.field_key.clone(), req.new_value.clone());
-                entry.revision += 1;
+                next.revision += 1;
+                updated_entries.push(next);
             }
+        }
+        if let Some(store) = self.store.as_mut() {
+            if !updated_entries.is_empty() {
+                let metrics = store.bulk_import_entries(
+                    &updated_entries,
+                    updated_entries.len(),
+                    |_| false,
+                )?;
+                self.library_revision = metrics.final_library_revision;
+            }
+        } else {
+            self.library_revision += 1;
+        }
+        for next in updated_entries {
+            self.entries.insert(next.entry_id.clone(), next);
         }
         let updated_count = previous_entries.len();
         self.undo_stack.push(UndoAction::RestoreBatchEntries { previous_entries });
-        self.library_revision += 1;
         Ok(BatchPatchReceipt {
             updated_count,
             library_revision: self.library_revision,
@@ -800,6 +1063,7 @@ mod tests {
             library_id: "lib-test-01".into(),
             host_bridge_version: BRIDGE_CONTRACT_VERSION,
             distribution: Distribution::Community,
+            db_path: None,
         })
         .unwrap();
 
@@ -912,6 +1176,7 @@ mod tests {
             library_id: "lib-bad".into(),
             host_bridge_version: 999,
             distribution: Distribution::Official,
+            db_path: None,
         });
         assert!(matches!(err, Err(DomainError::VersionMismatch { .. })));
     }
@@ -1068,6 +1333,7 @@ mod tests {
             library_id: "lib-batch".into(),
             host_bridge_version: BRIDGE_CONTRACT_VERSION,
             distribution: Distribution::Community,
+            db_path: None,
         })
         .unwrap();
         sess.create_layer(LayerDef {
@@ -1179,5 +1445,223 @@ mod tests {
         assert_eq!(r_pav.matched_records, 0);
         assert_eq!(r_nb.matched_records, 1);
         assert_eq!(r_avg.numeric_value, Some(15.0));
+    }
+
+    #[test]
+    fn disk_backed_session_persists_mutations_undo_bulk_import_and_portable_backup() {
+        use starmap_domain::OfflineSnapshotStatus;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let db_path = std::env::temp_dir().join(format!("starmap_app_persist_{ts}.db"));
+        let backup_path = std::env::temp_dir().join(format!("starmap_app_backup_{ts}.db"));
+        let db_str = db_path.to_string_lossy().to_string();
+        let backup_str = backup_path.to_string_lossy().to_string();
+
+        {
+            let mut sess = LibrarySession::open(OpenLibraryRequest {
+                library_id: "lib-disk-01".into(),
+                host_bridge_version: BRIDGE_CONTRACT_VERSION,
+                distribution: Distribution::Community,
+                db_path: Some(db_str.clone()),
+            })
+            .unwrap();
+
+            let audit = sess.runtime_audit().expect("disk session must expose runtime_audit");
+            assert!(audit.wal_reset_fix_verified);
+            assert!(audit.journal_mode.eq_ignore_ascii_case("wal"));
+            assert!(audit.synchronous_level >= 2);
+            assert_eq!(audit.foreign_keys, 1);
+
+            sess.create_layer(LayerDef {
+                layer_id: "custom:architecture".into(),
+                name: BTreeMap::from([("en".into(), "Architecture".into())]),
+                definition_revision: 1,
+                spatial_mapping: SpatialMapping {
+                    mode: SpatialMode::DirectOrBinding,
+                    primary_geometry_field: Some("f_point".into()),
+                    fallback_relation: None,
+                    allow_unplaced: true,
+                },
+                fields: vec![],
+            })
+            .unwrap();
+
+            sess.upsert_entity(EntityRecord {
+                entity_id: "ent-01".into(),
+                display_name: BTreeMap::from([("en".into(), "Harbor Hall".into())]),
+                memberships: vec!["custom:architecture".into()],
+            });
+
+            // Save entry, then save a second entry and undo it -> only first should survive reopen
+            sess.save_entry(SaveEntryRequest {
+                request_id: "disk-req-1".into(),
+                layer_id: "custom:architecture".into(),
+                entry_id: "rec-keep".into(),
+                entity_id: Some("ent-01".into()),
+                expected_revision: None,
+                patch: BTreeMap::from([("f_title".into(), serde_json::json!("Keep"))]),
+                task_id: None,
+            })
+            .unwrap();
+
+            sess.save_entry(SaveEntryRequest {
+                request_id: "disk-req-undo".into(),
+                layer_id: "custom:architecture".into(),
+                entry_id: "rec-transient".into(),
+                entity_id: None,
+                expected_revision: None,
+                patch: BTreeMap::from([("f_title".into(), serde_json::json!("Undo Me"))]),
+                task_id: None,
+            })
+            .unwrap();
+            assert!(sess.undo().undone);
+            assert!(!sess.entries.contains_key("rec-transient"));
+
+            // Place binding + undo + re-bind
+            sess.bind_place(PlaceBinding {
+                binding_id: "bind-01".into(),
+                target_id: "ent-01".into(),
+                role: "primary".into(),
+                public_place_id: Some("P17".into()),
+                bound_revision: 1,
+                position_mode: PositionMode::PrivateAnchor,
+                private_anchor: Some(GeoPoint {
+                    lat: 35.681236,
+                    lon: 139.767125,
+                    precision: PositionPrecision::Exact,
+                }),
+                revision: 1,
+            })
+            .unwrap();
+
+            // Non-portable L1 snapshot
+            sess.put_bound_snapshot(BoundPlaceSnapshot {
+                public_place_id: "P17".into(),
+                place_revision: 8,
+                world_release_id: "W42".into(),
+                source_policy_revision: "policy-6".into(),
+                restriction_epoch: 12,
+                status: OfflineSnapshotStatus::Partial,
+                verified_at: "2026-12-16T00:00:00Z".into(),
+                expires_at: None,
+                field_mask: vec!["names".into()],
+                names: BTreeMap::from([("en".into(), "Riverbend Library".into())]),
+                category: Some("library".into()),
+                point: None,
+                address: Some("Online-only address".into()),
+            });
+
+            // Bulk import 20 rows in 10-row chunks
+            let bulk: Vec<EntryRecord> = (0..20)
+                .map(|i| EntryRecord {
+                    entry_id: format!("bulk-{i:03}"),
+                    layer_id: "custom:architecture".into(),
+                    entity_id: None,
+                    revision: 1,
+                    values: BTreeMap::from([("f_title".into(), serde_json::json!(format!("Item {i}")))]),
+                })
+                .collect();
+            let metrics = sess.bulk_import_entries(bulk, 10).unwrap();
+            assert_eq!(metrics.total_entries, 20);
+            assert_eq!(metrics.committed_batches, 2);
+
+            sess.export_portable_backup(&backup_str).unwrap();
+        }
+
+        // Reopen original DB -> all persisted state hydrated intact, undone entry stays deleted
+        {
+            let reopened = LibrarySession::open(OpenLibraryRequest {
+                library_id: "lib-disk-01".into(),
+                host_bridge_version: BRIDGE_CONTRACT_VERSION,
+                distribution: Distribution::Community,
+                db_path: Some(db_str.clone()),
+            })
+            .unwrap();
+            assert_eq!(reopened.layers.len(), 1);
+            assert_eq!(reopened.entities.len(), 1);
+            assert_eq!(reopened.bindings.len(), 1);
+            assert_eq!(reopened.entries.len(), 21);
+            assert!(!reopened.entries.contains_key("rec-transient"));
+            assert_eq!(
+                reopened.resolve_entry_position("rec-keep").unwrap().status,
+                ResolvedPositionStatus::Placed
+            );
+            let proj = reopened.read_bound_place("P17", &["en".into()]).unwrap();
+            assert_eq!(proj.resolved_name.as_deref(), Some("Riverbend Library"));
+            assert!(proj.address.is_none());
+        }
+
+        // Open portable backup -> 21 entries intact, non-portable L1 snapshot stripped
+        {
+            let backup = LibrarySession::open(OpenLibraryRequest {
+                library_id: "lib-disk-01".into(),
+                host_bridge_version: BRIDGE_CONTRACT_VERSION,
+                distribution: Distribution::Community,
+                db_path: Some(backup_str.clone()),
+            })
+            .unwrap();
+            assert_eq!(backup.entries.len(), 21);
+            assert!(backup.snapshots.is_empty());
+            assert!(matches!(
+                backup.read_bound_place("P17", &["en".into()]),
+                Err(DomainError::NotFound { .. })
+            ));
+        }
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("db-shm"));
+        let _ = std::fs::remove_file(&backup_path);
+        let _ = std::fs::remove_file(backup_path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(backup_path.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn disk_backed_session_imports_legacy_v4_readonly_and_survives_reopen() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let db_path = std::env::temp_dir().join(format!("starmap_app_v4imp_{ts}.db"));
+        let db_str = db_path.to_string_lossy().to_string();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../contracts/v15/fixtures/legacy-travel-v4.json");
+        let fixture_str = fixture.to_string_lossy().to_string();
+
+        {
+            let mut sess = LibrarySession::open(OpenLibraryRequest {
+                library_id: "lib-v4-imp".into(),
+                host_bridge_version: BRIDGE_CONTRACT_VERSION,
+                distribution: Distribution::Community,
+                db_path: Some(db_str.clone()),
+            })
+            .unwrap();
+            let report = sess.import_legacy_v4(&fixture_str).unwrap();
+            assert!(report.source_unmodified);
+            assert_eq!(report.imported_cities, 2);
+            assert_eq!(report.auto_matched_public_places, 0);
+            assert_eq!(sess.query_view("legacy:travel_city").unwrap().total_count, 2);
+        }
+
+        {
+            let reopened = LibrarySession::open(OpenLibraryRequest {
+                library_id: "lib-v4-imp".into(),
+                host_bridge_version: BRIDGE_CONTRACT_VERSION,
+                distribution: Distribution::Community,
+                db_path: Some(db_str.clone()),
+            })
+            .unwrap();
+            assert_eq!(reopened.query_view("legacy:travel_city").unwrap().total_count, 2);
+        }
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("db-shm"));
     }
 }

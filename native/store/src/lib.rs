@@ -59,6 +59,7 @@ pub fn is_sqlite_wal_reset_patched(version: &str) -> bool {
 }
 
 /// Format v5 single-writer SQLite store (`WAL + synchronous=FULL`).
+#[derive(Debug)]
 pub struct V5Store {
     conn: Connection,
     audit: SqliteRuntimeAudit,
@@ -416,6 +417,60 @@ impl V5Store {
         })
     }
 
+    pub fn list_layers(&self) -> Result<Vec<LayerDef>, DomainError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT json_payload FROM layers ORDER BY layer_id")
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("list layers prepare failed: {e}"),
+            })?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("list layers query failed: {e}"),
+            })?;
+        let mut out = Vec::new();
+        for r in rows {
+            let raw = r.map_err(|e| DomainError::InvalidRequest {
+                message: format!("layer row decode failed: {e}"),
+            })?;
+            let layer: LayerDef = serde_json::from_str(&raw).map_err(|e| {
+                DomainError::InvalidRequest {
+                    message: format!("layer json decode failed: {e}"),
+                }
+            })?;
+            out.push(layer);
+        }
+        Ok(out)
+    }
+
+    pub fn list_entities(&self) -> Result<Vec<EntityRecord>, DomainError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT json_payload FROM entities ORDER BY entity_id")
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("list entities prepare failed: {e}"),
+            })?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("list entities query failed: {e}"),
+            })?;
+        let mut out = Vec::new();
+        for r in rows {
+            let raw = r.map_err(|e| DomainError::InvalidRequest {
+                message: format!("entity row decode failed: {e}"),
+            })?;
+            let entity: EntityRecord = serde_json::from_str(&raw).map_err(|e| {
+                DomainError::InvalidRequest {
+                    message: format!("entity json decode failed: {e}"),
+                }
+            })?;
+            out.push(entity);
+        }
+        Ok(out)
+    }
+
     pub fn list_entries(&self, layer_id: &str) -> Result<Vec<EntryRecord>, DomainError> {
         let mut stmt = self
             .conn
@@ -448,6 +503,58 @@ impl V5Store {
         Ok(out)
     }
 
+    pub fn list_all_entries(&self) -> Result<Vec<EntryRecord>, DomainError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT entry_id, layer_id, entity_id, revision, values_json FROM entries ORDER BY entry_id")
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("list all entries prepare failed: {e}"),
+            })?;
+        let rows = stmt
+            .query_map([], |row| {
+                let vals_str: String = row.get(4)?;
+                let vals: BTreeMap<String, serde_json::Value> =
+                    serde_json::from_str(&vals_str).unwrap_or_default();
+                Ok(EntryRecord {
+                    entry_id: row.get(0)?,
+                    layer_id: row.get(1)?,
+                    entity_id: row.get(2)?,
+                    revision: row.get::<_, i64>(3)? as u64,
+                    values: vals,
+                })
+            })
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("list all entries query failed: {e}"),
+            })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| DomainError::InvalidRequest {
+                message: format!("row decode failed: {e}"),
+            })?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_entry(&mut self, entry_id: &str) -> Result<u64, DomainError> {
+        let tx = self.conn.transaction().map_err(|e| DomainError::InvalidRequest {
+            message: format!("begin tx failed: {e}"),
+        })?;
+        tx.execute("DELETE FROM entries WHERE entry_id = ?1", params![entry_id])
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("delete entry failed: {e}"),
+            })?;
+        let rev = Self::bump_revision(&tx)?;
+        tx.execute(
+            "INSERT INTO change_log(op_kind, target_id, library_revision, payload_json) VALUES ('entry.delete', ?1, ?2, '{}')",
+            params![entry_id, rev as i64],
+        )
+        .ok();
+        tx.commit().map_err(|e| DomainError::InvalidRequest {
+            message: format!("commit failed: {e}"),
+        })?;
+        Ok(rev)
+    }
+
     pub fn put_place_binding(&mut self, binding: &PlaceBinding) -> Result<u64, DomainError> {
         let tx = self.conn.transaction().map_err(|e| DomainError::InvalidRequest {
             message: format!("begin tx failed: {e}"),
@@ -474,6 +581,56 @@ impl V5Store {
         Ok(rev)
     }
 
+    pub fn list_bindings(&self) -> Result<Vec<PlaceBinding>, DomainError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT json_payload FROM place_bindings ORDER BY binding_id")
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("list bindings prepare failed: {e}"),
+            })?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("list bindings query failed: {e}"),
+            })?;
+        let mut out = Vec::new();
+        for r in rows {
+            let raw = r.map_err(|e| DomainError::InvalidRequest {
+                message: format!("binding row decode failed: {e}"),
+            })?;
+            let binding: PlaceBinding = serde_json::from_str(&raw).map_err(|e| {
+                DomainError::InvalidRequest {
+                    message: format!("binding json decode failed: {e}"),
+                }
+            })?;
+            out.push(binding);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_binding(&mut self, binding_id: &str) -> Result<u64, DomainError> {
+        let tx = self.conn.transaction().map_err(|e| DomainError::InvalidRequest {
+            message: format!("begin tx failed: {e}"),
+        })?;
+        tx.execute(
+            "DELETE FROM place_bindings WHERE binding_id = ?1",
+            params![binding_id],
+        )
+        .map_err(|e| DomainError::InvalidRequest {
+            message: format!("delete binding failed: {e}"),
+        })?;
+        let rev = Self::bump_revision(&tx)?;
+        tx.execute(
+            "INSERT INTO change_log(op_kind, target_id, library_revision, payload_json) VALUES ('binding.delete', ?1, ?2, '{}')",
+            params![binding_id, rev as i64],
+        )
+        .ok();
+        tx.commit().map_err(|e| DomainError::InvalidRequest {
+            message: format!("commit failed: {e}"),
+        })?;
+        Ok(rev)
+    }
+
     pub fn put_l1_snapshot(&mut self, snap: &BoundPlaceSnapshot, portable: bool) -> Result<(), DomainError> {
         let payload = serde_json::to_string(snap).unwrap();
         self.conn
@@ -485,6 +642,95 @@ impl V5Store {
                 message: format!("put_l1_snapshot failed: {e}"),
             })?;
         Ok(())
+    }
+
+    pub fn list_l1_snapshots(&self) -> Result<Vec<BoundPlaceSnapshot>, DomainError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT json_payload FROM bound_place_snapshots ORDER BY public_place_id")
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("list l1 snapshots prepare failed: {e}"),
+            })?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("list l1 snapshots query failed: {e}"),
+            })?;
+        let mut out = Vec::new();
+        for r in rows {
+            let raw = r.map_err(|e| DomainError::InvalidRequest {
+                message: format!("snapshot row decode failed: {e}"),
+            })?;
+            let snap: BoundPlaceSnapshot = serde_json::from_str(&raw).map_err(|e| {
+                DomainError::InvalidRequest {
+                    message: format!("snapshot json decode failed: {e}"),
+                }
+            })?;
+            out.push(snap);
+        }
+        Ok(out)
+    }
+
+    pub fn restriction_epoch(&self) -> u64 {
+        self.conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'restriction_epoch'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(1)
+    }
+
+    pub fn set_restriction_epoch(&mut self, epoch: u64) -> Result<(), DomainError> {
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES ('restriction_epoch', ?1)",
+                params![epoch.to_string()],
+            )
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("set restriction_epoch failed: {e}"),
+            })?;
+        Ok(())
+    }
+
+    pub fn put_request_receipt(
+        &mut self,
+        request_id: &str,
+        payload_digest: &str,
+        receipt_json: &str,
+    ) -> Result<(), DomainError> {
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO request_receipts(request_id, payload_digest, receipt_json) VALUES (?1, ?2, ?3)",
+                params![request_id, payload_digest, receipt_json],
+            )
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("put_request_receipt failed: {e}"),
+            })?;
+        Ok(())
+    }
+
+    pub fn list_request_receipts(&self) -> Result<Vec<(String, String, String)>, DomainError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT request_id, payload_digest, receipt_json FROM request_receipts")
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("list request_receipts prepare failed: {e}"),
+            })?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("list request_receipts query failed: {e}"),
+            })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| DomainError::InvalidRequest {
+                message: format!("receipt row decode failed: {e}"),
+            })?);
+        }
+        Ok(out)
     }
 
     pub fn count_l1_snapshots(&self) -> usize {
