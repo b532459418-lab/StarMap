@@ -6,6 +6,7 @@ use starmap_domain::{
     validate_relation_acyclic, BoundPlaceSnapshot, DomainError, EntityRecord, EntryRecord,
     LayerDef, PlaceBinding, BRIDGE_CONTRACT_VERSION,
 };
+use starmap_render::{pick_scene_feature, resolve_map_scene, ResolveSceneRequest};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
@@ -117,6 +118,18 @@ enum BridgeCommand {
     ImportLegacyV4 {
         #[serde(alias = "v4JsonPath")]
         v4_json_path: String,
+    },
+    ResolveMapScene {
+        req: ResolveSceneRequest,
+    },
+    PickSceneFeature {
+        req: ResolveSceneRequest,
+        #[serde(alias = "queryLat")]
+        query_lat: f64,
+        #[serde(alias = "queryLon")]
+        query_lon: f64,
+        #[serde(alias = "hitRadiusDeg")]
+        hit_radius_deg: f64,
     },
 }
 
@@ -283,6 +296,17 @@ pub unsafe extern "C" fn starmap_invoke(handle: u64, cmd_json: *const c_char) ->
         BridgeCommand::ImportLegacyV4 { v4_json_path } => session
             .import_legacy_v4(&v4_json_path)
             .map(|r| serde_json::to_value(r).unwrap()),
+        BridgeCommand::ResolveMapScene { req } => resolve_map_scene(session, &req)
+            .map(|scene| serde_json::to_value(scene).unwrap()),
+        BridgeCommand::PickSceneFeature {
+            req,
+            query_lat,
+            query_lon,
+            hit_radius_deg,
+        } => resolve_map_scene(session, &req).map(|scene| {
+            let pick = pick_scene_feature(&scene, query_lat, query_lon, hit_radius_deg);
+            serde_json::to_value(pick).unwrap()
+        }),
     };
     to_c_json(result)
 }

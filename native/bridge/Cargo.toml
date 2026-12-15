@@ -11,5 +11,6 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 starmap-domain = { path = "../domain" }
 starmap-application = { path = "../application" }
+starmap-render = { path = "../render" }
 serde.workspace = true
 serde_json.workspace = true
