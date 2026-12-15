@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+use starmap_domain::map_doc::{MapChangeIntent, MapChangePreview, MapDocument, MapStyleDiagnostic};
+use starmap_domain::rollup::{compute_relation_rollup, RollupOp, RollupResult};
 use starmap_domain::{
     canonical_payload_digest, BoundPlaceSnapshot, Distribution, DomainError, EntityRecord,
     EntryRecord, GeoPoint, LayerDef, OfflinePlaceProjection, PlaceBinding, PositionMode,
@@ -77,6 +79,32 @@ pub struct UndoReceipt {
     pub library_revision: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchPatchRequest {
+    pub layer_id: String,
+    pub entry_ids: Vec<String>,
+    pub field_key: String,
+    pub new_value: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchPatchPreview {
+    pub layer_id: String,
+    pub field_key: String,
+    pub affected_count: usize,
+    pub invalid_entry_ids: Vec<String>,
+    pub preview_digest: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchPatchReceipt {
+    pub updated_count: usize,
+    pub library_revision: u64,
+}
+
 #[derive(Debug, Clone)]
 enum UndoAction {
     RestoreEntry {
@@ -86,6 +114,13 @@ enum UndoAction {
     RestoreBinding {
         binding_id: String,
         previous: Option<PlaceBinding>,
+    },
+    RestoreMapDocument {
+        map_id: String,
+        previous: Option<MapDocument>,
+    },
+    RestoreBatchEntries {
+        previous_entries: Vec<(String, EntryRecord)>,
     },
 }
 
@@ -105,6 +140,7 @@ pub struct LibrarySession {
     pub entities: BTreeMap<String, EntityRecord>,
     pub entries: BTreeMap<String, EntryRecord>,
     pub bindings: BTreeMap<String, PlaceBinding>,
+    pub map_documents: BTreeMap<String, MapDocument>,
     pub snapshots: BTreeMap<String, BoundPlaceSnapshot>,
     receipts: BTreeMap<String, StoredReceipt>,
     undo_stack: Vec<UndoAction>,
@@ -133,6 +169,7 @@ impl LibrarySession {
             entities: BTreeMap::new(),
             entries: BTreeMap::new(),
             bindings: BTreeMap::new(),
+            map_documents: BTreeMap::new(),
             snapshots: BTreeMap::new(),
             receipts: BTreeMap::new(),
             undo_stack: Vec::new(),
@@ -459,6 +496,19 @@ impl LibrarySession {
                         self.bindings.remove(&binding_id);
                     }
                 },
+                UndoAction::RestoreMapDocument { map_id, previous } => match previous {
+                    Some(prev) => {
+                        self.map_documents.insert(map_id, prev);
+                    }
+                    None => {
+                        self.map_documents.remove(&map_id);
+                    }
+                },
+                UndoAction::RestoreBatchEntries { previous_entries } => {
+                    for (eid, prev) in previous_entries {
+                        self.entries.insert(eid, prev);
+                    }
+                }
             }
             self.library_revision += 1;
             UndoReceipt {
@@ -502,6 +552,228 @@ impl LibrarySession {
             unplaced_count: total_count.saturating_sub(placed_count),
             entries,
         })
+    }
+
+    pub fn upsert_map_document(
+        &mut self,
+        doc: MapDocument,
+    ) -> Result<(u64, Vec<MapStyleDiagnostic>), DomainError> {
+        let existing_layers: HashSet<String> = self.layers.keys().cloned().collect();
+        let diags = doc.validate(&existing_layers)?;
+        let prev = self.map_documents.get(&doc.map_id).cloned();
+        self.undo_stack.push(UndoAction::RestoreMapDocument {
+            map_id: doc.map_id.clone(),
+            previous: prev,
+        });
+        self.map_documents.insert(doc.map_id.clone(), doc);
+        self.library_revision += 1;
+        Ok((self.library_revision, diags))
+    }
+
+    pub fn preview_map_change(
+        &self,
+        intent: &MapChangeIntent,
+    ) -> Result<MapChangePreview, DomainError> {
+        if intent.scope != intent.target_scope_intent {
+            return Err(DomainError::InvalidRequest {
+                message: "map change scope mismatch: cannot commit map-only override into layer defaults".to_string(),
+            });
+        }
+        let cur = self
+            .map_documents
+            .get(&intent.map_id)
+            .ok_or_else(|| DomainError::NotFound {
+                id: intent.map_id.clone(),
+            })?;
+        if cur.revision != intent.expected_revision {
+            return Err(DomainError::RevisionConflict {
+                target_id: intent.map_id.clone(),
+                expected: intent.expected_revision,
+                actual: cur.revision,
+            });
+        }
+        let mut candidate = cur.clone();
+        if let Some(t) = intent.new_title.as_ref() {
+            candidate.title = t.clone();
+        }
+        if let Some(th) = intent.new_theme_id.as_ref() {
+            candidate.theme_id = th.clone();
+        }
+        let mut affected = Vec::new();
+        for lref in &mut candidate.layer_refs {
+            if let Some(preset) = intent.layer_ref_preset_patch.get(&lref.ref_id) {
+                lref.preset_id = preset.clone();
+                affected.push(lref.ref_id.clone());
+            }
+        }
+        if let Some(reorder) = intent.reorder_block.as_ref() {
+            candidate.apply_reorder(reorder)?;
+        }
+        let existing_layers: HashSet<String> = self.layers.keys().cloned().collect();
+        let diagnostics = candidate.validate(&existing_layers)?;
+        let digest = canonical_payload_digest(&serde_json::to_value(&candidate).unwrap());
+        Ok(MapChangePreview {
+            map_id: intent.map_id.clone(),
+            scope: intent.scope,
+            affected_layer_refs: affected,
+            diagnostics,
+            preview_digest: digest,
+        })
+    }
+
+    pub fn apply_map_change(
+        &mut self,
+        intent: &MapChangeIntent,
+        expected_preview_digest: &str,
+    ) -> Result<(MapDocument, Vec<MapStyleDiagnostic>), DomainError> {
+        let preview = self.preview_map_change(intent)?;
+        if preview.preview_digest != expected_preview_digest {
+            return Err(DomainError::InvalidRequest {
+                message: "map preview digest mismatch; re-preview before applying".to_string(),
+            });
+        }
+        let cur = self.map_documents.get(&intent.map_id).cloned().unwrap();
+        let mut next = cur.clone();
+        next.revision += 1;
+        if let Some(t) = intent.new_title.as_ref() {
+            next.title = t.clone();
+        }
+        if let Some(th) = intent.new_theme_id.as_ref() {
+            next.theme_id = th.clone();
+        }
+        for lref in &mut next.layer_refs {
+            if let Some(preset) = intent.layer_ref_preset_patch.get(&lref.ref_id) {
+                lref.preset_id = preset.clone();
+            }
+        }
+        if let Some(reorder) = intent.reorder_block.as_ref() {
+            next.apply_reorder(reorder)?;
+        }
+        self.undo_stack.push(UndoAction::RestoreMapDocument {
+            map_id: next.map_id.clone(),
+            previous: Some(cur),
+        });
+        self.map_documents.insert(next.map_id.clone(), next.clone());
+        self.library_revision += 1;
+        Ok((next, preview.diagnostics))
+    }
+
+    pub fn preview_batch_patch(
+        &self,
+        req: &BatchPatchRequest,
+    ) -> Result<BatchPatchPreview, DomainError> {
+        let layer = self
+            .layers
+            .get(&req.layer_id)
+            .ok_or_else(|| DomainError::NotFound {
+                id: req.layer_id.clone(),
+            })?;
+        let field_def = layer
+            .fields
+            .iter()
+            .find(|f| f.key == req.field_key)
+            .ok_or_else(|| DomainError::NotFound {
+                id: req.field_key.clone(),
+            })?;
+
+        let value_ok = match field_def.field_type.as_str() {
+            "number" => req.new_value.is_null() || req.new_value.is_number(),
+            "boolean" => req.new_value.is_null() || req.new_value.is_boolean(),
+            "text" | "single_select" | "datetime" => {
+                req.new_value.is_null() || req.new_value.is_string()
+            }
+            _ => true,
+        };
+
+        let mut invalid = Vec::new();
+        let mut valid_count = 0usize;
+        for eid in &req.entry_ids {
+            match self.entries.get(eid) {
+                Some(e) if e.layer_id == req.layer_id => {
+                    if value_ok {
+                        valid_count += 1;
+                    } else {
+                        invalid.push(eid.clone());
+                    }
+                }
+                _ => invalid.push(eid.clone()),
+            }
+        }
+        let digest = canonical_payload_digest(&serde_json::to_value(req).unwrap());
+        Ok(BatchPatchPreview {
+            layer_id: req.layer_id.clone(),
+            field_key: req.field_key.clone(),
+            affected_count: valid_count,
+            invalid_entry_ids: invalid,
+            preview_digest: digest,
+        })
+    }
+
+    pub fn apply_batch_patch(
+        &mut self,
+        req: &BatchPatchRequest,
+        expected_preview_digest: &str,
+    ) -> Result<BatchPatchReceipt, DomainError> {
+        let preview = self.preview_batch_patch(req)?;
+        if preview.preview_digest != expected_preview_digest {
+            return Err(DomainError::InvalidRequest {
+                message: "batch preview digest mismatch".to_string(),
+            });
+        }
+        if !preview.invalid_entry_ids.is_empty() {
+            return Err(DomainError::InvalidRequest {
+                message: format!(
+                    "batch patch rejected atomically: {} invalid target(s) for field '{}'",
+                    preview.invalid_entry_ids.len(),
+                    req.field_key
+                ),
+            });
+        }
+        let mut previous_entries = Vec::new();
+        for eid in &req.entry_ids {
+            if let Some(entry) = self.entries.get_mut(eid) {
+                previous_entries.push((eid.clone(), entry.clone()));
+                entry
+                    .values
+                    .insert(req.field_key.clone(), req.new_value.clone());
+                entry.revision += 1;
+            }
+        }
+        let updated_count = previous_entries.len();
+        self.undo_stack.push(UndoAction::RestoreBatchEntries { previous_entries });
+        self.library_revision += 1;
+        Ok(BatchPatchReceipt {
+            updated_count,
+            library_revision: self.library_revision,
+        })
+    }
+
+    pub fn compute_layer_rollup(
+        &self,
+        source_layer_id: &str,
+        relation_field: &str,
+        target_id: &str,
+        op: RollupOp,
+        value_field: Option<&str>,
+    ) -> Result<RollupResult, DomainError> {
+        if !self.layers.contains_key(source_layer_id) {
+            return Err(DomainError::NotFound {
+                id: source_layer_id.to_string(),
+            });
+        }
+        let src: Vec<EntryRecord> = self
+            .entries
+            .values()
+            .filter(|e| e.layer_id == source_layer_id)
+            .cloned()
+            .collect();
+        Ok(compute_relation_rollup(
+            &src,
+            relation_field,
+            target_id,
+            op,
+            value_field,
+        ))
     }
 
     pub fn open_response(&self, handle: u64) -> OpenLibraryResponse {
@@ -706,5 +978,206 @@ mod tests {
         let pos = sess.resolve_entry_position("rec-obs1").unwrap();
         assert_eq!(pos.points.len(), 1);
         assert_eq!(pos.points[0].precision, PositionPrecision::Exact);
+    }
+
+    #[test]
+    fn s11_s12_map_documents_reuse_layer_without_duplicating_and_guard_scope() {
+        use starmap_domain::map_doc::{BlockReorder, EditScope, MapBlock, MapLayerRef};
+
+        let mut sess = make_arch_session();
+        let doc1 = MapDocument {
+            map_id: "map-1".into(),
+            title: "Concrete Study".into(),
+            revision: 1,
+            theme_id: "editorial_light".into(),
+            layer_refs: vec![MapLayerRef {
+                ref_id: "ref-1".into(),
+                layer_id: "custom:architecture".into(),
+                preset_id: "pin.architectural.minimal".into(),
+                visible: true,
+                label_field_override: None,
+            }],
+            blocks: vec![
+                MapBlock { block_id: "b1".into(), kind: "heading".into(), order: 1, text: Some("Intro".into()), source_layer_ref: None },
+                MapBlock { block_id: "b2".into(), kind: "legend".into(), order: 2, text: None, source_layer_ref: Some("ref-1".into()) },
+            ],
+        };
+        let doc2 = MapDocument {
+            map_id: "map-2".into(),
+            title: "Unknown Theme & Preset".into(),
+            revision: 1,
+            theme_id: "future_theme_v99".into(),
+            layer_refs: vec![MapLayerRef {
+                ref_id: "ref-2".into(),
+                layer_id: "custom:architecture".into(),
+                preset_id: "future.unknown.preset".into(),
+                visible: true,
+                label_field_override: None,
+            }],
+            blocks: vec![],
+        };
+
+        let (_, diags1) = sess.upsert_map_document(doc1).unwrap();
+        assert!(diags1.is_empty());
+        let (_, diags2) = sess.upsert_map_document(doc2).unwrap();
+        assert_eq!(diags2.len(), 2); // unknown theme + unknown preset both diagnosed, raw preserved!
+        assert_eq!(sess.map_documents["map-2"].theme_id, "future_theme_v99");
+
+        // Scope mismatch rejected: cannot commit MapOnly override as LayerDefault
+        let bad_scope = MapChangeIntent {
+            map_id: "map-1".into(),
+            expected_revision: 1,
+            scope: EditScope::MapOnly,
+            target_scope_intent: EditScope::LayerDefault,
+            new_title: Some("Wrong Scope".into()),
+            new_theme_id: None,
+            layer_ref_preset_patch: BTreeMap::new(),
+            reorder_block: None,
+        };
+        assert!(matches!(
+            sess.preview_map_change(&bad_scope),
+            Err(DomainError::InvalidRequest { .. })
+        ));
+
+        // Valid preview + apply block reorder + preset change + undo
+        let ok_intent = MapChangeIntent {
+            map_id: "map-1".into(),
+            expected_revision: 1,
+            scope: EditScope::MapOnly,
+            target_scope_intent: EditScope::MapOnly,
+            new_title: Some("Concrete & Light".into()),
+            new_theme_id: None,
+            layer_ref_preset_patch: BTreeMap::from([("ref-1".into(), "pin.reading.warm".into())]),
+            reorder_block: Some(BlockReorder { block_id: "b2".into(), after_block_id: None }),
+        };
+        let preview = sess.preview_map_change(&ok_intent).unwrap();
+        let (updated, _) = sess.apply_map_change(&ok_intent, &preview.preview_digest).unwrap();
+        assert_eq!(updated.revision, 2);
+        assert_eq!(updated.blocks[0].block_id, "b2");
+        assert_eq!(updated.blocks[1].block_id, "b1");
+
+        // Undo restores original order and title
+        assert!(sess.undo().undone);
+        assert_eq!(sess.map_documents["map-1"].blocks[0].block_id, "b1");
+        assert_eq!(sess.map_documents["map-1"].title, "Concrete Study");
+    }
+
+    #[test]
+    fn s4_batch_patch_rejects_type_error_atomically_and_supports_batch_undo() {
+        let mut sess = LibrarySession::open(OpenLibraryRequest {
+            library_id: "lib-batch".into(),
+            host_bridge_version: BRIDGE_CONTRACT_VERSION,
+            distribution: Distribution::Community,
+        })
+        .unwrap();
+        sess.create_layer(LayerDef {
+            layer_id: "custom:architecture".into(),
+            name: BTreeMap::from([("en".into(), "Architecture".into())]),
+            definition_revision: 1,
+            spatial_mapping: SpatialMapping {
+                mode: SpatialMode::DirectOrBinding,
+                primary_geometry_field: Some("f_point".into()),
+                fallback_relation: None,
+                allow_unplaced: true,
+            },
+            fields: vec![
+                FieldDef { key: "f_year".into(), label: BTreeMap::new(), field_type: "number".into(), required: false },
+            ],
+        })
+        .unwrap();
+
+        for i in 1..=2 {
+            sess.save_entry(SaveEntryRequest {
+                request_id: format!("seed-{i}"),
+                layer_id: "custom:architecture".into(),
+                entry_id: format!("e-{i}"),
+                entity_id: None,
+                expected_revision: None,
+                patch: BTreeMap::from([("f_year".into(), serde_json::json!(2000 + i))]),
+                task_id: None,
+            })
+            .unwrap();
+        }
+
+        // Invalid string for number field -> rejected atomically, original values untouched
+        let bad_batch = BatchPatchRequest {
+            layer_id: "custom:architecture".into(),
+            entry_ids: vec!["e-1".into(), "e-2".into()],
+            field_key: "f_year".into(),
+            new_value: serde_json::json!("not-a-year"),
+        };
+        let bad_preview = sess.preview_batch_patch(&bad_batch).unwrap();
+        assert_eq!(bad_preview.invalid_entry_ids.len(), 2);
+        assert!(sess.apply_batch_patch(&bad_batch, &bad_preview.preview_digest).is_err());
+        assert_eq!(sess.entries["e-1"].values["f_year"], serde_json::json!(2001));
+
+        // Valid batch patch + single-step atomic undo
+        let ok_batch = BatchPatchRequest {
+            layer_id: "custom:architecture".into(),
+            entry_ids: vec!["e-1".into(), "e-2".into()],
+            field_key: "f_year".into(),
+            new_value: serde_json::json!(2025),
+        };
+        let ok_preview = sess.preview_batch_patch(&ok_batch).unwrap();
+        let receipt = sess.apply_batch_patch(&ok_batch, &ok_preview.preview_digest).unwrap();
+        assert_eq!(receipt.updated_count, 2);
+        assert_eq!(sess.entries["e-1"].values["f_year"], serde_json::json!(2025));
+        assert_eq!(sess.entries["e-2"].values["f_year"], serde_json::json!(2025));
+
+        assert!(sess.undo().undone);
+        assert_eq!(sess.entries["e-1"].values["f_year"], serde_json::json!(2001));
+        assert_eq!(sess.entries["e-2"].values["f_year"], serde_json::json!(2002));
+    }
+
+    #[test]
+    fn s0_s6_cross_layer_relation_rollup_counts_independently() {
+        let mut sess = make_arch_session();
+        sess.create_layer(LayerDef {
+            layer_id: "custom:observation".into(),
+            name: BTreeMap::from([("en".into(), "Observations".into())]),
+            definition_revision: 1,
+            spatial_mapping: SpatialMapping {
+                mode: SpatialMode::RelationInherited,
+                primary_geometry_field: None,
+                fallback_relation: Some("rel_building".into()),
+                allow_unplaced: true,
+            },
+            fields: vec![],
+        })
+        .unwrap();
+
+        for (i, target) in [(1, "ent-lib"), (2, "ent-lib"), (3, "ent-nb")] {
+            sess.save_entry(SaveEntryRequest {
+                request_id: format!("obs-{i}"),
+                layer_id: "custom:observation".into(),
+                entry_id: format!("obs-{i}"),
+                entity_id: None,
+                expected_revision: None,
+                patch: BTreeMap::from([
+                    ("rel_building".into(), serde_json::json!(target)),
+                    ("f_score".into(), serde_json::json!(i * 10)),
+                ]),
+                task_id: None,
+            })
+            .unwrap();
+        }
+
+        let r_lib = sess
+            .compute_layer_rollup("custom:observation", "rel_building", "ent-lib", RollupOp::Count, None)
+            .unwrap();
+        let r_pav = sess
+            .compute_layer_rollup("custom:observation", "rel_building", "ent-pav", RollupOp::Count, None)
+            .unwrap();
+        let r_nb = sess
+            .compute_layer_rollup("custom:observation", "rel_building", "ent-nb", RollupOp::Count, None)
+            .unwrap();
+        let r_avg = sess
+            .compute_layer_rollup("custom:observation", "rel_building", "ent-lib", RollupOp::Avg, Some("f_score"))
+            .unwrap();
+
+        assert_eq!(r_lib.matched_records, 2);
+        assert_eq!(r_pav.matched_records, 0);
+        assert_eq!(r_nb.matched_records, 1);
+        assert_eq!(r_avg.numeric_value, Some(15.0));
     }
 }

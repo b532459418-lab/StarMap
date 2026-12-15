@@ -1,3 +1,6 @@
+pub mod map_doc;
+pub mod rollup;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
