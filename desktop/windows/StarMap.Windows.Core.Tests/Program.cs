@@ -193,6 +193,43 @@ try
         Assert(vm.CurrentScene is not null && vm.CurrentScene.Features.Count == featureCountBeforePlace,
             $"Expected CurrentScene.Features.Count to return to {featureCountBeforePlace} after undo, got {vm.CurrentScene?.Features.Count}");
 
+        // 8e. Free Layer Creation ("custom:birding_demo") + Record Creation + Search Filtering + Clean Revert
+        Assert(
+            vm.GetLayerDisplayName(WorkspaceViewModel.ArchitectureLayerId) == "建筑观察",
+            $"Expected architecture layer display name '建筑观察', got '{vm.GetLayerDisplayName(WorkspaceViewModel.ArchitectureLayerId)}'");
+
+        var birdingLayer = vm.CreateFreeLayer("custom:birding_demo", "湿地观鸟", "birding");
+        Assert(birdingLayer.LayerId == "custom:birding_demo", $"Expected created layerId 'custom:birding_demo', got '{birdingLayer.LayerId}'");
+        Assert(vm.LayerIds.Contains("custom:birding_demo"), "LayerIds must contain newly created 'custom:birding_demo'");
+        Assert(
+            vm.GetLayerDisplayName("custom:birding_demo") == "湿地观鸟",
+            $"Expected birding display name '湿地观鸟', got '{vm.GetLayerDisplayName("custom:birding_demo")}'");
+        Assert(vm.ActiveLayerId == "custom:birding_demo", $"ActiveLayerId must switch to 'custom:birding_demo', got '{vm.ActiveLayerId}'");
+
+        var birdRecord = vm.CreateRecord("东方白鹳", "waterbird", 2026, "observed", 31.4900, 121.9600);
+        Assert(birdRecord.PositionStatus == "placed", $"Expected bird record positionStatus='placed', got '{birdRecord.PositionStatus}'");
+        Assert(vm.SelectedEntryId == birdRecord.EntryId, "CreateRecord must select the newly created entry");
+        Assert(vm.TotalCount == 1 && vm.PlacedCount == 1 && vm.UnplacedCount == 0,
+            $"Expected birding layer counts 1/1/0, got {vm.TotalCount}/{vm.PlacedCount}/{vm.UnplacedCount}");
+        Assert(
+            vm.CurrentScene is not null && vm.CurrentScene.Features.Count == featureCountBeforePlace + 1,
+            $"Expected CurrentScene.Features.Count={featureCountBeforePlace + 1} with birding pin, got {vm.CurrentScene?.Features.Count}");
+        var birdFeature = vm.CurrentScene!.Features.FirstOrDefault(f => f.EntryId == birdRecord.EntryId);
+        Assert(birdFeature is not null && birdFeature.Label == "东方白鹳", "CurrentScene.Features must contain '东方白鹳'");
+        Assert(birdFeature!.EffectivePresetId == "pin.birding.amber",
+            $"Expected birding pin preset 'pin.birding.amber', got '{birdFeature.EffectivePresetId}'");
+
+        Assert(vm.GetFilteredEntries("白鹳").Count == 1, "GetFilteredEntries('白鹳') must match 东方白鹳");
+        Assert(vm.GetFilteredEntries("WATERBIRD").Count == 1, "GetFilteredEntries('WATERBIRD') must match case-insensitively");
+        Assert(vm.GetFilteredEntries("no-such-match").Count == 0, "GetFilteredEntries('no-such-match') must return 0 items");
+
+        // Cleanly revert created birding record + map document update and switch back to ArchitectureLayerId
+        Assert(vm.KeyboardUndo().Undone, "Undo of CreateRecord('东方白鹳') must succeed");
+        Assert(vm.KeyboardUndo().Undone, "Undo of MapDocument update for birding layer must succeed");
+        Assert(vm.TryLoadExistingLayer(WorkspaceViewModel.ArchitectureLayerId), "Switching back to ArchitectureLayerId must succeed");
+        Assert(vm.TotalCount == 3 && vm.PlacedCount == 2 && vm.UnplacedCount == 1,
+            $"Expected ArchitectureLayerId counts 3/2/1 after switch-back, got {vm.TotalCount}/{vm.PlacedCount}/{vm.UnplacedCount}");
+
         // 9. Portable backup export check
         var backupResp = vm.ExportPortableBackup(backupPath);
         Assert(backupResp.Exported && File.Exists(backupPath), "ExportPortableBackup must create a backup file on disk");
