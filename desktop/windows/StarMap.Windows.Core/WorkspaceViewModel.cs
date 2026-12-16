@@ -113,6 +113,13 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
     private string? _lastErrorCode;
     private string? _lastErrorMessage;
     private MapDocument? _activeMapDocument;
+    private string _activeProjection = "planar2d";
+    private ViewportBbox _currentViewport = ViewportBbox.World("planar2d", 2.2);
+    private ResolvedMapScene? _currentScene;
+    private string _currentSceneJson = string.Empty;
+    private string _lastParitySha256 = string.Empty;
+    private ulong _frameGeneration;
+    private bool _pickLocationMode;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -200,6 +207,48 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
         private set => SetField(ref _activeMapDocument, value);
     }
 
+    public string ActiveProjection
+    {
+        get => _activeProjection;
+        private set => SetField(ref _activeProjection, value);
+    }
+
+    public ViewportBbox CurrentViewport
+    {
+        get => _currentViewport;
+        private set => SetField(ref _currentViewport, value);
+    }
+
+    public ResolvedMapScene? CurrentScene
+    {
+        get => _currentScene;
+        private set => SetField(ref _currentScene, value);
+    }
+
+    public string CurrentSceneJson
+    {
+        get => _currentSceneJson;
+        private set => SetField(ref _currentSceneJson, value);
+    }
+
+    public string LastParitySha256
+    {
+        get => _lastParitySha256;
+        private set => SetField(ref _lastParitySha256, value);
+    }
+
+    public ulong FrameGeneration
+    {
+        get => _frameGeneration;
+        private set => SetField(ref _frameGeneration, value);
+    }
+
+    public bool PickLocationMode
+    {
+        get => _pickLocationMode;
+        private set => SetField(ref _pickLocationMode, value);
+    }
+
     public WorkspaceViewModel(StarMapNativeClient client)
     {
         _client = client;
@@ -229,11 +278,11 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
             {
                 LayerIds.Add(layerId);
             }
-            RefreshView();
             if (ActiveMapDocument is null)
             {
                 EnsureDefaultMapDocument();
             }
+            RefreshView();
             return true;
         }
         catch (StarMapBridgeException ex) when (ex.ErrorCode == "NOT_FOUND")
@@ -442,6 +491,11 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
             }
         }
 
+        if (ActiveMapDocument is not null)
+        {
+            RefreshMapScene();
+        }
+
         return view;
     }
 
@@ -464,6 +518,7 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
         if (surface == WorkspaceSurface.MapCanvas)
         {
             EnsureDefaultMapDocument();
+            RefreshMapScene();
         }
         ActiveSurface = surface;
         LastStatusMessage = surface == WorkspaceSurface.MapCanvas
@@ -653,6 +708,182 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
         ActiveMapDocument = doc;
         LibraryRevision = resp.LibraryRevision;
         return resp;
+    }
+
+    public static string NormalizeProjection(string? projection)
+    {
+        return string.Equals(projection, "globe3d", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(projection, "globe_3d", StringComparison.OrdinalIgnoreCase)
+            ? "globe3d"
+            : "planar2d";
+    }
+
+    public void SetPickLocationMode(bool enabled)
+    {
+        PickLocationMode = enabled;
+        LastStatusMessage = enabled
+            ? $"Pick-location mode active — click on map to set coordinates for {SelectedEntry?.Title ?? SelectedEntryId ?? "selected row"}."
+            : "Pick-location mode disabled.";
+    }
+
+    /// <summary>
+    /// Resolves the active MapDocument into a deterministic G1 scene snapshot via Rust Core
+    /// and updates CurrentScene, CurrentSceneJson, LastParitySha256, and monotonic FrameGeneration.
+    /// </summary>
+    public ResolvedMapScene? RefreshMapScene(ViewportBbox? viewport = null)
+    {
+        if (ActiveMapDocument is null)
+        {
+            if (LayerIds.Count == 0)
+            {
+                return null;
+            }
+            EnsureDefaultMapDocument();
+        }
+
+        if (ActiveMapDocument is null)
+        {
+            return null;
+        }
+
+        var effectiveViewport = viewport is not null
+            ? viewport.WithProjection(NormalizeProjection(viewport.Projection))
+            : CurrentViewport.WithProjection(ActiveProjection);
+
+        CurrentViewport = effectiveViewport;
+        ActiveProjection = effectiveViewport.Projection;
+
+        var previousGeneration = FrameGeneration;
+        var nextGeneration = previousGeneration + 1;
+        var styleCatalogVersion = _client.SessionInfo.StyleCatalogVersion > 0
+            ? _client.SessionInfo.StyleCatalogVersion
+            : 1u;
+
+        var req = new ResolveSceneRequest
+        {
+            MapId = ActiveMapDocument.MapId,
+            Viewport = effectiveViewport,
+            FrameGeneration = nextGeneration,
+            LastAcceptedGeneration = previousGeneration,
+            WorldReleaseId = "W42",
+            StyleCatalogVersion = styleCatalogVersion,
+        };
+
+        var scene = _client.ResolveMapScene(req);
+        FrameGeneration = scene.FrameGeneration;
+        CurrentScene = scene;
+        CurrentSceneJson = JsonSerializer.Serialize(scene);
+        LastParitySha256 = scene.ParitySha256;
+        return scene;
+    }
+
+    public ResolvedMapScene? SetProjection(string projection)
+    {
+        ClearError();
+        var normalized = NormalizeProjection(projection);
+        ActiveProjection = normalized;
+        CurrentViewport = CurrentViewport.WithProjection(normalized);
+
+        try
+        {
+            var scene = RefreshMapScene(CurrentViewport);
+            if (scene is not null)
+            {
+                var shortHash = scene.ParitySha256.Length >= 12 ? scene.ParitySha256[..12] : scene.ParitySha256;
+                LastStatusMessage = $"Map projection: {normalized} ({scene.Features.Count} features, parity {shortHash}).";
+            }
+            return scene;
+        }
+        catch (StarMapBridgeException ex)
+        {
+            RecordError(ex);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Executes a read-only G1 spatial pick via Rust Core, verifies mutatedStore == false,
+    /// and synchronizes the matched row selection on WorkspaceViewModel.
+    /// </summary>
+    public PickSceneResult HandleMapPick(
+        double lat,
+        double lon,
+        double toleranceDeg,
+        string? hintEntryId = null)
+    {
+        ClearError();
+        EnsureDefaultMapDocument();
+        if (ActiveMapDocument is null)
+        {
+            throw new InvalidOperationException("No active MapDocument available for spatial pick.");
+        }
+
+        var generation = FrameGeneration == 0 ? 1UL : FrameGeneration;
+        var styleCatalogVersion = _client.SessionInfo.StyleCatalogVersion > 0
+            ? _client.SessionInfo.StyleCatalogVersion
+            : 1u;
+
+        try
+        {
+            var result = _client.PickSceneFeature(
+                ActiveMapDocument.MapId,
+                CurrentViewport.WithProjection(ActiveProjection),
+                lat,
+                lon,
+                toleranceDeg,
+                generation,
+                lastAcceptedGeneration: 0,
+                worldReleaseId: "W42",
+                styleCatalogVersion: styleCatalogVersion);
+
+            if (result.MutatedStore)
+            {
+                throw new InvalidOperationException("Rust pick_scene_feature violated read-only contract (mutatedStore=true).");
+            }
+
+            if (result.Hits.Count > 0)
+            {
+                var picked = !string.IsNullOrEmpty(hintEntryId)
+                    ? result.Hits.FirstOrDefault(h => string.Equals(h.EntryId, hintEntryId, StringComparison.Ordinal)) ?? result.Hits[0]
+                    : result.Hits[0];
+
+                SelectEntry(picked.EntryId);
+                LastStatusMessage = $"Picked {picked.Label} ({picked.EntryId}, d={picked.DistanceDeg:F4}°).";
+            }
+            else if (!string.IsNullOrEmpty(hintEntryId) &&
+                     Entries.Any(r => string.Equals(r.EntryId, hintEntryId, StringComparison.Ordinal)))
+            {
+                SelectEntry(hintEntryId);
+                LastStatusMessage = $"Selected {SelectedEntry?.Title ?? hintEntryId} from map canvas.";
+            }
+            else
+            {
+                LastStatusMessage = $"No feature hit at ({lat:F4}, {lon:F4}).";
+            }
+
+            return result;
+        }
+        catch (StarMapBridgeException ex)
+        {
+            RecordError(ex);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Assigns direct geometry (f_point) to the currently selected entry via SaveEntry,
+    /// refreshing both the data table and the resolved G1 map scene.
+    /// </summary>
+    public SaveEntryReceipt PlaceSelectedEntryAt(double lat, double lon, string precision = "exact")
+    {
+        var targetEntryId = SelectedEntryId;
+        if (string.IsNullOrWhiteSpace(targetEntryId))
+        {
+            throw new InvalidOperationException("Select a record before placing coordinates on the map.");
+        }
+
+        PickLocationMode = false;
+        return PlaceEntry(targetEntryId, lat, lon, precision);
     }
 
     public CloseLibraryResponse Close()

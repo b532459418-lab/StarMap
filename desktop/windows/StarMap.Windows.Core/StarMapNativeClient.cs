@@ -158,6 +158,45 @@ public sealed class StarMapNativeClient : IDisposable
             "export_portable_backup");
     }
 
+    public ResolvedMapScene ResolveMapScene(ResolveSceneRequest request)
+    {
+        return InvokeRequired<ResolvedMapScene>(
+            new { op = "resolve_map_scene", req = request },
+            "resolve_map_scene");
+    }
+
+    public PickSceneResult PickSceneFeature(
+        string mapId,
+        ViewportBbox viewport,
+        double lat,
+        double lon,
+        double toleranceDeg,
+        ulong frameGeneration,
+        ulong lastAcceptedGeneration = 0,
+        string worldReleaseId = "W42",
+        uint styleCatalogVersion = 1)
+    {
+        var req = new ResolveSceneRequest
+        {
+            MapId = mapId,
+            Viewport = viewport,
+            FrameGeneration = frameGeneration,
+            LastAcceptedGeneration = lastAcceptedGeneration,
+            WorldReleaseId = worldReleaseId,
+            StyleCatalogVersion = styleCatalogVersion,
+        };
+        return InvokeRequired<PickSceneResult>(
+            new
+            {
+                op = "pick_scene_feature",
+                req,
+                query_lat = lat,
+                query_lon = lon,
+                hit_radius_deg = toleranceDeg,
+            },
+            "pick_scene_feature");
+    }
+
     public CloseLibraryResponse Close()
     {
         var outPtr = NativeBridgeMethods.starmap_close_library(_handle);

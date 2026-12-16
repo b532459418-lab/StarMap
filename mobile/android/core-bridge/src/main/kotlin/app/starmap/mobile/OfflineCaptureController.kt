@@ -1,6 +1,9 @@
 package app.starmap.mobile
 
+import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Controlled local attachment reference registered across the bridge (§4.1).
@@ -70,6 +73,9 @@ class OfflineCaptureController(
     private val bridge: StarMapMobileBridge,
     val sessionHandle: Long,
 ) : AutoCloseable {
+
+    private var activeMapId: String = DEFAULT_MAP_ID
+    private val frameGeneration = AtomicLong(0L)
 
     fun runtimeAudit(): SqliteRuntimeAudit? = bridge.runtimeAudit(sessionHandle)
 
@@ -159,6 +165,159 @@ class OfflineCaptureController(
     }
 
     /**
+     * Registers or refreshes the default interactive map document for Rust G1 scene resolution.
+     */
+    fun ensureDefaultMapDocument(
+        mapId: String = DEFAULT_MAP_ID,
+        layerId: String = DEFAULT_ARCHITECTURE_LAYER_ID,
+        includeObservationLayer: Boolean = false,
+        themeId: String = DEFAULT_THEME_ID,
+    ): JSONObject {
+        require(mapId.isNotBlank()) { "mapId must not be blank" }
+        require(layerId.isNotBlank()) { "layerId must not be blank" }
+
+        val layerRefs = JSONArray().apply {
+            put(
+                JSONObject().apply {
+                    put("refId", "lref-primary")
+                    put("layerId", layerId)
+                    put("presetId", "pin.architectural.minimal")
+                    put("visible", true)
+                },
+            )
+            if (includeObservationLayer && layerId != DEFAULT_OBSERVATION_LAYER_ID) {
+                put(
+                    JSONObject().apply {
+                        put("refId", "lref-observations")
+                        put("layerId", DEFAULT_OBSERVATION_LAYER_ID)
+                        put("presetId", "pin.reading.warm")
+                        put("visible", true)
+                        put("labelFieldOverride", "f_note")
+                    },
+                )
+            }
+        }
+
+        val mapDoc = JSONObject().apply {
+            put("mapId", mapId)
+            put("title", "StarMap Community Map")
+            put("revision", 1)
+            put("themeId", themeId)
+            put("layerRefs", layerRefs)
+            put("blocks", JSONArray())
+        }
+        activeMapId = mapId
+        return bridge.createMapDocument(sessionHandle, mapDoc)
+    }
+
+    /**
+     * Resolves the current map scene from Rust G1 for either `planar2d` or `globe3d`.
+     */
+    fun resolveSceneJson(
+        projection: String = StarMapMobileBridge.PROJECTION_PLANAR_2D,
+        minLat: Double = -85.0,
+        maxLat: Double = 85.0,
+        minLon: Double = -180.0,
+        maxLon: Double = 180.0,
+        zoom: Double = 2.2,
+        mapId: String = activeMapId,
+    ): JSONObject {
+        val nextGeneration = frameGeneration.incrementAndGet()
+        return bridge.resolveMapScene(
+            handle = sessionHandle,
+            mapId = mapId,
+            minLat = minLat,
+            maxLat = maxLat,
+            minLon = minLon,
+            maxLon = maxLon,
+            zoom = zoom,
+            projection = projection,
+            frameGeneration = nextGeneration,
+            lastAcceptedGeneration = nextGeneration - 1L,
+        )
+    }
+
+    /**
+     * Runs a read-only Rust G1 spatial pick against the current resolved map scene.
+     */
+    fun pickFeatureAt(
+        lat: Double,
+        lon: Double,
+        toleranceDeg: Double = 0.5,
+        projection: String = StarMapMobileBridge.PROJECTION_PLANAR_2D,
+        minLat: Double = -85.0,
+        maxLat: Double = 85.0,
+        minLon: Double = -180.0,
+        maxLon: Double = 180.0,
+        zoom: Double = 2.2,
+        mapId: String = activeMapId,
+    ): JSONObject {
+        val nextGeneration = frameGeneration.incrementAndGet()
+        return bridge.pickSceneFeature(
+            handle = sessionHandle,
+            mapId = mapId,
+            minLat = minLat,
+            maxLat = maxLat,
+            minLon = minLon,
+            maxLon = maxLon,
+            zoom = zoom,
+            projection = projection,
+            lat = lat,
+            lon = lon,
+            toleranceDeg = toleranceDeg,
+            frameGeneration = nextGeneration,
+            lastAcceptedGeneration = nextGeneration - 1L,
+        )
+    }
+
+    /**
+     * Places or updates a map-picked point entry directly in Rust Format v5 SQLite.
+     */
+    fun saveObservationCoordinate(
+        layerId: String = DEFAULT_ARCHITECTURE_LAYER_ID,
+        entryId: String,
+        title: String,
+        lat: Double,
+        lon: Double,
+        requestId: String = "map-pin-$entryId-${UUID.randomUUID()}",
+        entityId: String? = null,
+        observedAt: String = DEFAULT_OBSERVED_AT,
+        targetBuildingEntityId: String? = null,
+    ): SaveEntryReceipt {
+        require(layerId.isNotBlank()) { "layerId must not be blank" }
+        require(entryId.isNotBlank()) { "entryId must not be blank" }
+        require(lat in -90.0..90.0) { "lat out of range: $lat" }
+        require(lon in -180.0..180.0) { "lon out of range: $lon" }
+
+        val pointJson = GeoPoint(lat = lat, lon = lon, precision = "exact").toJson()
+        val patch = JSONObject().apply {
+            if (layerId == DEFAULT_OBSERVATION_LAYER_ID) {
+                put("f_observed_at", observedAt)
+                put("f_note", title)
+                put("f_title", title)
+                put("f_capture_point", pointJson)
+                put("f_location_permission_state", "map_picked")
+                if (!targetBuildingEntityId.isNullOrBlank()) {
+                    put("rel_building", targetBuildingEntityId)
+                }
+            } else {
+                put("f_title", title)
+                put("f_point", pointJson)
+            }
+        }
+        return bridge.saveEntry(
+            handle = sessionHandle,
+            requestId = requestId,
+            layerId = layerId,
+            entryId = entryId,
+            entityId = entityId,
+            expectedRevision = null,
+            patch = patch,
+            taskId = null,
+        )
+    }
+
+    /**
      * Exports a sanitized Format v5 portable backup SQLite database via Rust `export_portable_backup`
      * so desktop clients (e.g. Windows StarMap Desktop) can read back offline captures directly.
      */
@@ -174,6 +333,8 @@ class OfflineCaptureController(
     companion object {
         const val DEFAULT_OBSERVATION_LAYER_ID = "custom:observation"
         const val DEFAULT_ARCHITECTURE_LAYER_ID = "custom:architecture"
+        const val DEFAULT_MAP_ID = "map:community_default"
+        const val DEFAULT_THEME_ID = "editorial_dark"
         const val ATTACHMENT_STATE_LOCAL_REGISTERED = "local_registered"
         const val DEFAULT_OBSERVED_AT = "2026-06-15T12:00:00Z"
 

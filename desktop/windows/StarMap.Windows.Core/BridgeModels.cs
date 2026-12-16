@@ -423,3 +423,176 @@ public sealed class ExportPortableBackupResponse
     [JsonPropertyName("targetPath")]
     public string TargetPath { get; init; } = string.Empty;
 }
+
+public sealed class ViewportBbox
+{
+    [JsonPropertyName("minLat")]
+    public double MinLat { get; init; } = -85.0;
+
+    [JsonPropertyName("maxLat")]
+    public double MaxLat { get; init; } = 85.0;
+
+    [JsonPropertyName("minLon")]
+    public double MinLon { get; init; } = -180.0;
+
+    [JsonPropertyName("maxLon")]
+    public double MaxLon { get; init; } = 180.0;
+
+    [JsonPropertyName("zoom")]
+    public double Zoom { get; init; } = 2.2;
+
+    [JsonPropertyName("projection")]
+    public string Projection { get; init; } = "planar2d";
+
+    public static ViewportBbox World(string projection = "planar2d", double zoom = 2.2) => new()
+    {
+        MinLat = -85.0,
+        MaxLat = 85.0,
+        MinLon = -180.0,
+        MaxLon = 180.0,
+        Zoom = zoom,
+        Projection = projection,
+    };
+
+    public ViewportBbox WithProjection(string projection) => new()
+    {
+        MinLat = MinLat,
+        MaxLat = MaxLat,
+        MinLon = MinLon,
+        MaxLon = MaxLon,
+        Zoom = Zoom,
+        Projection = projection,
+    };
+}
+
+public sealed class ResolveSceneRequest
+{
+    [JsonPropertyName("mapId")]
+    public required string MapId { get; init; }
+
+    [JsonPropertyName("viewport")]
+    public required ViewportBbox Viewport { get; init; }
+
+    [JsonPropertyName("frameGeneration")]
+    public ulong FrameGeneration { get; init; }
+
+    [JsonPropertyName("lastAcceptedGeneration")]
+    public ulong LastAcceptedGeneration { get; init; }
+
+    [JsonPropertyName("worldReleaseId")]
+    public string WorldReleaseId { get; init; } = "W42";
+
+    [JsonPropertyName("styleCatalogVersion")]
+    public uint StyleCatalogVersion { get; init; } = 1;
+}
+
+public sealed class SceneFeature
+{
+    [JsonPropertyName("featureId")]
+    public string FeatureId { get; init; } = string.Empty;
+
+    [JsonPropertyName("entryId")]
+    public string EntryId { get; init; } = string.Empty;
+
+    [JsonPropertyName("layerId")]
+    public string LayerId { get; init; } = string.Empty;
+
+    [JsonPropertyName("layerRefId")]
+    public string LayerRefId { get; init; } = string.Empty;
+
+    [JsonPropertyName("lat")]
+    public double Lat { get; init; }
+
+    [JsonPropertyName("lon")]
+    public double Lon { get; init; }
+
+    [JsonPropertyName("precision")]
+    public string Precision { get; init; } = "exact";
+
+    [JsonPropertyName("effectivePresetId")]
+    public string EffectivePresetId { get; init; } = string.Empty;
+
+    [JsonPropertyName("requestedPresetId")]
+    public string RequestedPresetId { get; init; } = string.Empty;
+
+    [JsonPropertyName("fallbackApplied")]
+    public bool FallbackApplied { get; init; }
+
+    [JsonPropertyName("shape")]
+    public string Shape { get; init; } = "circle";
+
+    [JsonPropertyName("colorRole")]
+    public string ColorRole { get; init; } = "neutral";
+
+    [JsonPropertyName("label")]
+    public string Label { get; init; } = string.Empty;
+}
+
+public sealed class ResolvedMapScene
+{
+    [JsonPropertyName("mapId")]
+    public string MapId { get; init; } = string.Empty;
+
+    [JsonPropertyName("mapRevision")]
+    public ulong MapRevision { get; init; }
+
+    [JsonPropertyName("libraryRevision")]
+    public ulong LibraryRevision { get; init; }
+
+    [JsonPropertyName("frameGeneration")]
+    public ulong FrameGeneration { get; init; }
+
+    [JsonPropertyName("worldReleaseId")]
+    public string WorldReleaseId { get; init; } = string.Empty;
+
+    [JsonPropertyName("projection")]
+    public string Projection { get; init; } = "planar2d";
+
+    [JsonPropertyName("requestedThemeId")]
+    public string RequestedThemeId { get; init; } = string.Empty;
+
+    [JsonPropertyName("effectiveThemeId")]
+    public string EffectiveThemeId { get; init; } = string.Empty;
+
+    [JsonPropertyName("themeFallbackApplied")]
+    public bool ThemeFallbackApplied { get; init; }
+
+    [JsonPropertyName("features")]
+    public List<SceneFeature> Features { get; init; } = new();
+
+    [JsonPropertyName("diagnostics")]
+    public List<MapStyleDiagnostic> Diagnostics { get; init; } = new();
+
+    [JsonPropertyName("paritySha256")]
+    public string ParitySha256 { get; init; } = string.Empty;
+}
+
+public sealed class PickCandidate
+{
+    [JsonPropertyName("featureId")]
+    public string FeatureId { get; init; } = string.Empty;
+
+    [JsonPropertyName("entryId")]
+    public string EntryId { get; init; } = string.Empty;
+
+    [JsonPropertyName("layerId")]
+    public string LayerId { get; init; } = string.Empty;
+
+    [JsonPropertyName("label")]
+    public string Label { get; init; } = string.Empty;
+
+    [JsonPropertyName("distanceDeg")]
+    public double DistanceDeg { get; init; }
+}
+
+public sealed class PickSceneResult
+{
+    [JsonPropertyName("frameGeneration")]
+    public ulong FrameGeneration { get; init; }
+
+    [JsonPropertyName("hits")]
+    public List<PickCandidate> Hits { get; init; } = new();
+
+    [JsonPropertyName("mutatedStore")]
+    public bool MutatedStore { get; init; }
+}

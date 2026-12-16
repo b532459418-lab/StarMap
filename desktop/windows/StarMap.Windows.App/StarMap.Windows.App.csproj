@@ -25,4 +25,12 @@
   <ItemGroup>
     <ProjectReference Include="..\StarMap.Windows.Core\StarMap.Windows.Core.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\..\interop\map-host\starmap-map-host.html">
+      <Link>Assets\starmap-map-host.html</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
 </Project>
