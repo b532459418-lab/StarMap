@@ -1,0 +1,69 @@
+// Android Jetpack Compose application module template for StarMap v1.5 (MOB1).
+//
+// NOTE: `mobile/android/core-bridge/` is intentionally kept as an independent JVM Gradle root so
+// Linux CI (`ubuntu-latest`) can verify the real `libstarmap_bridge.so` JNA bridge + Format v5
+// SQLite WAL persistence without installing the Android SDK.
+//
+// To assemble an Android APK locally with the Android SDK + NDK installed, wire `:app` and
+// `:core-bridge` together in an Android root `settings.gradle.kts` and place cross-compiled
+// `libstarmap_bridge.so` binaries under `app/src/main/jniLibs/{arm64-v8a,x86_64}/`.
+
+plugins {
+    id("com.android.application") version "8.7.2"
+    id("org.jetbrains.kotlin.android") version "2.0.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
+}
+
+android {
+    namespace = "app.starmap.android"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "app.starmap.android.community"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.5.0-mob1"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+}
+
+dependencies {
+    implementation(project(":core-bridge"))
+
+    // JNA Android AAR supplies libjnidispatch.so for arm64-v8a / x86_64.
+    implementation("net.java.dev.jna:jna:5.15.0@aar")
+
+    // Jetpack Compose Material 3
+    val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
+    implementation(composeBom)
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.activity:activity-compose:1.9.3")
+
+    // WorkManager for idempotent background attachment metadata / thumbnail preparation
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+}

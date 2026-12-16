@@ -27,6 +27,8 @@ desktop/windows/**/obj/
 interop/kotlin-tests/.gradle/
 interop/kotlin-tests/build/
 interop/swift-tests/.build/
+mobile/android/**/.gradle/
+mobile/android/**/build/
 
 # External/private profile defense in depth
 06_private/

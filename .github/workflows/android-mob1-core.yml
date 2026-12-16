@@ -1,0 +1,40 @@
+name: Android MOB1 Offline Capture E2E
+
+on:
+  pull_request:
+    paths:
+      - "contracts/**"
+      - "native/**"
+      - "mobile/android/**"
+      - ".github/workflows/android-mob1-core.yml"
+  push:
+    branches:
+      - main
+      - "feat/v15-*"
+    paths:
+      - "contracts/**"
+      - "native/**"
+      - "mobile/android/**"
+      - ".github/workflows/android-mob1-core.yml"
+  workflow_dispatch:
+
+jobs:
+  android-mob1-e2e:
+    name: Linux Rust + MOB1 Kotlin/JNA (JVM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Build Rust release cdylib
+        run: |
+          cargo build --manifest-path native/Cargo.toml --release
+      - name: Run MOB1 offline capture JUnit 5 suite
+        working-directory: mobile/android/core-bridge
+        run: |
+          gradle test --no-daemon -Djna.library.path="$GITHUB_WORKSPACE/native/target/release" --info
