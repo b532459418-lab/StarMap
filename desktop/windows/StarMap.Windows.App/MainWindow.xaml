@@ -3,7 +3,7 @@
     x:Class="StarMap.Windows.App.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:core="using:StarMap.Windows.Core"
+    xmlns:local="using:StarMap.Windows.App"
     Title="StarMap — Native Windows Workspace">
 
     <Grid
@@ -181,7 +181,7 @@
                         </ItemsPanelTemplate>
                     </ListView.ItemsPanel>
                     <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="core:WorkspaceEntryRow">
+                        <DataTemplate x:DataType="local:WorkspaceRowItem">
                             <Grid Padding="4,8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="2*" />

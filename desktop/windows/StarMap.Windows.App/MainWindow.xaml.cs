@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -6,12 +7,37 @@ using StarMap.Windows.Core;
 
 namespace StarMap.Windows.App;
 
+/// <summary>
+/// XAML-bindable row projection with standard get/set properties so WinUI 3
+/// XamlTypeInfo code generation avoids CS8852/CS9035 on Core init/required models.
+/// </summary>
+public sealed class WorkspaceRowItem
+{
+    public string EntryId { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string Material { get; set; } = string.Empty;
+    public string BuiltYearDisplay { get; set; } = "-";
+    public string Status { get; set; } = string.Empty;
+    public string PositionSummary { get; set; } = "Unplaced";
+
+    internal static WorkspaceRowItem From(WorkspaceEntryRow row) => new()
+    {
+        EntryId = row.EntryId,
+        Title = row.Title,
+        Material = row.Material,
+        BuiltYearDisplay = row.BuiltYearDisplay,
+        Status = row.Status,
+        PositionSummary = row.PositionSummary,
+    };
+}
+
 public sealed partial class MainWindow : Window
 {
     private readonly WorkspaceViewModel _viewModel;
+    private readonly ObservableCollection<WorkspaceRowItem> _displayRows = new();
     private bool _syncingSelection;
 
-    public WorkspaceViewModel ViewModel => _viewModel;
+    internal WorkspaceViewModel ViewModel => _viewModel;
 
     public MainWindow()
     {
@@ -34,7 +60,7 @@ public sealed partial class MainWindow : Window
         }
 
         LayerRailList.ItemsSource = _viewModel.LayerIds;
-        WorkspaceDataTable.ItemsSource = _viewModel.Entries;
+        WorkspaceDataTable.ItemsSource = _displayRows;
         Closed += OnWindowClosed;
 
         SyncUiFromViewModel();
@@ -62,10 +88,10 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (WorkspaceDataTable.SelectedItem is WorkspaceEntryRow row)
+        if (WorkspaceDataTable.SelectedItem is WorkspaceRowItem item)
         {
-            _viewModel.SelectEntry(row.EntryId);
-            PopulateInspector(row);
+            _viewModel.SelectEntry(item.EntryId);
+            PopulateInspector(_viewModel.SelectedEntry);
             UpdateMapHost();
         }
     }
@@ -231,10 +257,19 @@ public sealed partial class MainWindow : Window
                 LayerRailList.SelectedItem = _viewModel.ActiveLayerId;
             }
 
+            _displayRows.Clear();
+            foreach (var entry in _viewModel.Entries)
+            {
+                _displayRows.Add(WorkspaceRowItem.From(entry));
+            }
+
             var selectedRow = _viewModel.SelectedEntryId is null
                 ? null
                 : _viewModel.Entries.FirstOrDefault(r => r.EntryId == _viewModel.SelectedEntryId);
-            WorkspaceDataTable.SelectedItem = selectedRow;
+            var selectedItem = selectedRow is null
+                ? null
+                : _displayRows.FirstOrDefault(r => r.EntryId == selectedRow.EntryId);
+            WorkspaceDataTable.SelectedItem = selectedItem;
             PopulateInspector(selectedRow);
         }
         finally
