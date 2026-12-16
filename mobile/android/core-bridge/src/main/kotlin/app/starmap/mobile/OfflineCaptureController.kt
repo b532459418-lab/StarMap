@@ -262,7 +262,8 @@ class OfflineCaptureController(
                     .put(standardFieldDef("f_material", "立面材料", "Facade Material", "single_select", required = false))
                     .put(standardFieldDef("f_year", "建成年份", "Built Year", "number", required = false))
                     .put(standardFieldDef("f_status", "状态", "Status", "single_select", required = false))
-                    .put(standardFieldDef("f_point", "主位置", "Location", "point", required = false)),
+                    .put(standardFieldDef("f_point", "主位置", "Location", "point", required = false))
+                    .put(standardFieldDef("f_note", "打卡手记", "Note", "text", required = false)),
             )
         }
 
