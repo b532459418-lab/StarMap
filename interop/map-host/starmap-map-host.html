@@ -1,0 +1,882 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>StarMap G1 · 2D / 3D Native Map Canvas</title>
+<style>
+  :root {
+    --bg-ocean-a: #102436;
+    --bg-ocean-b: #091522;
+    --land-fill: #203c4d;
+    --land-stroke: #3f6a7d;
+    --grid-line: rgba(132, 185, 206, 0.14);
+    --hud-bg: rgba(12, 24, 36, 0.86);
+    --hud-border: rgba(114, 168, 190, 0.32);
+    --hud-text: #eaf4f7;
+    --hud-muted: #9eb9c7;
+    --accent: #35b98e;
+    --accent-warm: #e59a4a;
+    --accent-slate: #7ea3c4;
+    --accent-amber: #ebb74d;
+    --selected: #ffd966;
+  }
+  body.theme-light {
+    --bg-ocean-a: #d8eaf3;
+    --bg-ocean-b: #c2dce9;
+    --land-fill: #eff4ef;
+    --land-stroke: #9ab3aa;
+    --grid-line: rgba(45, 92, 114, 0.14);
+    --hud-bg: rgba(250, 252, 251, 0.92);
+    --hud-border: rgba(45, 92, 114, 0.24);
+    --hud-text: #173042;
+    --hud-muted: #4f6c7a;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font: 12.5px/1.45 "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif; background: var(--bg-ocean-b); color: var(--hud-text); }
+  #stage { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  #stage.dragging { cursor: grabbing; }
+  #stage.pick-mode { cursor: crosshair; }
+
+  .hud-top-left {
+    position: absolute; left: 12px; top: 12px; display: flex; flex-wrap: wrap; gap: 6px; z-index: 10;
+    pointer-events: auto;
+  }
+  .hud-group {
+    display: inline-flex; align-items: center; gap: 4px; padding: 4px;
+    background: var(--hud-bg); border: 1px solid var(--hud-border); border-radius: 8px;
+    backdrop-filter: blur(8px); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  }
+  .hud-btn {
+    border: 0; background: transparent; color: var(--hud-text); border-radius: 6px;
+    padding: 5px 10px; font: 600 12px/1.2 inherit; cursor: pointer; transition: background .12s, color .12s;
+  }
+  .hud-btn:hover { background: rgba(128, 178, 198, 0.2); }
+  .hud-btn.active { background: #247b6a; color: #fff; }
+  .hud-btn.pick-active { background: #c96d29; color: #fff; }
+
+  .hud-top-right {
+    position: absolute; right: 12px; top: 12px; display: flex; flex-direction: column; gap: 6px; z-index: 10;
+  }
+  .zoom-stack {
+    display: flex; flex-direction: column; background: var(--hud-bg);
+    border: 1px solid var(--hud-border); border-radius: 8px; overflow: hidden;
+    backdrop-filter: blur(8px); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  }
+  .zoom-stack button {
+    border: 0; background: transparent; color: var(--hud-text); width: 34px; height: 32px;
+    font: 700 15px/1 Consolas, monospace; cursor: pointer;
+  }
+  .zoom-stack button + button { border-top: 1px solid var(--hud-border); }
+  .zoom-stack button:hover { background: rgba(128, 178, 198, 0.22); }
+
+  .hud-bottom {
+    position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex;
+    align-items: flex-end; justify-content: space-between; gap: 8px; pointer-events: none; z-index: 10;
+  }
+  .status-pill {
+    pointer-events: auto; background: var(--hud-bg); border: 1px solid var(--hud-border);
+    border-radius: 8px; padding: 6px 10px; font: 500 11.5px/1.4 Consolas, "Cascadia Mono", monospace;
+    color: var(--hud-text); backdrop-filter: blur(8px); max-width: 72%;
+  }
+  .status-pill small { color: var(--hud-muted); display: block; font-family: inherit; }
+  .pick-banner {
+    display: none; position: absolute; left: 50%; top: 56px; transform: translateX(-50%);
+    background: rgba(201, 109, 41, 0.94); color: #fff; padding: 6px 14px; border-radius: 99px;
+    font: 600 12px/1.3 inherit; box-shadow: 0 4px 16px rgba(0,0,0,0.28); z-index: 12; pointer-events: none;
+  }
+  .pick-banner.visible { display: block; }
+  .attrib {
+    pointer-events: auto; background: var(--hud-bg); border: 1px solid var(--hud-border);
+    border-radius: 6px; padding: 4px 8px; font-size: 10.5px; color: var(--hud-muted);
+  }
+</style>
+</head>
+<body>
+<canvas id="stage" aria-label="StarMap 2D and 3D Interactive Map Canvas"></canvas>
+
+<div class="hud-top-left">
+  <div class="hud-group" role="group" aria-label="Projection Switch">
+    <button id="btn-2d" class="hud-btn active" type="button">2D 平面</button>
+    <button id="btn-3d" class="hud-btn" type="button">3D 地球</button>
+  </div>
+  <div class="hud-group" role="group" aria-label="Basemap Mode">
+    <button id="btn-l0" class="hud-btn active" type="button">L0 离线底图</button>
+    <button id="btn-osm" class="hud-btn" type="button">在线底图</button>
+  </div>
+  <div class="hud-group" role="group" aria-label="Coordinate Picking">
+    <button id="btn-pick-loc" class="hud-btn" type="button">点图定位</button>
+    <button id="btn-fit" class="hud-btn" type="button">聚焦要素</button>
+  </div>
+</div>
+
+<div class="pick-banner" id="pick-banner">选点模式：点击地图任意位置为当前记录设置坐标</div>
+
+<div class="hud-top-right">
+  <div class="zoom-stack">
+    <button id="btn-zoom-in" type="button" title="放大">+</button>
+    <button id="btn-zoom-out" type="button" title="缩小">&minus;</button>
+    <button id="btn-reset" type="button" title="重置视角">&#8962;</button>
+  </div>
+</div>
+
+<div class="hud-bottom">
+  <div class="status-pill" id="hud-status">
+    <div>mode: planar2d | features: 0 | parity: --</div>
+    <small id="hud-sub">等待原生内核加载 Format v5 场景...</small>
+  </div>
+  <div class="attrib" id="hud-attrib">L0 Built-in Offline Vector</div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // Simplified L0 built-in world landmass polygons (public-domain schematic coordinates, 100% offline).
+  const L0_LANDMASSES = [
+    // North America
+    [[-168,66],[-162,55],[-140,60],[-125,49],[-122,37],[-117,32],[-105,20],[-88,14],[-79,9],[-83,16],[-97,22],[-97,28],[-82,25],[-80,32],[-70,42],[-60,46],[-64,58],[-78,63],[-95,69],[-130,70],[-156,71],[-168,66]],
+    // Greenland
+    [[-52,60],[-42,60],[-20,70],[-18,81],[-45,83],[-68,77],[-54,68],[-52,60]],
+    // South America
+    [[-79,9],[-74,11],[-61,10],[-50,0],[-35,-6],[-39,-18],[-48,-27],[-58,-38],[-68,-54],[-75,-48],[-71,-30],[-71,-18],[-81,-5],[-79,9]],
+    // Europe
+    [[-9,37],[-9,43],[-2,43],[-4,48],[2,51],[8,54],[5,60],[16,69],[30,70],[42,67],[55,68],[60,55],[45,46],[38,45],[29,41],[24,38],[16,40],[12,44],[5,43],[-5,36],[-9,37]],
+    // UK & Ireland
+    [[-6,50],[1,51],[-2,58],[-6,58],[-6,50]],
+    // Africa
+    [[-17,15],[-12,28],[-6,36],[10,37],[25,31],[33,31],[43,12],[51,11],[41,-2],[40,-15],[33,-26],[18,-34],[12,-17],[9,4],[-8,5],[-17,15]],
+    // Madagascar
+    [[44,-25],[47,-25],[50,-12],[47,-15],[44,-25]],
+    // Asia
+    [[30,41],[40,42],[50,40],[55,25],[68,24],[77,8],[80,15],[88,22],[97,16],[100,14],[104,1],[109,12],[108,21],[114,22],[121,25],[122,31],[120,38],[129,35],[130,42],[140,46],[142,54],[162,60],[178,66],[160,70],[125,73],[95,76],[68,70],[60,55],[45,46],[30,41]],
+    // Japan
+    [[130,31],[136,34],[141,38],[145,43],[141,45],[139,39],[131,34],[130,31]],
+    // Taiwan
+    [[120.2,22.0],[121.9,25.2],[121.5,22.5],[120.2,22.0]],
+    // Philippines
+    [[120,18],[123,14],[126,7],[122,7],[120,14],[120,18]],
+    // Sumatra & Java & Borneo
+    [[95,5],[105,-6],[114,-8],[105,-3],[95,5]],
+    [[109,1],[118,6],[117,-3],[111,-3],[109,1]],
+    // Australia
+    [[114,-22],[122,-18],[131,-12],[136,-12],[142,-11],[153,-26],[150,-37],[138,-35],[129,-32],[115,-34],[114,-22]],
+    // New Zealand
+    [[167,-46],[174,-41],[178,-37],[173,-35],[172,-42],[167,-46]],
+    // Antarctica
+    [[-180,-72],[-120,-74],[-60,-65],[0,-70],[60,-68],[120,-67],[180,-72],[180,-85],[-180,-85],[-180,-72]]
+  ];
+
+  const COLOR_MAP = {
+    accent_primary: '#35b98e',
+    accent_warm: '#e59a4a',
+    accent_slate: '#7ea3c4',
+    accent_amber: '#ebb74d',
+    neutral: '#9fb3bd'
+  };
+
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  const hudStatus = document.getElementById('hud-status');
+  const hudAttrib = document.getElementById('hud-attrib');
+  const pickBanner = document.getElementById('pick-banner');
+
+  const state = {
+    projection: 'planar2d', // 'planar2d' | 'globe3d'
+    basemap: 'l0',          // 'l0' | 'osm'
+    centerLat: 31.23,
+    centerLon: 121.47,
+    zoom: 2.2,              // 1.0 .. 18.0
+    selectedEntryId: null,
+    pickLocationMode: false,
+    scene: null,
+    dragging: false,
+    dragMoved: false,
+    lastX: 0,
+    lastY: 0,
+    pointers: new Map(),
+    lastPinchDist: 0,
+    tileCache: new Map(),
+    viewportTimer: null,
+    hasAutoFitted: false
+  };
+
+  function postToNative(payload) {
+    const msg = JSON.stringify(payload);
+    try {
+      if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function') {
+        window.chrome.webview.postMessage(msg);
+      }
+    } catch (_) {}
+    try {
+      if (window.StarMapAndroidBridge && typeof window.StarMapAndroidBridge.postMessage === 'function') {
+        window.StarMapAndroidBridge.postMessage(msg);
+      }
+    } catch (_) {}
+  }
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function wrapLon(lon) {
+    let x = ((lon + 180) % 360 + 360) % 360 - 180;
+    return x === -180 && lon > 0 ? 180 : x;
+  }
+
+  // Mercator helpers (world size = 256 * 2^zoom CSS pixels)
+  function worldSize() { return 256 * Math.pow(2, state.zoom); }
+  function lonToWorldX(lon) { return ((lon + 180) / 360) * worldSize(); }
+  function latToWorldY(lat) {
+    const clamped = clamp(lat, -85.05112878, 85.05112878);
+    const rad = clamped * Math.PI / 180;
+    const merc = Math.log(Math.tan(Math.PI / 4 + rad / 2));
+    return (0.5 - merc / (2 * Math.PI)) * worldSize();
+  }
+  function worldXToLon(wx) { return wrapLon((wx / worldSize()) * 360 - 180); }
+  function worldYToLat(wy) {
+    const n = Math.PI - (2 * Math.PI * wy) / worldSize();
+    return clamp((180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n))), -85.05112878, 85.05112878);
+  }
+
+  function globeRadius(w, h) {
+    const base = Math.min(w, h) * 0.41;
+    return base * Math.pow(1.26, state.zoom - 1.4);
+  }
+
+  // Project (lat, lon) -> { x, y, visible } in CSS pixels
+  function projectPoint(lat, lon) {
+    const w = canvas.clientWidth || 1;
+    const h = canvas.clientHeight || 1;
+    if (state.projection === 'globe3d') {
+      const r = globeRadius(w, h);
+      const cx = w / 2, cy = h / 2;
+      const phi = lat * Math.PI / 180;
+      const lam = lon * Math.PI / 180;
+      const phi0 = state.centerLat * Math.PI / 180;
+      const lam0 = state.centerLon * Math.PI / 180;
+      const dLam = lam - lam0;
+      const cosC = Math.sin(phi0) * Math.sin(phi) + Math.cos(phi0) * Math.cos(phi) * Math.cos(dLam);
+      const x = cx + r * Math.cos(phi) * Math.sin(dLam);
+      const y = cy - r * (Math.cos(phi0) * Math.sin(phi) - Math.sin(phi0) * Math.cos(phi) * Math.cos(dLam));
+      return { x, y, visible: cosC >= -0.02, cosC };
+    }
+    const cx = lonToWorldX(state.centerLon);
+    const cy = latToWorldY(state.centerLat);
+    let dx = lonToWorldX(lon) - cx;
+    const ws = worldSize();
+    if (dx > ws / 2) dx -= ws;
+    if (dx < -ws / 2) dx += ws;
+    const dy = latToWorldY(lat) - cy;
+    return { x: w / 2 + dx, y: h / 2 + dy, visible: true, cosC: 1 };
+  }
+
+  // Inverse project CSS pixel (px, py) -> { lat, lon } or null if outside globe
+  function unprojectPoint(px, py) {
+    const w = canvas.clientWidth || 1;
+    const h = canvas.clientHeight || 1;
+    if (state.projection === 'globe3d') {
+      const r = globeRadius(w, h);
+      const x = (px - w / 2) / r;
+      const y = (h / 2 - py) / r;
+      const rho = Math.hypot(x, y);
+      if (rho > 1.0) return null;
+      const c = Math.asin(clamp(rho, 0, 1));
+      const phi0 = state.centerLat * Math.PI / 180;
+      const lam0 = state.centerLon * Math.PI / 180;
+      if (rho < 1e-6) return { lat: state.centerLat, lon: state.centerLon };
+      const sinC = Math.sin(c), cosC = Math.cos(c);
+      const phi = Math.asin(clamp(cosC * Math.sin(phi0) + (y * sinC * Math.cos(phi0)) / rho, -1, 1));
+      const lam = lam0 + Math.atan2(x * sinC, rho * Math.cos(phi0) * cosC - y * Math.sin(phi0) * sinC);
+      return { lat: clamp(phi * 180 / Math.PI, -85, 85), lon: wrapLon(lam * 180 / Math.PI) };
+    }
+    const cx = lonToWorldX(state.centerLon);
+    const cy = latToWorldY(state.centerLat);
+    const wx = cx + (px - w / 2);
+    const wy = cy + (py - h / 2);
+    return { lat: worldYToLat(wy), lon: worldXToLon(wx) };
+  }
+
+  function currentViewportBbox() {
+    const w = canvas.clientWidth || 800;
+    const h = canvas.clientHeight || 600;
+    if (state.projection === 'globe3d' || state.zoom <= 1.8) {
+      return {
+        minLat: -85.0,
+        maxLat: 85.0,
+        minLon: -180.0,
+        maxLon: 180.0,
+        zoom: Number(state.zoom.toFixed(2)),
+        projection: state.projection
+      };
+    }
+    const nw = unprojectPoint(0, 0);
+    const se = unprojectPoint(w, h);
+    if (!nw || !se) {
+      return { minLat: -85.0, maxLat: 85.0, minLon: -180.0, maxLon: 180.0, zoom: Number(state.zoom.toFixed(2)), projection: state.projection };
+    }
+    return {
+      minLat: Number(clamp(Math.min(nw.lat, se.lat) - 2, -85, 85).toFixed(4)),
+      maxLat: Number(clamp(Math.max(nw.lat, se.lat) + 2, -85, 85).toFixed(4)),
+      minLon: Number(wrapLon(nw.lon - 2).toFixed(4)),
+      maxLon: Number(wrapLon(se.lon + 2).toFixed(4)),
+      zoom: Number(state.zoom.toFixed(2)),
+      projection: state.projection
+    };
+  }
+
+  function scheduleViewportNotify() {
+    if (state.viewportTimer) clearTimeout(state.viewportTimer);
+    state.viewportTimer = setTimeout(() => {
+      postToNative({ type: 'viewport_changed', viewport: currentViewportBbox() });
+    }, 120);
+  }
+
+  function getCssVar(name) {
+    return getComputedStyle(document.body).getPropertyValue(name).trim();
+  }
+
+  function drawOnlineOsmTiles(w, h) {
+    const z = clamp(Math.round(state.zoom), 1, 17);
+    const n = Math.pow(2, z);
+    const scale = worldSize() / (256 * n);
+    const tilePx = 256 * scale;
+    const cx = lonToWorldX(state.centerLon);
+    const cy = latToWorldY(state.centerLat);
+    const minTileX = Math.floor((cx - w / 2) / tilePx) - 1;
+    const maxTileX = Math.ceil((cx + w / 2) / tilePx) + 1;
+    const minTileY = clamp(Math.floor((cy - h / 2) / tilePx) - 1, 0, n - 1);
+    const maxTileY = clamp(Math.ceil((cy + h / 2) / tilePx) + 1, 0, n - 1);
+
+    let drawnAny = false;
+    for (let tx = minTileX; tx <= maxTileX; tx++) {
+      const wrappedX = ((tx % n) + n) % n;
+      for (let ty = minTileY; ty <= maxTileY; ty++) {
+        const key = `${z}/${wrappedX}/${ty}`;
+        let entry = state.tileCache.get(key);
+        if (!entry) {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          entry = { img, loaded: false, failed: false };
+          state.tileCache.set(key, entry);
+          if (state.tileCache.size > 160) {
+            const oldestKey = state.tileCache.keys().next().value;
+            state.tileCache.delete(oldestKey);
+          }
+          img.onload = () => { entry.loaded = true; draw(); };
+          img.onerror = () => { entry.failed = true; };
+          img.src = `https://tile.openstreetmap.org/${z}/${wrappedX}/${ty}.png`;
+        }
+        if (entry.loaded) {
+          const sx = w / 2 + (tx * tilePx - cx);
+          const sy = h / 2 + (ty * tilePx - cy);
+          ctx.drawImage(entry.img, sx, sy, tilePx + 0.6, tilePx + 0.6);
+          drawnAny = true;
+        }
+      }
+    }
+    return drawnAny;
+  }
+
+  function drawPlanar2d(w, h) {
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, getCssVar('--bg-ocean-a'));
+    grad.addColorStop(1, getCssVar('--bg-ocean-b'));
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    const tilesDrawn = state.basemap === 'osm' ? drawOnlineOsmTiles(w, h) : false;
+
+    if (!tilesDrawn) {
+      // Graticule
+      ctx.strokeStyle = getCssVar('--grid-line');
+      ctx.lineWidth = 1;
+      for (let lon = -180; lon <= 180; lon += 30) {
+        const a = projectPoint(80, lon);
+        const b = projectPoint(-80, lon);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+      for (let lat = -60; lat <= 75; lat += 30) {
+        const a = projectPoint(lat, -180);
+        const b = projectPoint(lat, 180);
+        ctx.beginPath(); ctx.moveTo(0, a.y); ctx.lineTo(w, b.y); ctx.stroke();
+      }
+
+      // L0 landmass polygons (render across central + wrap copies)
+      ctx.fillStyle = getCssVar('--land-fill');
+      ctx.strokeStyle = getCssVar('--land-stroke');
+      ctx.lineWidth = 1;
+      const ws = worldSize();
+      const cx = lonToWorldX(state.centerLon);
+      const cy = latToWorldY(state.centerLat);
+      for (const offset of [-ws, 0, ws]) {
+        for (const poly of L0_LANDMASSES) {
+          ctx.beginPath();
+          for (let i = 0; i < poly.length; i++) {
+            const px = w / 2 + (lonToWorldX(poly[i][0]) - cx) + offset;
+            const py = h / 2 + (latToWorldY(poly[i][1]) - cy);
+            if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+    }
+
+    hudAttrib.textContent = tilesDrawn
+      ? '© OpenStreetMap contributors (Online Tile Overlay)'
+      : 'L0 Built-in Offline Vector (Zero Network)';
+  }
+
+  function drawGlobe3d(w, h) {
+    const cx = w / 2, cy = h / 2;
+    const r = globeRadius(w, h);
+
+    // Space / backdrop
+    const bg = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, Math.max(w, h) * 0.85);
+    bg.addColorStop(0, '#142c42');
+    bg.addColorStop(1, '#071019');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Atmosphere halo
+    const halo = ctx.createRadialGradient(cx, cy, r * 0.94, cx, cy, r * 1.14);
+    halo.addColorStop(0, 'rgba(72, 186, 178, 0.34)');
+    halo.addColorStop(1, 'rgba(72, 186, 178, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 1.14, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Globe sphere clip
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.clip();
+
+    const sphereGrad = ctx.createRadialGradient(cx - r * 0.28, cy - r * 0.28, r * 0.12, cx, cy, r);
+    sphereGrad.addColorStop(0, getCssVar('--bg-ocean-a'));
+    sphereGrad.addColorStop(1, getCssVar('--bg-ocean-b'));
+    ctx.fillStyle = sphereGrad;
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+
+    // Meridians & Parallels
+    ctx.strokeStyle = getCssVar('--grid-line');
+    ctx.lineWidth = 1;
+    for (let lon = -180; lon < 180; lon += 30) {
+      ctx.beginPath();
+      let started = false;
+      for (let lat = -84; lat <= 84; lat += 6) {
+        const p = projectPoint(lat, lon);
+        if (p.visible) {
+          if (!started) { ctx.moveTo(p.x, p.y); started = true; } else { ctx.lineTo(p.x, p.y); }
+        } else { started = false; }
+      }
+      ctx.stroke();
+    }
+    for (let lat = -60; lat <= 60; lat += 30) {
+      ctx.beginPath();
+      let started = false;
+      for (let lon = -180; lon <= 180; lon += 6) {
+        const p = projectPoint(lat, lon);
+        if (p.visible) {
+          if (!started) { ctx.moveTo(p.x, p.y); started = true; } else { ctx.lineTo(p.x, p.y); }
+        } else { started = false; }
+      }
+      ctx.stroke();
+    }
+
+    // L0 Landmass polygons on 3D sphere
+    ctx.fillStyle = getCssVar('--land-fill');
+    ctx.strokeStyle = getCssVar('--land-stroke');
+    ctx.lineWidth = 1.1;
+    for (const poly of L0_LANDMASSES) {
+      let anyVisible = false;
+      const pts = poly.map(([lon, lat]) => {
+        const p = projectPoint(lat, lon);
+        if (p.visible) anyVisible = true;
+        return p;
+      });
+      if (!anyVisible) continue;
+      ctx.beginPath();
+      let started = false;
+      for (const p of pts) {
+        if (!started) { ctx.moveTo(p.x, p.y); started = true; } else { ctx.lineTo(p.x, p.y); }
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.restore();
+
+    // Crisp rim ring
+    ctx.strokeStyle = 'rgba(130, 206, 206, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    hudAttrib.textContent = '3D Globe · L0 Built-in Offline Vector';
+  }
+
+  function drawShape(x, y, shape, radius) {
+    ctx.beginPath();
+    if (shape === 'diamond') {
+      ctx.moveTo(x, y - radius * 1.2);
+      ctx.lineTo(x + radius * 1.1, y);
+      ctx.lineTo(x, y + radius * 1.2);
+      ctx.lineTo(x - radius * 1.1, y);
+      ctx.closePath();
+    } else if (shape === 'square') {
+      ctx.rect(x - radius * 0.9, y - radius * 0.9, radius * 1.8, radius * 1.8);
+    } else if (shape === 'triangle') {
+      ctx.moveTo(x, y - radius * 1.25);
+      ctx.lineTo(x + radius * 1.15, y + radius * 0.95);
+      ctx.lineTo(x - radius * 1.15, y + radius * 0.95);
+      ctx.closePath();
+    } else {
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+    }
+  }
+
+  function drawFeatures() {
+    const scene = state.scene;
+    if (!scene || !Array.isArray(scene.features)) return;
+
+    for (const f of scene.features) {
+      const p = projectPoint(f.lat, f.lon);
+      if (!p.visible) continue;
+      const isSelected = state.selectedEntryId && (f.entryId === state.selectedEntryId || f.featureId === state.selectedEntryId);
+      const fill = isSelected ? getCssVar('--selected') : (COLOR_MAP[f.colorRole] || COLOR_MAP.neutral);
+      const r = isSelected ? 9.5 : 7;
+
+      // Halo ring
+      if (isSelected) {
+        ctx.strokeStyle = 'rgba(255, 217, 102, 0.55)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r + 6, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      drawShape(p.x, p.y, f.shape || 'circle', r);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.lineWidth = isSelected ? 2.2 : 1.6;
+      ctx.strokeStyle = '#091522';
+      ctx.stroke();
+
+      // Label pill
+      const label = f.label || f.entryId || '';
+      if (label) {
+        ctx.font = `${isSelected ? '700' : '600'} 12px "Segoe UI", "Microsoft YaHei UI", sans-serif`;
+        const tw = ctx.measureText(label).width;
+        const lx = p.x + r + 7;
+        const ly = p.y - 10;
+        ctx.fillStyle = 'rgba(9, 21, 34, 0.80)';
+        ctx.beginPath();
+        ctx.roundRect(lx - 4, ly, tw + 10, 20, 5);
+        ctx.fill();
+        ctx.fillStyle = isSelected ? '#ffe58f' : '#eef6f9';
+        ctx.fillText(label, lx + 1, ly + 14);
+      }
+    }
+  }
+
+  function updateHud() {
+    const s = state.scene;
+    const count = s && Array.isArray(s.features) ? s.features.length : 0;
+    const parity = s && s.paritySha256 ? s.paritySha256.slice(0, 12) : '--';
+    const theme = s && s.effectiveThemeId ? s.effectiveThemeId : 'editorial_dark';
+    const mapId = s && s.mapId ? s.mapId : 'default';
+    hudStatus.innerHTML =
+      `<div>${state.projection === 'globe3d' ? '3D Globe' : '2D Planar'} | ${mapId} | features: ${count} | parity: ${parity}</div>` +
+      `<small>center: ${state.centerLat.toFixed(3)}, ${state.centerLon.toFixed(3)} | z=${state.zoom.toFixed(1)} | theme=${theme}</small>`;
+  }
+
+  function draw() {
+    const w = canvas.clientWidth || window.innerWidth || 1;
+    const h = canvas.clientHeight || window.innerHeight || 1;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    if (state.projection === 'globe3d') {
+      drawGlobe3d(w, h);
+    } else {
+      drawPlanar2d(w, h);
+    }
+    drawFeatures();
+    updateHud();
+  }
+
+  function fitToFeatures() {
+    const feats = state.scene && Array.isArray(state.scene.features) ? state.scene.features : [];
+    if (!feats.length) {
+      state.centerLat = 31.23;
+      state.centerLon = 121.47;
+      state.zoom = state.projection === 'globe3d' ? 1.5 : 2.2;
+      draw();
+      scheduleViewportNotify();
+      return;
+    }
+    let minLat = 90, maxLat = -90, minLon = 180, maxLon = -180;
+    for (const f of feats) {
+      minLat = Math.min(minLat, f.lat);
+      maxLat = Math.max(maxLat, f.lat);
+      minLon = Math.min(minLon, f.lon);
+      maxLon = Math.max(maxLon, f.lon);
+    }
+    state.centerLat = (minLat + maxLat) / 2;
+    state.centerLon = (minLon + maxLon) / 2;
+    const span = Math.max(maxLat - minLat, maxLon - minLon);
+    if (state.projection === 'globe3d') {
+      state.zoom = span < 1 ? 2.6 : (span < 20 ? 2.0 : 1.45);
+    } else {
+      state.zoom = span < 0.05 ? 12.5 : (span < 0.5 ? 9.5 : (span < 5 ? 6.5 : (span < 40 ? 3.5 : 2.0)));
+    }
+    draw();
+    scheduleViewportNotify();
+  }
+
+  function setProjectionInternal(proj, notifyNative) {
+    const normalized = proj === 'globe3d' || proj === 'globe_3d' ? 'globe3d' : 'planar2d';
+    state.projection = normalized;
+    document.getElementById('btn-2d').classList.toggle('active', normalized === 'planar2d');
+    document.getElementById('btn-3d').classList.toggle('active', normalized === 'globe3d');
+    if (normalized === 'globe3d' && state.zoom > 4.5) state.zoom = 2.2;
+    draw();
+    if (notifyNative) {
+      postToNative({ type: 'projection_changed', projection: normalized, viewport: currentViewportBbox() });
+    }
+  }
+
+  function setPickLocationModeInternal(enabled) {
+    state.pickLocationMode = !!enabled;
+    document.getElementById('btn-pick-loc').classList.toggle('pick-active', state.pickLocationMode);
+    canvas.classList.toggle('pick-mode', state.pickLocationMode);
+    pickBanner.classList.toggle('visible', state.pickLocationMode);
+  }
+
+  // Pointer interactions (mouse + touch drag + pinch zoom + click pick)
+  canvas.addEventListener('pointerdown', (ev) => {
+    canvas.setPointerCapture(ev.pointerId);
+    state.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (state.pointers.size === 1) {
+      state.dragging = true;
+      state.dragMoved = false;
+      state.lastX = ev.clientX;
+      state.lastY = ev.clientY;
+      canvas.classList.add('dragging');
+    } else if (state.pointers.size === 2) {
+      const pts = Array.from(state.pointers.values());
+      state.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    }
+  });
+
+  canvas.addEventListener('pointermove', (ev) => {
+    if (!state.pointers.has(ev.pointerId)) return;
+    state.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+
+    if (state.pointers.size === 2) {
+      const pts = Array.from(state.pointers.values());
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (state.lastPinchDist > 0 && dist > 0) {
+        const ratio = dist / state.lastPinchDist;
+        state.zoom = clamp(state.zoom + Math.log2(ratio), 1.0, state.projection === 'globe3d' ? 5.5 : 17.0);
+        state.dragMoved = true;
+        draw();
+      }
+      state.lastPinchDist = dist;
+      return;
+    }
+
+    if (!state.dragging) return;
+    const dx = ev.clientX - state.lastX;
+    const dy = ev.clientY - state.lastY;
+    if (Math.hypot(dx, dy) > 3) state.dragMoved = true;
+    state.lastX = ev.clientX;
+    state.lastY = ev.clientY;
+
+    if (state.projection === 'globe3d') {
+      const r = globeRadius(canvas.clientWidth || 1, canvas.clientHeight || 1);
+      const degPerPx = 180 / (Math.PI * Math.max(r, 60));
+      state.centerLon = wrapLon(state.centerLon - dx * degPerPx);
+      state.centerLat = clamp(state.centerLat + dy * degPerPx, -82, 82);
+    } else {
+      const cx = lonToWorldX(state.centerLon) - dx;
+      const cy = latToWorldY(state.centerLat) - dy;
+      state.centerLon = worldXToLon(cx);
+      state.centerLat = worldYToLat(cy);
+    }
+    draw();
+  });
+
+  function endPointer(ev) {
+    const wasSingleClick = state.dragging && !state.dragMoved && state.pointers.size === 1;
+    state.pointers.delete(ev.pointerId);
+    if (state.pointers.size === 0) {
+      state.dragging = false;
+      canvas.classList.remove('dragging');
+      if (state.dragMoved) scheduleViewportNotify();
+    }
+    if (!wasSingleClick) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const px = ev.clientX - rect.left;
+    const py = ev.clientY - rect.top;
+
+    if (state.pickLocationMode) {
+      const coord = unprojectPoint(px, py);
+      if (coord) {
+        setPickLocationModeInternal(false);
+        postToNative({
+          type: 'place_coordinate',
+          lat: Number(coord.lat.toFixed(6)),
+          lon: Number(coord.lon.toFixed(6))
+        });
+      }
+      return;
+    }
+
+    // Hit-test visible features first (screen-space radius 20px), then forward to Rust pick_scene_feature
+    const feats = state.scene && Array.isArray(state.scene.features) ? state.scene.features : [];
+    let closest = null;
+    let closestPx = 22;
+    for (const f of feats) {
+      const p = projectPoint(f.lat, f.lon);
+      if (!p.visible) continue;
+      const d = Math.hypot(p.x - px, p.y - py);
+      if (d <= closestPx) {
+        closestPx = d;
+        closest = f;
+      }
+    }
+
+    const coord = closest ? { lat: closest.lat, lon: closest.lon } : unprojectPoint(px, py);
+    if (closest) {
+      state.selectedEntryId = closest.entryId;
+      draw();
+    }
+    if (coord) {
+      const toleranceDeg = Number(clamp(4.0 / Math.pow(2, state.zoom - 1), 0.01, 5.0).toFixed(4));
+      postToNative({
+        type: 'pick',
+        lat: Number(coord.lat.toFixed(6)),
+        lon: Number(coord.lon.toFixed(6)),
+        toleranceDeg,
+        featureId: closest ? closest.featureId : null,
+        entryId: closest ? closest.entryId : null
+      });
+    }
+  }
+
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
+
+  canvas.addEventListener('wheel', (ev) => {
+    ev.preventDefault();
+    const delta = ev.deltaY < 0 ? 0.45 : -0.45;
+    state.zoom = clamp(state.zoom + delta, 1.0, state.projection === 'globe3d' ? 5.5 : 17.0);
+    draw();
+    scheduleViewportNotify();
+  }, { passive: false });
+
+  // Toolbar wiring
+  document.getElementById('btn-2d').addEventListener('click', () => setProjectionInternal('planar2d', true));
+  document.getElementById('btn-3d').addEventListener('click', () => setProjectionInternal('globe3d', true));
+  document.getElementById('btn-l0').addEventListener('click', () => {
+    state.basemap = 'l0';
+    document.getElementById('btn-l0').classList.add('active');
+    document.getElementById('btn-osm').classList.remove('active');
+    draw();
+  });
+  document.getElementById('btn-osm').addEventListener('click', () => {
+    state.basemap = 'osm';
+    document.getElementById('btn-osm').classList.add('active');
+    document.getElementById('btn-l0').classList.remove('active');
+    if (state.projection === 'globe3d') setProjectionInternal('planar2d', true);
+    draw();
+  });
+  document.getElementById('btn-pick-loc').addEventListener('click', () => {
+    setPickLocationModeInternal(!state.pickLocationMode);
+  });
+  document.getElementById('btn-fit').addEventListener('click', fitToFeatures);
+  document.getElementById('btn-zoom-in').addEventListener('click', () => {
+    state.zoom = clamp(state.zoom + 0.8, 1.0, state.projection === 'globe3d' ? 5.5 : 17.0);
+    draw(); scheduleViewportNotify();
+  });
+  document.getElementById('btn-zoom-out').addEventListener('click', () => {
+    state.zoom = clamp(state.zoom - 0.8, 1.0, state.projection === 'globe3d' ? 5.5 : 17.0);
+    draw(); scheduleViewportNotify();
+  });
+  document.getElementById('btn-reset').addEventListener('click', () => {
+    state.centerLat = 31.23;
+    state.centerLon = 121.47;
+    state.zoom = state.projection === 'globe3d' ? 1.5 : 2.2;
+    draw(); scheduleViewportNotify();
+  });
+
+  window.addEventListener('resize', draw);
+
+  // Public Native-to-Web Bridge API
+  window.StarMapCanvas = {
+    setScene(sceneInput) {
+      const parsed = typeof sceneInput === 'string' ? JSON.parse(sceneInput) : sceneInput;
+      if (!parsed) return;
+      state.scene = parsed;
+      if (parsed.projection) {
+        const p = parsed.projection === 'globe_3d' || parsed.projection === 'globe3d' ? 'globe3d' : 'planar2d';
+        state.projection = p;
+        document.getElementById('btn-2d').classList.toggle('active', p === 'planar2d');
+        document.getElementById('btn-3d').classList.toggle('active', p === 'globe3d');
+      }
+      if (parsed.effectiveThemeId === 'editorial_light') {
+        document.body.classList.add('theme-light');
+      } else {
+        document.body.classList.remove('theme-light');
+      }
+      if (!state.hasAutoFitted && Array.isArray(parsed.features) && parsed.features.length > 0) {
+        state.hasAutoFitted = true;
+        fitToFeatures();
+        return;
+      }
+      draw();
+    },
+    setSelected(entryId, shouldPan) {
+      state.selectedEntryId = entryId || null;
+      if (shouldPan !== false) {
+        const feats = state.scene && Array.isArray(state.scene.features) ? state.scene.features : [];
+        const hit = feats.find((f) => f.entryId === state.selectedEntryId || f.featureId === state.selectedEntryId);
+        if (hit) {
+          state.centerLat = hit.lat;
+          state.centerLon = hit.lon;
+          if (state.projection === 'planar2d' && state.zoom < 7) state.zoom = 9.5;
+        }
+      }
+      draw();
+    },
+    setProjection(proj) {
+      setProjectionInternal(proj, false);
+    },
+    setPickLocationMode(enabled) {
+      setPickLocationModeInternal(enabled);
+    },
+    flyTo(lat, lon, zoom) {
+      if (typeof lat === 'number' && !Number.isNaN(lat)) state.centerLat = clamp(lat, -85, 85);
+      if (typeof lon === 'number' && !Number.isNaN(lon)) state.centerLon = wrapLon(lon);
+      if (typeof zoom === 'number' && !Number.isNaN(zoom)) state.zoom = clamp(zoom, 1.0, 17.0);
+      draw();
+      scheduleViewportNotify();
+    },
+    fitToFeatures
+  };
+
+  draw();
+  postToNative({ type: 'ready', viewport: currentViewportBbox() });
+})();
+</script>
+</body>
+</html>

@@ -326,4 +326,103 @@ class Mob1OfflineCaptureTest {
             Files.deleteIfExists(tempDir)
         }
     }
+
+    @Test
+    fun g1MapSceneResolutionHasZero2d3dParityDriftAndReadonlyPick() {
+        val bridge = StarMapMobileBridge()
+        val fixture = JSONObject(Files.readString(locateArchitectureFixture(), StandardCharsets.UTF_8))
+        val libraryId = fixture.getString("libraryId")
+
+        val tempDir = Files.createTempDirectory("starmap-mob1-g1-scene-")
+        val dbPath = tempDir.resolve("starmap_g1_scene_v5.db")
+
+        try {
+            val (_, controller) = OfflineCaptureController.open(
+                libraryId = libraryId,
+                dbPath = dbPath.toString(),
+                bridge = bridge,
+            )
+            try {
+                seedArchitectureFixture(bridge, controller.sessionHandle, fixture)
+
+                val docResp = controller.ensureDefaultMapDocument()
+                assertTrue(docResp.getLong("libraryRevision") >= 1L)
+
+                val scene2d = controller.resolveSceneJson(projection = StarMapMobileBridge.PROJECTION_PLANAR_2D)
+                val scene3d = controller.resolveSceneJson(projection = StarMapMobileBridge.PROJECTION_GLOBE_3D)
+
+                assertEquals(OfflineCaptureController.DEFAULT_MAP_ID, scene2d.getString("mapId"))
+                assertEquals(StarMapMobileBridge.PROJECTION_PLANAR_2D, scene2d.getString("projection"))
+                assertEquals(StarMapMobileBridge.PROJECTION_GLOBE_3D, scene3d.getString("projection"))
+
+                val parity2d = scene2d.getString("paritySha256")
+                val parity3d = scene3d.getString("paritySha256")
+                assertEquals(64, parity2d.length)
+                assertEquals(parity2d, parity3d, "2D Planar and 3D Globe scenes must have zero parity drift")
+
+                val features2d = scene2d.getJSONArray("features")
+                val features3d = scene3d.getJSONArray("features")
+                assertEquals(2, features2d.length(), "Expected 2 placed architecture entries from architecture.json")
+                assertEquals(2, features3d.length())
+
+                val entryIds = buildSet {
+                    for (i in 0 until features2d.length()) {
+                        add(features2d.getJSONObject(i).getString("entryId"))
+                    }
+                }
+                assertTrue(entryIds.contains("rec-01930000-0000-7000-8000-000000000201"))
+                assertTrue(entryIds.contains("rec-01930000-0000-7000-8000-000000000202"))
+                assertFalse(entryIds.contains("rec-01930000-0000-7000-8000-000000000203"))
+
+                // Read-only spatial pick near Riverbend Library (35.681236, 139.767125)
+                val revBeforePick = scene3d.getLong("libraryRevision")
+                val hit = controller.pickFeatureAt(
+                    lat = 35.6812,
+                    lon = 139.7671,
+                    toleranceDeg = 0.5,
+                    projection = StarMapMobileBridge.PROJECTION_PLANAR_2D,
+                )
+                assertFalse(hit.getBoolean("mutatedStore"), "pick_scene_feature must never mutate store")
+                val hits = hit.getJSONArray("hits")
+                assertEquals(1, hits.length())
+                assertEquals("rec-01930000-0000-7000-8000-000000000201", hits.getJSONObject(0).getString("entryId"))
+                assertEquals("河湾图书馆", hits.getJSONObject(0).getString("label"))
+
+                val emptyPick = controller.pickFeatureAt(
+                    lat = 0.0,
+                    lon = 0.0,
+                    toleranceDeg = 0.5,
+                    projection = StarMapMobileBridge.PROJECTION_GLOBE_3D,
+                )
+                assertFalse(emptyPick.getBoolean("mutatedStore"))
+                assertEquals(0, emptyPick.getJSONArray("hits").length())
+
+                val sceneAfterPick = controller.resolveSceneJson(projection = StarMapMobileBridge.PROJECTION_PLANAR_2D)
+                assertEquals(revBeforePick, sceneAfterPick.getLong("libraryRevision"))
+
+                // Place a new coordinate on the map and confirm it immediately resolves into the scene
+                val pinReceipt = controller.saveObservationCoordinate(
+                    layerId = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID,
+                    entryId = "rec-map-picked-001",
+                    title = "浦东滨江观测点",
+                    lat = 31.2304,
+                    lon = 121.4737,
+                )
+                assertEquals("placed", pinReceipt.positionStatus)
+
+                val sceneAfterPlace = controller.resolveSceneJson(projection = StarMapMobileBridge.PROJECTION_PLANAR_2D)
+                val sceneAfterPlace3d = controller.resolveSceneJson(projection = StarMapMobileBridge.PROJECTION_GLOBE_3D)
+                assertEquals(3, sceneAfterPlace.getJSONArray("features").length())
+                assertEquals(
+                    sceneAfterPlace.getString("paritySha256"),
+                    sceneAfterPlace3d.getString("paritySha256"),
+                )
+            } finally {
+                controller.close()
+            }
+        } finally {
+            deleteDbFiles(dbPath)
+            Files.deleteIfExists(tempDir)
+        }
+    }
 }

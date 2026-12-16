@@ -133,6 +133,66 @@ try
             $"SwitchToMapAndReturn() must preserve SelectedEntryId={WorkspaceViewModel.TimberPavilionEntryId}, got '{preservedId}'");
         Assert(vm.ActiveSurface == WorkspaceSurface.DataTable, "SwitchToMapAndReturn() must return to DataTable surface");
 
+        // 8b. G1 Embedded Map Scene: 2D Planar vs 3D Globe zero-drift parity
+        var scene2d = vm.SetProjection("planar2d");
+        Assert(scene2d is not null, "ResolveMapScene (planar2d) must return a scene");
+        Assert(scene2d!.Projection == "planar2d", $"Expected planar2d projection, got '{scene2d.Projection}'");
+        Assert(scene2d.Features.Count == 2, $"Expected 2 located features in planar2d scene, got {scene2d.Features.Count}");
+        Assert(!string.IsNullOrWhiteSpace(scene2d.ParitySha256), "planar2d ParitySha256 must be non-empty");
+
+        var scene3d = vm.SetProjection("globe3d");
+        Assert(scene3d is not null, "ResolveMapScene (globe3d) must return a scene");
+        Assert(scene3d!.Projection == "globe3d", $"Expected globe3d projection, got '{scene3d.Projection}'");
+        Assert(scene3d.Features.Count == 2, $"Expected 2 located features in globe3d scene, got {scene3d.Features.Count}");
+        Assert(
+            string.Equals(scene2d.ParitySha256, scene3d.ParitySha256, StringComparison.Ordinal),
+            $"2D/3D parity drift detected: planar2d={scene2d.ParitySha256}, globe3d={scene3d.ParitySha256}");
+        Assert(
+            string.Equals(vm.LastParitySha256, scene3d.ParitySha256, StringComparison.Ordinal),
+            "WorkspaceViewModel.LastParitySha256 must match resolved scene ParitySha256");
+        Assert(!string.IsNullOrWhiteSpace(vm.CurrentSceneJson), "WorkspaceViewModel.CurrentSceneJson must be populated");
+        vm.SetProjection("planar2d");
+        Console.WriteLine(
+            $"[G1] 2D/3D Parity OK: features={scene2d.Features.Count}, paritySha256={scene2d.ParitySha256[..12]}... (0 drift)");
+
+        // 8c. G1 Read-only PickSceneFeature near Riverbend Library & empty ocean
+        var revBeforePick = vm.LibraryRevision;
+        var pickHit = vm.HandleMapPick(35.6812, 139.7671, 0.05);
+        Assert(!pickHit.MutatedStore, "PickSceneFeature must report mutatedStore=false");
+        Assert(pickHit.Hits.Count == 1, $"Expected 1 pick hit near Riverbend Library, got {pickHit.Hits.Count}");
+        Assert(
+            pickHit.Hits[0].EntryId == WorkspaceViewModel.RiverbendEntryId,
+            $"Expected pick hit {WorkspaceViewModel.RiverbendEntryId}, got '{pickHit.Hits[0].EntryId}'");
+        Assert(
+            vm.SelectedEntryId == WorkspaceViewModel.RiverbendEntryId,
+            $"HandleMapPick must select matched entry {WorkspaceViewModel.RiverbendEntryId}, got '{vm.SelectedEntryId}'");
+        Assert(vm.LibraryRevision == revBeforePick, "HandleMapPick must never mutate LibraryRevision");
+
+        var pickEmpty = vm.HandleMapPick(0.0, 0.0, 0.05);
+        Assert(!pickEmpty.MutatedStore, "Empty ocean pick must report mutatedStore=false");
+        Assert(pickEmpty.Hits.Count == 0, $"Expected 0 hits in empty ocean, got {pickEmpty.Hits.Count}");
+        Assert(vm.LibraryRevision == revBeforePick, "Empty ocean pick must never mutate LibraryRevision");
+
+        // 8d. G1 PlaceSelectedEntryAt moves unplaced ("待定位") Northbank Warehouse onto map and increments feature count
+        var featureCountBeforePlace = vm.CurrentScene!.Features.Count;
+        vm.SelectEntry(WorkspaceViewModel.NorthbankEntryId);
+        Assert(vm.SelectedEntry is not null && !vm.SelectedEntry.IsPlaced, "Northbank Warehouse must be unplaced before PlaceSelectedEntryAt");
+        var placeSelectedReceipt = vm.PlaceSelectedEntryAt(31.2304, 121.4737);
+        Assert(placeSelectedReceipt.PositionStatus == "placed", $"Expected placed status, got '{placeSelectedReceipt.PositionStatus}'");
+        Assert(vm.PlacedCount == 3 && vm.UnplacedCount == 0, $"Expected placed=3, unplaced=0 after PlaceSelectedEntryAt; got {vm.PlacedCount}/{vm.UnplacedCount}");
+        Assert(
+            vm.CurrentScene is not null && vm.CurrentScene.Features.Count == featureCountBeforePlace + 1,
+            $"Expected CurrentScene.Features.Count={featureCountBeforePlace + 1}, got {vm.CurrentScene?.Features.Count}");
+        Assert(
+            vm.CurrentScene!.Features.Any(f => f.EntryId == WorkspaceViewModel.NorthbankEntryId),
+            "CurrentScene.Features must include newly placed Northbank Warehouse");
+
+        // Revert via KeyboardUndo so reopened persistence test keeps Northbank unplaced
+        var undoPlaceSelected = vm.KeyboardUndo();
+        Assert(undoPlaceSelected.Undone, "Undo after PlaceSelectedEntryAt must succeed");
+        Assert(vm.CurrentScene is not null && vm.CurrentScene.Features.Count == featureCountBeforePlace,
+            $"Expected CurrentScene.Features.Count to return to {featureCountBeforePlace} after undo, got {vm.CurrentScene?.Features.Count}");
+
         // 9. Portable backup export check
         var backupResp = vm.ExportPortableBackup(backupPath);
         Assert(backupResp.Exported && File.Exists(backupPath), "ExportPortableBackup must create a backup file on disk");

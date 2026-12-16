@@ -301,6 +301,119 @@ class StarMapMobileBridge(
         )
     }
 
+    fun createMapDocument(handle: Long, mapDoc: JSONObject): JSONObject {
+        val cmd = JSONObject().apply {
+            put("op", "upsert_map_document")
+            put("doc", mapDoc)
+        }
+        return parseEnvelope(invokeRaw(handle, cmd.toString())).getJSONObject("data")
+    }
+
+    fun resolveMapScene(
+        handle: Long,
+        mapId: String,
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        zoom: Double,
+        projection: String,
+        frameGeneration: Long,
+        lastAcceptedGeneration: Long = 0L,
+        worldReleaseId: String = DEFAULT_WORLD_RELEASE_ID,
+        styleCatalogVersion: Int = DEFAULT_STYLE_CATALOG_VERSION,
+    ): JSONObject {
+        val req = buildResolveSceneRequest(
+            mapId = mapId,
+            minLat = minLat,
+            maxLat = maxLat,
+            minLon = minLon,
+            maxLon = maxLon,
+            zoom = zoom,
+            projection = projection,
+            frameGeneration = frameGeneration,
+            lastAcceptedGeneration = lastAcceptedGeneration,
+            worldReleaseId = worldReleaseId,
+            styleCatalogVersion = styleCatalogVersion,
+        )
+        val cmd = JSONObject().apply {
+            put("op", "resolve_map_scene")
+            put("req", req)
+        }
+        return parseEnvelope(invokeRaw(handle, cmd.toString())).getJSONObject("data")
+    }
+
+    fun pickSceneFeature(
+        handle: Long,
+        mapId: String,
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        zoom: Double,
+        projection: String,
+        lat: Double,
+        lon: Double,
+        toleranceDeg: Double,
+        frameGeneration: Long,
+        lastAcceptedGeneration: Long = 0L,
+        worldReleaseId: String = DEFAULT_WORLD_RELEASE_ID,
+        styleCatalogVersion: Int = DEFAULT_STYLE_CATALOG_VERSION,
+    ): JSONObject {
+        val req = buildResolveSceneRequest(
+            mapId = mapId,
+            minLat = minLat,
+            maxLat = maxLat,
+            minLon = minLon,
+            maxLon = maxLon,
+            zoom = zoom,
+            projection = projection,
+            frameGeneration = frameGeneration,
+            lastAcceptedGeneration = lastAcceptedGeneration,
+            worldReleaseId = worldReleaseId,
+            styleCatalogVersion = styleCatalogVersion,
+        )
+        val cmd = JSONObject().apply {
+            put("op", "pick_scene_feature")
+            put("req", req)
+            put("queryLat", lat)
+            put("queryLon", lon)
+            put("hitRadiusDeg", toleranceDeg)
+        }
+        return parseEnvelope(invokeRaw(handle, cmd.toString())).getJSONObject("data")
+    }
+
+    private fun buildResolveSceneRequest(
+        mapId: String,
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        zoom: Double,
+        projection: String,
+        frameGeneration: Long,
+        lastAcceptedGeneration: Long,
+        worldReleaseId: String,
+        styleCatalogVersion: Int,
+    ): JSONObject {
+        val viewport = JSONObject().apply {
+            put("minLat", minLat)
+            put("maxLat", maxLat)
+            put("minLon", minLon)
+            put("maxLon", maxLon)
+            put("zoom", zoom)
+            put("projection", normalizeProjection(projection))
+        }
+        return JSONObject().apply {
+            put("mapId", mapId)
+            put("viewport", viewport)
+            put("frameGeneration", frameGeneration)
+            put("lastAcceptedGeneration", lastAcceptedGeneration)
+            put("worldReleaseId", worldReleaseId)
+            put("styleCatalogVersion", styleCatalogVersion)
+        }
+    }
+
     fun exportPortableBackup(handle: Long, targetPath: String): PortableBackupResult {
         val cmd = JSONObject().apply {
             put("op", "export_portable_backup")
@@ -324,5 +437,18 @@ class StarMapMobileBridge(
     companion object {
         const val BRIDGE_CONTRACT_VERSION = 1
         const val DISTRIBUTION_COMMUNITY = "community"
+        const val PROJECTION_PLANAR_2D = "planar2d"
+        const val PROJECTION_GLOBE_3D = "globe3d"
+        const val DEFAULT_WORLD_RELEASE_ID = "world-community-l0"
+        const val DEFAULT_STYLE_CATALOG_VERSION = 1
+
+        fun normalizeProjection(projection: String): String =
+            if (projection.equals(PROJECTION_GLOBE_3D, ignoreCase = true) ||
+                projection.equals("globe_3d", ignoreCase = true)
+            ) {
+                PROJECTION_GLOBE_3D
+            } else {
+                PROJECTION_PLANAR_2D
+            }
     }
 }

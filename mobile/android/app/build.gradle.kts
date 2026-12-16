@@ -48,6 +48,8 @@ android {
             useLegacyPackaging = false
         }
     }
+
+    sourceSets["main"].assets.srcDirs("../../../interop/map-host")
 }
 
 dependencies {

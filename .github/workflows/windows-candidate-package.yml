@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "desktop/windows/**"
+      - "interop/map-host/**"
       - "native/**"
       - ".github/workflows/windows-candidate-package.yml"
   push:
@@ -12,6 +13,7 @@ on:
       - "feat/v15-*"
     paths:
       - "desktop/windows/**"
+      - "interop/map-host/**"
       - "native/**"
       - ".github/workflows/windows-candidate-package.yml"
   workflow_dispatch:
@@ -71,7 +73,7 @@ jobs:
           Copy-Item -Path "dist-candidate/audit-cli/*" -Destination $stage -Recurse -Force
           Copy-Item -Path "native/target/release/starmap_bridge.dll" -Destination $stage -Force
 
-          foreach ($required in @("StarMap.Windows.App.exe", "StarMap.Windows.AuditCli.exe", "starmap_bridge.dll")) {
+          foreach ($required in @("StarMap.Windows.App.exe", "StarMap.Windows.AuditCli.exe", "starmap_bridge.dll", "Assets/starmap-map-host.html")) {
             if (-not (Test-Path (Join-Path $stage $required))) {
               throw "Missing required candidate payload file: $required"
             }
