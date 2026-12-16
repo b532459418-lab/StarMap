@@ -436,7 +436,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            _viewModel.UndoLastEdit();
+            _viewModel.KeyboardUndo();
         }
         catch (StarMapBridgeException)
         {
