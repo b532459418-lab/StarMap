@@ -6,6 +6,9 @@ import android.os.Looper
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
@@ -36,8 +39,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
+import java.io.IOException
 
-private const val MAP_HOST_ASSET_URL = "file:///android_asset/starmap-map-host.html"
+private const val MAP_HOST_VIRTUAL_HOST = "starmap.local"
+private const val MAP_HOST_ASSET_URL = "https://$MAP_HOST_VIRTUAL_HOST/starmap-map-host.html"
 private const val MAP_CANVAS_TAG = "StarMapCanvas"
 
 data class MapViewportState(
@@ -46,7 +51,7 @@ data class MapViewportState(
     val minLon: Double = -180.0,
     val maxLon: Double = 180.0,
     val zoom: Double = 2.2,
-    val projection: String = "planar2d",
+    val projection: String = "globe3d",
 )
 
 data class PickedFeatureUi(
@@ -61,7 +66,7 @@ data class PickedFeatureUi(
 
 data class MapCanvasUiState(
     val sceneJson: String? = null,
-    val projection: String = "planar2d",
+    val projection: String = "globe3d",
     val featureCount: Int = 0,
     val paritySha256: String = "--",
     val pickedFeature: PickedFeatureUi? = null,
@@ -152,11 +157,43 @@ fun MapCanvasScreen(
                     )
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    @Suppress("DEPRECATION")
+                    settings.databaseEnabled = true
                     settings.allowFileAccess = true
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     settings.useWideViewPort = true
                     settings.loadWithOverviewMode = true
 
                     webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView,
+                            request: WebResourceRequest,
+                        ): WebResourceResponse? {
+                            val uri = request.url ?: return null
+                            if (!uri.host.equals(MAP_HOST_VIRTUAL_HOST, ignoreCase = true)) {
+                                return super.shouldInterceptRequest(view, request)
+                            }
+                            val rawPath = uri.path.orEmpty().trimStart('/')
+                            val assetPath = rawPath.ifEmpty { "starmap-map-host.html" }
+                            if (assetPath.contains("..")) {
+                                return null
+                            }
+                            return try {
+                                val stream = context.assets.open(assetPath)
+                                val mimeType = mimeTypeForAssetPath(assetPath)
+                                WebResourceResponse(
+                                    mimeType,
+                                    "UTF-8",
+                                    200,
+                                    "OK",
+                                    mapOf("Access-Control-Allow-Origin" to "*"),
+                                    stream,
+                                )
+                            } catch (_: IOException) {
+                                null
+                            }
+                        }
+
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
                             pushSceneToWebView(view, latestSceneJson)
@@ -181,7 +218,7 @@ fun MapCanvasScreen(
                                     }
 
                                     "projection_changed" -> {
-                                        val proj = msg.optString("projection", "planar2d")
+                                        val proj = msg.optString("projection", "globe3d")
                                         val vp = parseViewport(msg.optJSONObject("viewport"), fallbackProjection = proj)
                                         latestOnProjectionChanged(proj, vp)
                                     }
@@ -307,9 +344,21 @@ private fun PickedFeatureBottomCard(
     }
 }
 
+private fun mimeTypeForAssetPath(assetPath: String): String {
+    val cleanPath = assetPath.substringBefore('?').substringBefore('#').lowercase()
+    return when {
+        cleanPath.endsWith(".html") || cleanPath.endsWith(".htm") -> "text/html"
+        cleanPath.endsWith(".js") || cleanPath.endsWith(".mjs") -> "application/javascript"
+        cleanPath.endsWith(".css") -> "text/css"
+        cleanPath.endsWith(".json") -> "application/json"
+        cleanPath.endsWith(".png") -> "image/png"
+        else -> "application/octet-stream"
+    }
+}
+
 private fun parseViewport(
     obj: JSONObject?,
-    fallbackProjection: String = "planar2d",
+    fallbackProjection: String = "globe3d",
 ): MapViewportState {
     if (obj == null) {
         return MapViewportState(projection = fallbackProjection)

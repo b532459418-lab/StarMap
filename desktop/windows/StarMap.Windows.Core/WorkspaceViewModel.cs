@@ -120,6 +120,7 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
     private string _lastParitySha256 = string.Empty;
     private ulong _frameGeneration;
     private bool _pickLocationMode;
+    private string _searchQuery = string.Empty;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -127,7 +128,14 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
     public string LibraryId => _client.SessionInfo.LibraryId;
     public string? DbPath => _client.DbPath;
     public ObservableCollection<string> LayerIds { get; } = new();
+    public Dictionary<string, string> LayerDisplayNames { get; } = new();
     public ObservableCollection<WorkspaceEntryRow> Entries { get; } = new();
+
+    public string SearchQuery
+    {
+        get => _searchQuery;
+        set => SetField(ref _searchQuery, value ?? string.Empty);
+    }
 
     public string ActiveLayerId
     {
@@ -272,7 +280,8 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
     {
         try
         {
-            _client.DescribeLayer(layerId);
+            var layer = _client.DescribeLayer(layerId);
+            RegisterLayerDisplayName(layer);
             ActiveLayerId = layerId;
             if (!LayerIds.Contains(layerId))
             {
@@ -288,6 +297,222 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
         catch (StarMapBridgeException ex) when (ex.ErrorCode == "NOT_FOUND")
         {
             return false;
+        }
+    }
+
+    public string GetLayerDisplayName(string layerId)
+    {
+        if (LayerDisplayNames.TryGetValue(layerId, out var displayName) &&
+            !string.IsNullOrWhiteSpace(displayName))
+        {
+            return displayName;
+        }
+
+        return layerId;
+    }
+
+    public int GetLayerEntryCount(string layerId)
+    {
+        if (string.Equals(layerId, ActiveLayerId, StringComparison.Ordinal))
+        {
+            return TotalCount;
+        }
+
+        try
+        {
+            return _client.QueryView(layerId).TotalCount;
+        }
+        catch (StarMapBridgeException)
+        {
+            return 0;
+        }
+    }
+
+    public IReadOnlyList<WorkspaceEntryRow> GetFilteredEntries(string? query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return Entries.ToList();
+        }
+
+        var needle = query.Trim();
+        return Entries
+            .Where(r =>
+                r.Title.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
+                r.Material.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
+                r.Status.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
+                r.EntryId.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Creates a new custom free layer from a domain template ("architecture", "birding",
+    /// "cinema", "travel", or "blank"), switches to it, registers it in the active MapDocument
+    /// with a matching pin preset, and refreshes the table + map scene.
+    /// </summary>
+    public LayerDef CreateFreeLayer(string layerId, string displayName, string templateKey = "architecture")
+    {
+        ClearError();
+        var normalizedLayerId = string.IsNullOrWhiteSpace(layerId)
+            ? $"custom:layer_{Guid.NewGuid():N}"[..21]
+            : layerId.Trim();
+        var resolvedDisplayName = string.IsNullOrWhiteSpace(displayName)
+            ? normalizedLayerId
+            : displayName.Trim();
+        var normalizedTemplate = string.IsNullOrWhiteSpace(templateKey)
+            ? "architecture"
+            : templateKey.Trim().ToLowerInvariant();
+
+        var (presetId, categoryZh, categoryEn) = normalizedTemplate switch
+        {
+            "architecture" => ("pin.architectural.minimal", "立面材料", "Facade Material"),
+            "birding" => ("pin.birding.amber", "鸟类科属", "Species Category"),
+            "cinema" => ("pin.cinema.slate", "题材类型", "Genre"),
+            "travel" => ("pin.reading.warm", "地点类型", "Place Category"),
+            "blank" => ("pin.default.neutral", "分类", "Category"),
+            _ => ("pin.default.neutral", "分类", "Category"),
+        };
+
+        var layer = new LayerDef
+        {
+            LayerId = normalizedLayerId,
+            Name = new Dictionary<string, string>
+            {
+                ["zh-Hans"] = resolvedDisplayName,
+                ["en"] = resolvedDisplayName,
+            },
+            DefinitionRevision = 1,
+            SpatialMapping = new SpatialMapping
+            {
+                Mode = "direct_or_binding",
+                PrimaryGeometryField = "f_point",
+                FallbackRelation = null,
+                AllowUnplaced = true,
+            },
+            Fields = new List<FieldDef>
+            {
+                new()
+                {
+                    Key = "f_title",
+                    Label = new Dictionary<string, string> { ["zh-Hans"] = "名称", ["en"] = "Title" },
+                    FieldType = "text",
+                    Required = true,
+                },
+                new()
+                {
+                    Key = "f_material",
+                    Label = new Dictionary<string, string> { ["zh-Hans"] = categoryZh, ["en"] = categoryEn },
+                    FieldType = "single_select",
+                    Required = false,
+                },
+                new()
+                {
+                    Key = "f_year",
+                    Label = new Dictionary<string, string> { ["zh-Hans"] = "年份", ["en"] = "Year" },
+                    FieldType = "number",
+                    Required = false,
+                },
+                new()
+                {
+                    Key = "f_status",
+                    Label = new Dictionary<string, string> { ["zh-Hans"] = "状态", ["en"] = "Status" },
+                    FieldType = "single_select",
+                    Required = false,
+                },
+                new()
+                {
+                    Key = "f_point",
+                    Label = new Dictionary<string, string> { ["zh-Hans"] = "主位置", ["en"] = "Location" },
+                    FieldType = "point",
+                    Required = false,
+                },
+            },
+        };
+
+        try
+        {
+            var rev = _client.CreateLayer(layer);
+            LibraryRevision = rev;
+
+            var described = _client.DescribeLayer(normalizedLayerId);
+            RegisterLayerDisplayName(described);
+
+            if (!LayerIds.Contains(normalizedLayerId))
+            {
+                LayerIds.Add(normalizedLayerId);
+            }
+
+            if (ActiveMapDocument is null && LayerIds.Count > 1)
+            {
+                EnsureDefaultMapDocument();
+            }
+
+            ActiveLayerId = normalizedLayerId;
+            EnsureLayerRegisteredInMapDocument(normalizedLayerId, presetId);
+
+            RefreshView();
+            LastStatusMessage = $"已创建图层「{resolvedDisplayName}」({normalizedLayerId})。";
+            return described;
+        }
+        catch (StarMapBridgeException ex)
+        {
+            RecordError(ex);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Creates a new record in ActiveLayerId (placed if lat/lon are provided, otherwise unplaced),
+    /// refreshes the view and map scene, and selects the newly created record.
+    /// </summary>
+    public SaveEntryReceipt CreateRecord(
+        string title,
+        string material = "",
+        int? year = null,
+        string status = "draft",
+        double? lat = null,
+        double? lon = null)
+    {
+        ClearError();
+        var trimmedTitle = string.IsNullOrWhiteSpace(title) ? "未命名记录" : title.Trim();
+        var entryId = $"rec-{Guid.NewGuid():N}";
+        var patch = new Dictionary<string, object?>
+        {
+            ["f_title"] = trimmedTitle,
+            ["f_material"] = material?.Trim() ?? string.Empty,
+            ["f_status"] = string.IsNullOrWhiteSpace(status) ? "draft" : status.Trim(),
+            ["f_point"] = (lat.HasValue && lon.HasValue)
+                ? new GeoPoint { Lat = lat.Value, Lon = lon.Value, Precision = "exact" }
+                : null,
+        };
+        if (year.HasValue)
+        {
+            patch["f_year"] = year.Value;
+        }
+
+        var req = new SaveEntryRequest
+        {
+            RequestId = NextRequestId("create-record"),
+            LayerId = ActiveLayerId,
+            EntryId = entryId,
+            EntityId = null,
+            ExpectedRevision = null,
+            Patch = patch,
+            TaskId = null,
+        };
+
+        try
+        {
+            var receipt = _client.SaveEntry(req);
+            RefreshView();
+            SelectEntry(receipt.EntryId);
+            LastStatusMessage = $"已新建记录「{trimmedTitle}」({receipt.PositionStatus})。";
+            return receipt;
+        }
+        catch (StarMapBridgeException ex)
+        {
+            RecordError(ex);
+            throw;
         }
     }
 
@@ -356,6 +581,7 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
         };
 
         _client.CreateLayer(layer);
+        RegisterLayerDisplayName(_client.DescribeLayer(layer.LayerId));
         ActiveLayerId = layer.LayerId;
         if (!LayerIds.Contains(layer.LayerId))
         {
@@ -847,6 +1073,12 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
                     ? result.Hits.FirstOrDefault(h => string.Equals(h.EntryId, hintEntryId, StringComparison.Ordinal)) ?? result.Hits[0]
                     : result.Hits[0];
 
+                if (!string.IsNullOrWhiteSpace(picked.LayerId) &&
+                    !string.Equals(picked.LayerId, ActiveLayerId, StringComparison.Ordinal))
+                {
+                    TryLoadExistingLayer(picked.LayerId);
+                }
+
                 SelectEntry(picked.EntryId);
                 LastStatusMessage = $"Picked {picked.Label} ({picked.EntryId}, d={picked.DistanceDeg:F4}°).";
             }
@@ -894,6 +1126,128 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
     public void Dispose()
     {
         _client.Dispose();
+    }
+
+    private void RegisterLayerDisplayName(LayerDef layer)
+    {
+        string? resolved = null;
+        if (layer.Name.TryGetValue("zh-Hans", out var zh) && !string.IsNullOrWhiteSpace(zh))
+        {
+            resolved = zh;
+        }
+        else if (layer.Name.TryGetValue("en", out var en) && !string.IsNullOrWhiteSpace(en))
+        {
+            resolved = en;
+        }
+        else
+        {
+            resolved = layer.Name.Values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+        }
+
+        LayerDisplayNames[layer.LayerId] = string.IsNullOrWhiteSpace(resolved) ? layer.LayerId : resolved;
+    }
+
+    private void EnsureLayerRegisteredInMapDocument(string layerId, string presetId)
+    {
+        if (ActiveMapDocument is null)
+        {
+            var refId = BuildUniqueLayerRefId(layerId, Array.Empty<MapLayerRef>());
+            var doc = new MapDocument
+            {
+                MapId = "map-architecture-overview",
+                Title = "StarMap Atlas",
+                Revision = 1,
+                ThemeId = "editorial_light",
+                LayerRefs = new List<MapLayerRef>
+                {
+                    new()
+                    {
+                        RefId = refId,
+                        LayerId = layerId,
+                        PresetId = presetId,
+                        Visible = true,
+                        LabelFieldOverride = "f_title",
+                    },
+                },
+                Blocks = new List<MapBlock>
+                {
+                    new()
+                    {
+                        BlockId = "blk-header",
+                        Kind = "heading",
+                        Order = 1,
+                        Text = "StarMap Atlas",
+                        SourceLayerRef = null,
+                    },
+                    new()
+                    {
+                        BlockId = "blk-map",
+                        Kind = "map_canvas",
+                        Order = 2,
+                        Text = null,
+                        SourceLayerRef = refId,
+                    },
+                },
+            };
+
+            var resp = _client.UpsertMapDocument(doc);
+            ActiveMapDocument = doc;
+            LibraryRevision = resp.LibraryRevision;
+            return;
+        }
+
+        if (ActiveMapDocument.LayerRefs.Any(r => string.Equals(r.LayerId, layerId, StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        var updatedRefs = new List<MapLayerRef>(ActiveMapDocument.LayerRefs)
+        {
+            new()
+            {
+                RefId = BuildUniqueLayerRefId(layerId, ActiveMapDocument.LayerRefs),
+                LayerId = layerId,
+                PresetId = presetId,
+                Visible = true,
+                LabelFieldOverride = "f_title",
+            },
+        };
+
+        var updatedDoc = new MapDocument
+        {
+            MapId = ActiveMapDocument.MapId,
+            Title = ActiveMapDocument.Title,
+            Revision = ActiveMapDocument.Revision + 1,
+            ThemeId = ActiveMapDocument.ThemeId,
+            LayerRefs = updatedRefs,
+            Blocks = new List<MapBlock>(ActiveMapDocument.Blocks),
+        };
+
+        var updateResp = _client.UpsertMapDocument(updatedDoc);
+        ActiveMapDocument = updatedDoc;
+        LibraryRevision = updateResp.LibraryRevision;
+    }
+
+    private static string BuildUniqueLayerRefId(string layerId, IReadOnlyCollection<MapLayerRef> existingRefs)
+    {
+        var sanitized = new string(layerId
+            .Select(ch => char.IsLetterOrDigit(ch) ? char.ToLowerInvariant(ch) : '-')
+            .ToArray())
+            .Trim('-');
+        if (string.IsNullOrEmpty(sanitized))
+        {
+            sanitized = "layer";
+        }
+
+        var candidate = $"ref-{sanitized}";
+        var suffix = 2;
+        while (existingRefs.Any(r => string.Equals(r.RefId, candidate, StringComparison.Ordinal)))
+        {
+            candidate = $"ref-{sanitized}-{suffix}";
+            suffix++;
+        }
+
+        return candidate;
     }
 
     private void ClearError()

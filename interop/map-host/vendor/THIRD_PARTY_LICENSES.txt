@@ -1,0 +1,12 @@
+Third-Party Open Source Assets in interop/map-host/vendor/
+==========================================================
+
+1. MapLibre GL JS (v5.2.0) — maplibre-gl.js, maplibre-gl.css
+   License: BSD-3-Clause
+   Copyright (c) MapLibre contributors
+   https://github.com/maplibre/maplibre-gl-js
+
+2. World Atlas 110m (v2.0.2) / Natural Earth — world-countries-110m.js
+   World Atlas packaging: ISC License (Copyright (c) 2013-2019 Michael Bostock)
+   Underlying Natural Earth 110m cultural vectors: Public Domain
+   https://www.naturalearthdata.com/

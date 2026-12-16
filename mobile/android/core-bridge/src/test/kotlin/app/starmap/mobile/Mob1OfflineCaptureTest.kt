@@ -425,4 +425,74 @@ class Mob1OfflineCaptureTest {
             Files.deleteIfExists(tempDir)
         }
     }
+
+    @Test
+    fun createFreeLayerAndSaveLocatedEntryResolvesWithZero2d3dParityDrift() {
+        val bridge = StarMapMobileBridge()
+        val fixture = JSONObject(Files.readString(locateArchitectureFixture(), StandardCharsets.UTF_8))
+        val libraryId = fixture.getString("libraryId")
+
+        val tempDir = Files.createTempDirectory("starmap-mob1-free-layer-")
+        val dbPath = tempDir.resolve("starmap_free_layer_v5.db")
+
+        try {
+            val (_, controller) = OfflineCaptureController.open(
+                libraryId = libraryId,
+                dbPath = dbPath.toString(),
+                bridge = bridge,
+            )
+            try {
+                seedArchitectureFixture(bridge, controller.sessionHandle, fixture)
+                controller.ensureDefaultMapDocument()
+
+                val customLayerId = "custom:city_walks"
+                val createdLayerId = controller.createFreeLayer(
+                    layerId = customLayerId,
+                    displayName = "城市漫步",
+                    templateKey = "reading",
+                )
+                assertEquals(customLayerId, createdLayerId)
+
+                val entryId = "rec-free-layer-bund-001"
+                val receipt = controller.saveObservationCoordinate(
+                    layerId = createdLayerId,
+                    entryId = entryId,
+                    title = "外滩源老建筑",
+                    lat = 31.2435,
+                    lon = 121.4872,
+                )
+                assertEquals("placed", receipt.positionStatus)
+
+                val layerView = controller.queryLayer(createdLayerId)
+                assertEquals(1, layerView.totalCount)
+                assertEquals(1, layerView.placedCount)
+
+                val scene2d = controller.resolveSceneJson(projection = StarMapMobileBridge.PROJECTION_PLANAR_2D)
+                val scene3d = controller.resolveSceneJson(projection = StarMapMobileBridge.PROJECTION_GLOBE_3D)
+
+                val parity2d = scene2d.getString("paritySha256")
+                val parity3d = scene3d.getString("paritySha256")
+                assertTrue(parity2d.isNotBlank(), "paritySha256 must not be empty")
+                assertEquals(64, parity2d.length)
+                assertEquals(parity2d, parity3d, "New free layer must resolve with zero 2D/3D parity drift")
+
+                val features2d = scene2d.getJSONArray("features")
+                val features3d = scene3d.getJSONArray("features")
+                assertEquals(3, features2d.length(), "Expected 2 seeded architecture features + 1 new free-layer feature")
+                assertEquals(features2d.length(), features3d.length())
+
+                val customFeatures = (0 until features2d.length())
+                    .map { features2d.getJSONObject(it) }
+                    .filter { it.getString("entryId") == entryId }
+                assertEquals(1, customFeatures.size)
+                assertEquals(customLayerId, customFeatures.single().getString("layerId"))
+                assertEquals("外滩源老建筑", customFeatures.single().getString("label"))
+            } finally {
+                controller.close()
+            }
+        } finally {
+            deleteDbFiles(dbPath)
+            Files.deleteIfExists(tempDir)
+        }
+    }
 }

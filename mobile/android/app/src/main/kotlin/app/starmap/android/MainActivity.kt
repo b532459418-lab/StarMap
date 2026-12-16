@@ -9,27 +9,51 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.starmap.android.ui.CaptureObservationScreen
 import app.starmap.android.ui.CaptureObservationUiState
@@ -55,31 +79,67 @@ import java.util.Locale
 import java.util.UUID
 
 private enum class AppDestination(val title: String) {
-    MAP("地图 2D/3D"),
-    LAYERS("图层列表"),
-    CAPTURE("现场采集"),
+    MAP("地图"),
+    LAYERS("图层"),
+    CAPTURE("采集"),
 }
 
+private data class FreeLayerMeta(
+    val layerId: String,
+    val displayName: String,
+    val templateKey: String,
+)
+
+private data class LayerTemplateOption(
+    val key: String,
+    val label: String,
+)
+
+private val FREE_LAYER_TEMPLATES = listOf(
+    LayerTemplateOption(key = "architecture", label = "建筑"),
+    LayerTemplateOption(key = "reading", label = "阅读"),
+    LayerTemplateOption(key = "cinema", label = "电影"),
+    LayerTemplateOption(key = "birding", label = "观鸟"),
+    LayerTemplateOption(key = "default", label = "通用"),
+)
+
+private val AtlasSpaceBackdrop = Color(0xFF020817)
+private val AtlasGlassPillBg = Color(0xDD0B1528)
+private val AtlasGlassBorder = Color(0x3D94A3B8)
+private val AtlasGlassInk = Color(0xFFEEF6FF)
+private val AtlasGlassMuted = Color(0xFF94A3B8)
+private val AtlasDotHealthy = Color(0xFF22C55E)
+private val AtlasDotFallback = Color(0xFFF59E0B)
+private val AtlasAccentChipBg = Color(0xFF1D4ED8)
+
 /**
- * StarMap Community Android entry point (v1.5 Stage 4 Candidate APK + G1 Embedded Map Canvas).
+ * StarMap Community Android entry point (Map-First Mobile Atlas + MapLibre GL v5 2D/3D Globe).
  *
  * Initializes a file-backed Format v5 SQLite library under [getFilesDir] via
  * [StarMapMobileBridge] + [OfflineCaptureController], executes the §10.2.1 [runtimeAudit] gate
- * on startup, registers the default G1 map document, and coordinates the 3-tab shell across
- * [MapCanvasScreen], [LayerListScreen], and [CaptureObservationScreen].
+ * on startup, registers the default G1 map document, and coordinates the bottom-navigation shell
+ * across [MapCanvasScreen], [LayerListScreen], and [CaptureObservationScreen].
  */
 class MainActivity : ComponentActivity() {
 
     private var bridge: StarMapMobileBridge? = null
     private var controller: OfflineCaptureController? = null
-    private var currentViewport: MapViewportState = MapViewportState()
+    private var currentViewport: MapViewportState = MapViewportState(
+        projection = StarMapMobileBridge.PROJECTION_GLOBE_3D,
+    )
     private var placedPinSequence: Int = 1
     private val entryEntityLookup = mutableMapOf<String, String>()
+    private val customLayers = mutableListOf<FreeLayerMeta>()
 
     private var activeDestination by mutableStateOf(AppDestination.MAP)
-    private var runtimeStatusChip by mutableStateOf("SQLite initializing... | Community Offline")
+    private var sqliteVersionLabel by mutableStateOf("...")
     private var runtimeAuditVerified by mutableStateOf(false)
-    private var mapUiState by mutableStateOf(MapCanvasUiState())
+    private var activeLayerId by mutableStateOf(OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID)
+    private var activeLayerDisplayName by mutableStateOf(DEFAULT_ARCH_LAYER_DISPLAY_NAME)
+    private var showCreateLayerDialog by mutableStateOf(false)
+    private var mapUiState by mutableStateOf(
+        MapCanvasUiState(projection = StarMapMobileBridge.PROJECTION_GLOBE_3D),
+    )
     private var layerUiState by mutableStateOf(defaultEmptyLayerState())
     private var captureUiState by mutableStateOf(newDraftCaptureState(locationGranted = false))
 
@@ -112,10 +172,12 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme {
-                StarMapCommunityShell(
-                    runtimeStatusChip = runtimeStatusChip,
+                StarMapAtlasShell(
+                    activeLayerDisplayName = activeLayerDisplayName,
+                    sqliteVersionLabel = sqliteVersionLabel,
                     runtimeAuditVerified = runtimeAuditVerified,
                     activeDestination = activeDestination,
+                    showCreateLayerDialog = showCreateLayerDialog,
                     mapUiState = mapUiState,
                     layerUiState = layerUiState,
                     captureUiState = captureUiState,
@@ -127,9 +189,16 @@ class MainActivity : ComponentActivity() {
                             AppDestination.CAPTURE -> Unit
                         }
                     },
+                    onCycleActiveLayer = { cycleActiveLayer() },
+                    onOpenCreateLayerDialog = { showCreateLayerDialog = true },
+                    onDismissCreateLayerDialog = { showCreateLayerDialog = false },
+                    onConfirmCreateFreeLayer = { displayName, templateKey ->
+                        showCreateLayerDialog = false
+                        handleCreateFreeLayer(displayName = displayName, templateKey = templateKey)
+                    },
                     onMapHostReady = { viewport ->
-                        currentViewport = viewport
-                        refreshMapScene(viewport)
+                        currentViewport = viewport.copy(projection = currentViewport.projection)
+                        refreshMapScene(currentViewport)
                     },
                     onMapViewportChanged = { viewport ->
                         currentViewport = viewport
@@ -210,7 +279,7 @@ class MainActivity : ComponentActivity() {
             controller = captureController
 
             val audit = captureController.runtimeAudit()
-            runtimeStatusChip = formatRuntimeAuditChip(audit)
+            sqliteVersionLabel = audit?.version ?: "offline"
             runtimeAuditVerified = audit?.walResetFixVerified == true
 
             Log.i(
@@ -232,10 +301,11 @@ class MainActivity : ComponentActivity() {
             Log.w(TAG, "Native starmap_bridge unavailable; starting in offline UI fallback mode", t)
             bridge = null
             controller = null
-            runtimeStatusChip = "SQLite fallback (native bridge unavailable) | Community Offline"
+            sqliteVersionLabel = "fallback"
             runtimeAuditVerified = false
             layerUiState = defaultEmptyLayerState()
             mapUiState = MapCanvasUiState(
+                projection = StarMapMobileBridge.PROJECTION_GLOBE_3D,
                 lastActionBanner = "Native starmap_bridge unavailable (${t.javaClass.simpleName}).",
             )
             captureUiState = captureUiState.copy(
@@ -261,7 +331,7 @@ class MainActivity : ComponentActivity() {
         if (existingArch == null) {
             val archLayer = JSONObject().apply {
                 put("layerId", OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID)
-                put("name", JSONObject().put("zh-Hans", "建筑观察").put("en", "Architecture Notes"))
+                put("name", JSONObject().put("zh-Hans", DEFAULT_ARCH_LAYER_DISPLAY_NAME).put("en", "Architecture Notes"))
                 put("definitionRevision", 1)
                 put(
                     "spatialMapping",
@@ -387,6 +457,72 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun cycleActiveLayer() {
+        val selectable = buildList {
+            add(OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID to DEFAULT_ARCH_LAYER_DISPLAY_NAME)
+            customLayers.forEach { add(it.layerId to it.displayName) }
+        }
+        if (selectable.size <= 1) return
+        val currentIdx = selectable.indexOfFirst { it.first == activeLayerId }
+        val next = selectable[(currentIdx + 1) % selectable.size]
+        activeLayerId = next.first
+        activeLayerDisplayName = next.second
+        mapUiState = mapUiState.copy(lastActionBanner = "已切换当前写入图层：${next.second}")
+    }
+
+    private fun handleCreateFreeLayer(displayName: String, templateKey: String) {
+        val activeController = controller
+        if (activeController == null) {
+            mapUiState = mapUiState.copy(
+                lastActionBanner = "无法创建图层：starmap_bridge 未加载。",
+            )
+            return
+        }
+
+        val trimmedName = displayName.trim()
+        if (trimmedName.isEmpty()) return
+
+        val asciiSlug = trimmedName
+            .lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9]+"), "_")
+            .trim('_')
+            .take(24)
+        val suffix = UUID.randomUUID().toString().take(6)
+        val layerId = if (asciiSlug.isNotEmpty()) {
+            "custom:${asciiSlug}_$suffix"
+        } else {
+            "custom:layer_$suffix"
+        }
+
+        runCatching {
+            activeController.createFreeLayer(
+                layerId = layerId,
+                displayName = trimmedName,
+                templateKey = templateKey,
+            )
+        }.onSuccess { createdId ->
+            customLayers.add(
+                FreeLayerMeta(
+                    layerId = createdId,
+                    displayName = trimmedName,
+                    templateKey = templateKey,
+                ),
+            )
+            activeLayerId = createdId
+            activeLayerDisplayName = trimmedName
+            mapUiState = mapUiState.copy(
+                lastActionBanner = "已创建图层「$trimmedName」($createdId)",
+            )
+            refreshLayerList()
+            refreshMapScene(currentViewport)
+        }.onFailure { err ->
+            Log.e(TAG, "Failed to create free layer $layerId", err)
+            mapUiState = mapUiState.copy(
+                lastActionBanner = "创建图层失败: ${err.message ?: err.javaClass.simpleName}",
+            )
+        }
+    }
+
     private fun refreshMapScene(viewport: MapViewportState = currentViewport) {
         val activeController = controller ?: return
         runCatching {
@@ -461,10 +597,11 @@ class MainActivity : ComponentActivity() {
         val entryId = "rec-map-pin-${UUID.randomUUID().toString().take(8)}"
         val coordLabel = String.format(Locale.US, "%.4f, %.4f", lat, lon)
         val title = "点图定位 #$seq ($coordLabel)"
+        val targetLayerId = activeLayerId
 
         runCatching {
             activeController.saveObservationCoordinate(
-                layerId = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID,
+                layerId = targetLayerId,
                 entryId = entryId,
                 title = title,
                 lat = lat,
@@ -473,7 +610,7 @@ class MainActivity : ComponentActivity() {
         }.onSuccess { receipt ->
             mapUiState = mapUiState.copy(
                 pickedFeature = null,
-                lastActionBanner = "已写入 Format v5 SQLite: $title (rev ${receipt.entryRevision})",
+                lastActionBanner = "已写入 [$activeLayerDisplayName]: $title (rev ${receipt.entryRevision})",
             )
             refreshLayerList()
             refreshMapScene(currentViewport)
@@ -502,7 +639,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openEntryInCapture(entry: EntryRecord) {
-        if (entry.layerId == OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID) {
+        if (entry.layerId != OfflineCaptureController.DEFAULT_OBSERVATION_LAYER_ID) {
             val targetEntity = entry.entityId ?: DEFAULT_BUILDING_ENTITY_ID
             val title = entry.values.optString("f_title", displayNameForBuilding(targetEntity))
             val draftId = "rec-${UUID.randomUUID()}"
@@ -514,7 +651,7 @@ class MainActivity : ComponentActivity() {
                 note = "",
                 observedAtIso = Instant.now().toString(),
                 locationPermissionGranted = hasForegroundLocationPermission(),
-                statusMessage = "准备为建筑 $title 记录现场观察。",
+                statusMessage = "准备为记录 $title 添加现场观察。",
             )
         } else {
             val note = entry.values.optString("f_note", "")
@@ -559,58 +696,103 @@ class MainActivity : ComponentActivity() {
             entryEntityLookup.clear()
             val combinedItems = mutableListOf<LayerEntryItemUi>()
 
-            archView?.entries?.forEach { entry ->
-                entry.entityId?.let { entryEntityLookup[entry.entryId] = it }
-                val resolved = runCatching { activeController.resolvePosition(entry.entryId) }.getOrNull()
-                val title = entry.values.optString("f_title", entry.entryId).trim()
-                val coordHint = resolved?.points?.firstOrNull()?.let { pt ->
-                    String.format(Locale.US, "%.4f, %.4f", pt.lat, pt.lon)
-                } ?: "未落点"
-                combinedItems.add(
-                    LayerEntryItemUi(
-                        entry = entry,
-                        title = title.ifBlank { entry.entryId },
-                        subtitle = "建筑图层 • $coordHint",
-                        positionStatus = resolved?.status ?: "unplaced",
-                        attachmentState = null,
-                    ),
-                )
+            var totalCount = 0
+            var placedCount = 0
+            var unplacedCount = 0
+
+            archView?.let { view ->
+                totalCount += view.totalCount
+                placedCount += view.placedCount
+                unplacedCount += view.unplacedCount
+                view.entries.forEach { entry ->
+                    entry.entityId?.let { entryEntityLookup[entry.entryId] = it }
+                    val resolved = runCatching { activeController.resolvePosition(entry.entryId) }.getOrNull()
+                    val title = entry.values.optString("f_title", entry.entryId).trim()
+                    val coordHint = resolved?.points?.firstOrNull()?.let { pt ->
+                        String.format(Locale.US, "%.4f, %.4f", pt.lat, pt.lon)
+                    } ?: "未落点"
+                    combinedItems.add(
+                        LayerEntryItemUi(
+                            entry = entry,
+                            title = title.ifBlank { entry.entryId },
+                            subtitle = "$DEFAULT_ARCH_LAYER_DISPLAY_NAME • $coordHint",
+                            positionStatus = resolved?.status ?: "unplaced",
+                            attachmentState = null,
+                        ),
+                    )
+                }
             }
 
-            obsView?.entries?.forEach { entry ->
-                val resolved = runCatching { activeController.resolvePosition(entry.entryId) }.getOrNull()
-                val note = entry.values.optString("f_note", "").trim()
-                val observedAt = entry.values.optString("f_observed_at", "")
-                val buildingId = entry.values.optString("rel_building", "")
-                val attachment = OfflineCaptureController.extractAttachmentMetadata(entry)
-                combinedItems.add(
-                    LayerEntryItemUi(
-                        entry = entry,
-                        title = note.ifBlank { displayNameForBuilding(buildingId) },
-                        subtitle = buildString {
-                            append("现场观察")
-                            if (buildingId.isNotBlank()) {
-                                append(" • ")
-                                append(displayNameForBuilding(buildingId))
-                            }
-                            if (observedAt.isNotBlank()) {
-                                append(" • ")
-                                append(observedAt)
-                            }
-                        },
-                        positionStatus = resolved?.status ?: "unplaced",
-                        attachmentState = attachment?.attachmentState
-                            ?: entry.values.optString("f_attachment_state", "").takeIf { it.isNotBlank() },
-                    ),
-                )
+            customLayers.forEach { meta ->
+                val customView = runCatching { activeController.queryLayer(meta.layerId) }.getOrNull()
+                if (customView != null) {
+                    totalCount += customView.totalCount
+                    placedCount += customView.placedCount
+                    unplacedCount += customView.unplacedCount
+                    customView.entries.forEach { entry ->
+                        entry.entityId?.let { entryEntityLookup[entry.entryId] = it }
+                        val resolved = runCatching { activeController.resolvePosition(entry.entryId) }.getOrNull()
+                        val title = entry.values.optString("f_title", entry.entryId).trim()
+                        val coordHint = resolved?.points?.firstOrNull()?.let { pt ->
+                            String.format(Locale.US, "%.4f, %.4f", pt.lat, pt.lon)
+                        } ?: "未落点"
+                        combinedItems.add(
+                            LayerEntryItemUi(
+                                entry = entry,
+                                title = title.ifBlank { entry.entryId },
+                                subtitle = "${meta.displayName} • $coordHint",
+                                positionStatus = resolved?.status ?: "unplaced",
+                                attachmentState = null,
+                            ),
+                        )
+                    }
+                }
             }
 
-            val totalCount = (archView?.totalCount ?: 0) + (obsView?.totalCount ?: 0)
-            val placedCount = (archView?.placedCount ?: 0) + (obsView?.placedCount ?: 0)
-            val unplacedCount = (archView?.unplacedCount ?: 0) + (obsView?.unplacedCount ?: 0)
+            obsView?.let { view ->
+                totalCount += view.totalCount
+                placedCount += view.placedCount
+                unplacedCount += view.unplacedCount
+                view.entries.forEach { entry ->
+                    val resolved = runCatching { activeController.resolvePosition(entry.entryId) }.getOrNull()
+                    val note = entry.values.optString("f_note", "").trim()
+                    val observedAt = entry.values.optString("f_observed_at", "")
+                    val buildingId = entry.values.optString("rel_building", "")
+                    val attachment = OfflineCaptureController.extractAttachmentMetadata(entry)
+                    combinedItems.add(
+                        LayerEntryItemUi(
+                            entry = entry,
+                            title = note.ifBlank { displayNameForBuilding(buildingId) },
+                            subtitle = buildString {
+                                append("现场观察")
+                                if (buildingId.isNotBlank()) {
+                                    append(" • ")
+                                    append(displayNameForBuilding(buildingId))
+                                }
+                                if (observedAt.isNotBlank()) {
+                                    append(" • ")
+                                    append(observedAt)
+                                }
+                            },
+                            positionStatus = resolved?.status ?: "unplaced",
+                            attachmentState = attachment?.attachmentState
+                                ?: entry.values.optString("f_attachment_state", "").takeIf { it.isNotBlank() },
+                        ),
+                    )
+                }
+            }
+
+            val layerSummary = buildString {
+                append(OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID)
+                append(" + ")
+                append(OfflineCaptureController.DEFAULT_OBSERVATION_LAYER_ID)
+                if (customLayers.isNotEmpty()) {
+                    append(" + ${customLayers.size} custom")
+                }
+            }
 
             layerUiState = layerUiState.copy(
-                layerId = "${OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID} + ${OfflineCaptureController.DEFAULT_OBSERVATION_LAYER_ID}",
+                layerId = layerSummary,
                 layerDisplayName = "图层列表",
                 totalCount = totalCount,
                 placedCount = placedCount,
@@ -753,6 +935,7 @@ class MainActivity : ComponentActivity() {
         private const val TAG = "StarMapMain"
         private const val DATABASE_FILE_NAME = "starmap_community_v5.db"
         private const val DEFAULT_LIBRARY_ID = "lib-01930000-0000-7000-8000-000000000100"
+        private const val DEFAULT_ARCH_LAYER_DISPLAY_NAME = "建筑观察"
 
         private const val RIVERBEND_ENTITY_ID = "ent-01930000-0000-7000-8000-000000000101"
         private const val RIVERBEND_DISPLAY_NAME = "Riverbend Library"
@@ -782,14 +965,20 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun StarMapCommunityShell(
-    runtimeStatusChip: String,
+private fun StarMapAtlasShell(
+    activeLayerDisplayName: String,
+    sqliteVersionLabel: String,
     runtimeAuditVerified: Boolean,
     activeDestination: AppDestination,
+    showCreateLayerDialog: Boolean,
     mapUiState: MapCanvasUiState,
     layerUiState: LayerListUiState,
     captureUiState: CaptureObservationUiState,
     onDestinationSelected: (AppDestination) -> Unit,
+    onCycleActiveLayer: () -> Unit,
+    onOpenCreateLayerDialog: () -> Unit,
+    onDismissCreateLayerDialog: () -> Unit,
+    onConfirmCreateFreeLayer: (displayName: String, templateKey: String) -> Unit,
     onMapHostReady: (MapViewportState) -> Unit,
     onMapViewportChanged: (MapViewportState) -> Unit,
     onMapProjectionChanged: (String, MapViewportState) -> Unit,
@@ -808,75 +997,58 @@ private fun StarMapCommunityShell(
 ) {
     val destinations = AppDestination.entries
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            tonalElevation = 2.dp,
-            color = MaterialTheme.colorScheme.surfaceContainer,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AssistChip(
-                        onClick = {},
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        bottomBar = {
+            NavigationBar {
+                destinations.forEach { destination ->
+                    NavigationBarItem(
+                        selected = activeDestination == destination,
+                        onClick = { onDestinationSelected(destination) },
+                        icon = { DestinationGlyphIcon(destination = destination) },
                         label = {
                             Text(
-                                text = runtimeStatusChip,
-                                style = MaterialTheme.typography.labelSmall,
+                                text = destination.title,
+                                style = MaterialTheme.typography.labelMedium,
                             )
                         },
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = if (runtimeAuditVerified) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                        ),
                     )
                 }
-
-                TabRow(selectedTabIndex = destinations.indexOf(activeDestination)) {
-                    destinations.forEach { destination ->
-                        Tab(
-                            selected = activeDestination == destination,
-                            onClick = { onDestinationSelected(destination) },
-                            text = {
-                                Text(
-                                    text = destination.title,
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            },
-                        )
-                    }
-                }
             }
-        }
-
+        },
+    ) { innerPadding ->
         Box(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxSize()
+                .padding(bottom = innerPadding.calculateBottomPadding()),
         ) {
             when (activeDestination) {
-                AppDestination.MAP -> MapCanvasScreen(
-                    uiState = mapUiState,
-                    onHostReady = onMapHostReady,
-                    onViewportChanged = onMapViewportChanged,
-                    onProjectionChanged = onMapProjectionChanged,
-                    onPickAt = onMapPickAt,
-                    onPlaceCoordinate = onMapPlaceCoordinate,
-                    onRecordObservationForPicked = onRecordObservationForPicked,
-                    onClearSelection = onClearMapSelection,
-                )
+                AppDestination.MAP -> Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(AtlasSpaceBackdrop),
+                ) {
+                    FloatingAtlasStatusPillBar(
+                        activeLayerDisplayName = activeLayerDisplayName,
+                        sqliteVersionLabel = sqliteVersionLabel,
+                        runtimeAuditVerified = runtimeAuditVerified,
+                        onLayerNameClick = onCycleActiveLayer,
+                        onAddLayerClick = onOpenCreateLayerDialog,
+                    )
+                    MapCanvasScreen(
+                        uiState = mapUiState,
+                        onHostReady = onMapHostReady,
+                        onViewportChanged = onMapViewportChanged,
+                        onProjectionChanged = onMapProjectionChanged,
+                        onPickAt = onMapPickAt,
+                        onPlaceCoordinate = onMapPlaceCoordinate,
+                        onRecordObservationForPicked = onRecordObservationForPicked,
+                        onClearSelection = onClearMapSelection,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    )
+                }
 
                 AppDestination.LAYERS -> LayerListScreen(
                     uiState = layerUiState,
@@ -893,6 +1065,223 @@ private fun StarMapCommunityShell(
                     onSaveOffline = onSaveOffline,
                     onExportPortableBackup = onExportPortableBackup,
                 )
+            }
+        }
+    }
+
+    if (showCreateLayerDialog) {
+        CreateFreeLayerDialog(
+            onDismiss = onDismissCreateLayerDialog,
+            onConfirm = onConfirmCreateFreeLayer,
+        )
+    }
+}
+
+@Composable
+private fun FloatingAtlasStatusPillBar(
+    activeLayerDisplayName: String,
+    sqliteVersionLabel: String,
+    runtimeAuditVerified: Boolean,
+    onLayerNameClick: () -> Unit,
+    onAddLayerClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = CircleShape,
+            color = AtlasGlassPillBg,
+            contentColor = AtlasGlassInk,
+            border = BorderStroke(1.dp, AtlasGlassBorder),
+            tonalElevation = 4.dp,
+            shadowElevation = 6.dp,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (runtimeAuditVerified) AtlasDotHealthy else AtlasDotFallback),
+                )
+                Text(
+                    text = "SQLite $sqliteVersionLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AtlasGlassMuted,
+                    maxLines = 1,
+                )
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(14.dp)
+                        .background(AtlasGlassBorder),
+                )
+                Text(
+                    text = activeLayerDisplayName,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = AtlasGlassInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onLayerNameClick),
+                )
+                Surface(
+                    onClick = onAddLayerClick,
+                    shape = CircleShape,
+                    color = AtlasAccentChipBg,
+                    contentColor = Color.White,
+                ) {
+                    Text(
+                        text = "+ 图层",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateFreeLayerDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (displayName: String, templateKey: String) -> Unit,
+) {
+    var displayName by remember { mutableStateOf("") }
+    var selectedTemplate by remember { mutableStateOf(FREE_LAYER_TEMPLATES.first().key) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = "新建自由图层") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = displayName,
+                    onValueChange = { displayName = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text(text = "图层名称") },
+                    placeholder = { Text(text = "例如：城市漫步、咖啡地图") },
+                )
+                Text(
+                    text = "选择模板预设",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FREE_LAYER_TEMPLATES.take(3).forEach { opt ->
+                        FilterChip(
+                            selected = selectedTemplate == opt.key,
+                            onClick = { selectedTemplate = opt.key },
+                            label = { Text(text = opt.label) },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FREE_LAYER_TEMPLATES.drop(3).forEach { opt ->
+                        FilterChip(
+                            selected = selectedTemplate == opt.key,
+                            onClick = { selectedTemplate = opt.key },
+                            label = { Text(text = opt.label) },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "将写入本地 Format v5 SQLite，并自动绑定至当前 2D/3D 地图文档。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(displayName.trim(), selectedTemplate) },
+                enabled = displayName.isNotBlank(),
+            ) {
+                Text(text = "创建图层")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "取消")
+            }
+        },
+    )
+}
+
+@Composable
+private fun DestinationGlyphIcon(destination: AppDestination) {
+    val tint = LocalContentColor.current
+    Canvas(modifier = Modifier.size(22.dp)) {
+        val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val cy = h / 2f
+
+        when (destination) {
+            AppDestination.MAP -> {
+                val r = w * 0.42f
+                drawCircle(color = tint, radius = r, center = Offset(cx, cy), style = stroke)
+                drawLine(color = tint, start = Offset(cx - r, cy), end = Offset(cx + r, cy), strokeWidth = 1.5.dp.toPx())
+                drawOval(
+                    color = tint,
+                    topLeft = Offset(cx - r * 0.48f, cy - r),
+                    size = androidx.compose.ui.geometry.Size(r * 0.96f, r * 2f),
+                    style = stroke,
+                )
+            }
+
+            AppDestination.LAYERS -> {
+                val topDiamond = Path().apply {
+                    moveTo(cx, h * 0.14f)
+                    lineTo(w * 0.88f, h * 0.38f)
+                    lineTo(cx, h * 0.60f)
+                    lineTo(w * 0.12f, h * 0.38f)
+                    close()
+                }
+                val midChev = Path().apply {
+                    moveTo(w * 0.14f, h * 0.57f)
+                    lineTo(cx, h * 0.77f)
+                    lineTo(w * 0.86f, h * 0.57f)
+                }
+                val botChev = Path().apply {
+                    moveTo(w * 0.14f, h * 0.74f)
+                    lineTo(cx, h * 0.92f)
+                    lineTo(w * 0.86f, h * 0.74f)
+                }
+                drawPath(path = topDiamond, color = tint, style = stroke)
+                drawPath(path = midChev, color = tint, style = stroke)
+                drawPath(path = botChev, color = tint, style = stroke)
+            }
+
+            AppDestination.CAPTURE -> {
+                val r = w * 0.40f
+                drawCircle(color = tint, radius = r, center = Offset(cx, cy), style = stroke)
+                val arm = r * 0.52f
+                drawLine(color = tint, start = Offset(cx - arm, cy), end = Offset(cx + arm, cy), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(color = tint, start = Offset(cx, cy - arm), end = Offset(cx, cy + arm), strokeWidth = 1.8.dp.toPx(), cap = StrokeCap.Round)
             }
         }
     }

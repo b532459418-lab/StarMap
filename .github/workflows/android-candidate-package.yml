@@ -158,12 +158,18 @@ jobs:
           has_bridge_so = "lib/arm64-v8a/libstarmap_bridge.so" in apk_entries
           has_jna_dispatch = "lib/arm64-v8a/libjnidispatch.so" in apk_entries
           has_map_host = "assets/starmap-map-host.html" in apk_entries
+          has_maplibre = "assets/vendor/maplibre-gl.js" in apk_entries
+          has_world_land = "assets/vendor/world-countries-110m.js" in apk_entries
           if not has_bridge_so:
               errors.append("Missing lib/arm64-v8a/libstarmap_bridge.so in APK")
           if not has_jna_dispatch:
               errors.append("Missing lib/arm64-v8a/libjnidispatch.so in APK")
           if not has_map_host:
               errors.append("Missing assets/starmap-map-host.html in APK")
+          if not has_maplibre:
+              errors.append("Missing assets/vendor/maplibre-gl.js in APK")
+          if not has_world_land:
+              errors.append("Missing assets/vendor/world-countries-110m.js in APK")
 
           # 2. Verify ELF header architecture is AArch64 (readelf -h)
           readelf_out = run_cmd(["readelf", "-h", so_path])

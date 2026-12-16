@@ -74,7 +74,28 @@ class OfflineCaptureController(
     val sessionHandle: Long,
 ) : AutoCloseable {
 
+    private data class TrackedLayerRef(
+        val refId: String,
+        val layerId: String,
+        val presetId: String,
+        val visible: Boolean = true,
+        val labelFieldOverride: String? = null,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("refId", refId)
+            put("layerId", layerId)
+            put("presetId", presetId)
+            put("visible", visible)
+            if (!labelFieldOverride.isNullOrBlank()) {
+                put("labelFieldOverride", labelFieldOverride)
+            }
+        }
+    }
+
     private var activeMapId: String = DEFAULT_MAP_ID
+    private var activeMapThemeId: String = DEFAULT_THEME_ID
+    private var activeMapRevision: Long = 0L
+    private val trackedLayerRefs = LinkedHashMap<String, TrackedLayerRef>()
     private val frameGeneration = AtomicLong(0L)
 
     fun runtimeAudit(): SqliteRuntimeAudit? = bridge.runtimeAudit(sessionHandle)
@@ -176,38 +197,145 @@ class OfflineCaptureController(
         require(mapId.isNotBlank()) { "mapId must not be blank" }
         require(layerId.isNotBlank()) { "layerId must not be blank" }
 
-        val layerRefs = JSONArray().apply {
-            put(
-                JSONObject().apply {
-                    put("refId", "lref-primary")
-                    put("layerId", layerId)
-                    put("presetId", "pin.architectural.minimal")
-                    put("visible", true)
-                },
+        activeMapId = mapId
+        activeMapThemeId = themeId
+
+        val existingCustomRefs = trackedLayerRefs.values.filter {
+            it.layerId != layerId && it.layerId != DEFAULT_OBSERVATION_LAYER_ID
+        }
+        trackedLayerRefs.clear()
+        trackedLayerRefs[layerId] = TrackedLayerRef(
+            refId = "lref-primary",
+            layerId = layerId,
+            presetId = "pin.architectural.minimal",
+            visible = true,
+        )
+        if (includeObservationLayer && layerId != DEFAULT_OBSERVATION_LAYER_ID) {
+            trackedLayerRefs[DEFAULT_OBSERVATION_LAYER_ID] = TrackedLayerRef(
+                refId = "lref-observations",
+                layerId = DEFAULT_OBSERVATION_LAYER_ID,
+                presetId = "pin.reading.warm",
+                visible = true,
+                labelFieldOverride = "f_note",
             )
-            if (includeObservationLayer && layerId != DEFAULT_OBSERVATION_LAYER_ID) {
-                put(
-                    JSONObject().apply {
-                        put("refId", "lref-observations")
-                        put("layerId", DEFAULT_OBSERVATION_LAYER_ID)
-                        put("presetId", "pin.reading.warm")
-                        put("visible", true)
-                        put("labelFieldOverride", "f_note")
-                    },
-                )
-            }
+        }
+        existingCustomRefs.forEach { ref ->
+            trackedLayerRefs[ref.layerId] = ref
         }
 
+        return upsertActiveMapDocument()
+    }
+
+    /**
+     * Creates a new custom free layer backed by Format v5 SQLite with `direct_or_binding`
+     * spatial mapping (`f_point`, `allowUnplaced = true`) and standard fields
+     * (`f_title`, `f_material`, `f_year`, `f_status`, `f_point`), attaches its [MapLayerRef]
+     * to the active [MapDocument], and returns the created `layerId`.
+     */
+    fun createFreeLayer(
+        layerId: String,
+        displayName: String,
+        templateKey: String = "architecture",
+    ): String {
+        val normalizedLayerId = layerId.trim()
+        val normalizedName = displayName.trim()
+        require(normalizedLayerId.isNotBlank()) { "layerId must not be blank" }
+        require(normalizedName.isNotBlank()) { "displayName must not be blank" }
+
+        val layerJson = JSONObject().apply {
+            put("layerId", normalizedLayerId)
+            put("name", JSONObject().put("zh-Hans", normalizedName).put("en", normalizedName))
+            put("definitionRevision", 1)
+            put(
+                "spatialMapping",
+                JSONObject().apply {
+                    put("mode", "direct_or_binding")
+                    put("primaryGeometryField", "f_point")
+                    put("fallbackRelation", JSONObject.NULL)
+                    put("allowUnplaced", true)
+                },
+            )
+            put(
+                "fields",
+                JSONArray()
+                    .put(standardFieldDef("f_title", "名称", "Title", "text", required = true))
+                    .put(standardFieldDef("f_material", "立面材料", "Facade Material", "single_select", required = false))
+                    .put(standardFieldDef("f_year", "建成年份", "Built Year", "number", required = false))
+                    .put(standardFieldDef("f_status", "状态", "Status", "single_select", required = false))
+                    .put(standardFieldDef("f_point", "主位置", "Location", "point", required = false)),
+            )
+        }
+
+        bridge.createLayer(sessionHandle, layerJson)
+
+        val presetId = presetForTemplate(templateKey)
+        val refId = buildUniqueRefId(normalizedLayerId)
+        trackedLayerRefs[normalizedLayerId] = TrackedLayerRef(
+            refId = refId,
+            layerId = normalizedLayerId,
+            presetId = presetId,
+            visible = true,
+        )
+        upsertActiveMapDocument()
+        return normalizedLayerId
+    }
+
+    private fun upsertActiveMapDocument(): JSONObject {
+        activeMapRevision += 1L
+        val layerRefsJson = JSONArray().apply {
+            trackedLayerRefs.values.forEach { put(it.toJson()) }
+        }
         val mapDoc = JSONObject().apply {
-            put("mapId", mapId)
+            put("mapId", activeMapId)
             put("title", "StarMap Community Map")
-            put("revision", 1)
-            put("themeId", themeId)
-            put("layerRefs", layerRefs)
+            put("revision", activeMapRevision)
+            put("themeId", activeMapThemeId)
+            put("layerRefs", layerRefsJson)
             put("blocks", JSONArray())
         }
-        activeMapId = mapId
         return bridge.createMapDocument(sessionHandle, mapDoc)
+    }
+
+    private fun buildUniqueRefId(layerId: String): String {
+        val sanitized = layerId
+            .lowercase()
+            .replace(Regex("[^a-z0-9]+"), "-")
+            .trim('-')
+            .ifBlank { "custom" }
+        val base = "lref-$sanitized"
+        val existingRefIds = trackedLayerRefs.values
+            .filter { it.layerId != layerId }
+            .map { it.refId }
+            .toSet()
+        if (base !in existingRefIds) {
+            return base
+        }
+        var suffix = 2
+        while ("$base-$suffix" in existingRefIds) {
+            suffix++
+        }
+        return "$base-$suffix"
+    }
+
+    private fun presetForTemplate(templateKey: String): String = when (templateKey.trim().lowercase()) {
+        "architecture" -> "pin.architectural.minimal"
+        "reading", "reading_space", "travel" -> "pin.reading.warm"
+        "cinema", "film" -> "pin.cinema.slate"
+        "birding", "nature", "wildlife" -> "pin.birding.amber"
+        else -> "pin.default.neutral"
+    }
+
+    private fun standardFieldDef(
+        key: String,
+        zhLabel: String,
+        enLabel: String,
+        type: String,
+        required: Boolean,
+    ): JSONObject = JSONObject().apply {
+        put("key", key)
+        put("label", JSONObject().put("zh-Hans", zhLabel).put("en", enLabel))
+        put("type", type)
+        put("required", required)
     }
 
     /**
