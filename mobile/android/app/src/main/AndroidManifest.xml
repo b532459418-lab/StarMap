@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+        StarMap Android MOB1 Privacy & Offline Permission Posture:
+        - NO ACCESS_BACKGROUND_LOCATION permission (never requested or required).
+        - NO READ_EXTERNAL_STORAGE / READ_MEDIA_IMAGES permission: photos are attached through
+          Android Photo Picker (ActivityResultContracts.PickVisualMedia), passing only controlled
+          content:// handles across starmap_bridge (§4.1).
+        - Foreground coarse/fine location is strictly optional: denying location never blocks
+          offline observation saving (entries inherit linked building position or save unplaced).
+    -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <uses-feature
+        android:name="android.hardware.location.gps"
+        android:required="false" />
+
+    <application
+        android:allowBackup="false"
+        android:label="StarMap Community"
+        android:supportsRtl="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>
