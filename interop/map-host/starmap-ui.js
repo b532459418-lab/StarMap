@@ -1,0 +1,1880 @@
+/* ==========================================================================
+   StarMap 2026 — Spatial Hobby & Social Atlas Interactive Runtime
+   Supports Windows WebView2, Android WebView, and Standalone Preview
+   ========================================================================== */
+(function () {
+  "use strict";
+
+  var STORAGE_THEME_KEY = "starmap_2026_theme";
+  var STORAGE_NOTES_KEY = "starmap_2026_notes_v1";
+
+  var BASEMAP_SOURCES = {
+    satellite: {
+      label: "卫星",
+      tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+      overlay: ["https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"],
+      attribution: "© Esri · Maxar · Earthstar Geographics"
+    },
+    dark: {
+      label: "暗夜",
+      tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"],
+      overlay: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}"],
+      attribution: "© Esri · HERE · Garmin"
+    },
+    light: {
+      label: "浅色",
+      tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"],
+      overlay: null,
+      attribution: "© Esri · HERE · Garmin"
+    }
+  };
+
+  var LAYER_COLORS = [
+    "#38bdf8", "#f59e0b", "#34d399", "#fb7185", "#a78bfa", "#f97316", "#2dd4bf"
+  ];
+
+  var LAYER_TEMPLATES = [
+    { key: "architecture", icon: "🏛️", title: "建筑观察", desc: "材质、年份与空间光线" },
+    { key: "birding", icon: "🪶", title: "湿地观鸟", desc: "迁徙季、生境与观测点" },
+    { key: "cinema", icon: "🎞️", title: "影视取景", desc: "机位、胶片色调与片单" },
+    { key: "travel", icon: "🧭", title: "城市漫游", desc: "咖啡馆、书店与私藏路线" },
+    { key: "blank", icon: "✦", title: "空白星图", desc: "从零定制你的爱好字段" }
+  ];
+
+  /* Curated offline-first starter packs for Discovery Plaza (MIT Core local cloneable) */
+  var PLAZA_PACKS = [
+    {
+      id: "pack-east-asia-arch",
+      category: "建筑巡礼",
+      featured: true,
+      templateKey: "architecture",
+      title: "东亚清水混凝土与木构巡礼",
+      subtitle: "从东京湾岸图书馆到京都山林礼堂，收录 5 座极具光影张力的现当代建筑地标，附最佳拍摄时段与材质手记。",
+      creator: "林栖 · 建筑摄影师",
+      avatar: "林",
+      avatarBg: "linear-gradient(135deg,#0284c7,#6366f1)",
+      saves: "2.4k 收藏",
+      artKey: "concrete",
+      pins: [
+        { title: "直岛地中美术馆", material: "concrete", year: 2004, status: "visited", lat: 34.4519, lon: 133.9854, city: "香川 · 日本", note: "安藤忠雄把建筑沉入濑户内海山丘，自然天光随云层变化在莫奈睡莲室缓缓流动。" },
+        { title: "轻井泽石之教堂", material: "stone", year: 1988, status: "revisit", lat: 36.3612, lon: 138.5877, city: "长野 · 日本", note: "石与玻璃交替拱券，清晨十点阳光斜切进苔藓水渠，静谧得像森林呼吸。" },
+        { title: "宁波历史博物馆", material: "brick", year: 2008, status: "visited", lat: 29.8184, lon: 121.5471, city: "宁波 · 中国", note: "王澍用百万片旧瓦片筑起瓦爿墙，在阴雨天呈现出深沉而有温度的肌理。" },
+        { title: "台南美术馆二馆", material: "steel", year: 2019, status: "queued", lat: 22.9902, lon: 120.2010, city: "台南 · 中国", note: "纯白碎形五角遮阳屋顶把热带午后日光过滤成凤凰花树影，层次惊艳。" }
+      ]
+    },
+    {
+      id: "pack-wetland-birds",
+      category: "湿地观鸟",
+      templateKey: "birding",
+      title: "东亚-澳大利西亚候鸟驿站",
+      subtitle: "春秋迁徙季必蹲的 4 处海岸与内陆湿地观鸟塔，包含涉禽潮汐窗口与长焦隐藏机位。",
+      creator: "白鹭洲 · 生态记录者",
+      avatar: "鹭",
+      avatarBg: "linear-gradient(135deg,#059669,#14b8a6)",
+      saves: "1.8k 收藏",
+      artKey: "wetland",
+      pins: [
+        { title: "崇明东滩观鸟栈道", material: "wetland", year: 2025, status: "visited", lat: 31.5018, lon: 121.9642, city: "上海 · 中国", note: "涨潮前两小时大批黑腹滨鹬贴水面掠过芦苇荡，日出逆光金边极美。" },
+        { title: "鄱阳湖吴城大湖池", material: "wetland", year: 2025, status: "revisit", lat: 29.1886, lon: 116.0135, city: "江西 · 中国", note: "深冬白鹤成群起落，清晨湖面轻雾缭绕，建议携带 400mm 以上定焦。" },
+        { title: "香港米埔自然保护区", material: "mangrove", year: 2024, status: "queued", lat: 22.4955, lon: 114.0394, city: "香港 · 中国", note: "黑脸琵鹭经典越冬地，木制观鸟屋视野极佳且不惊扰水鸟。" }
+      ]
+    },
+    {
+      id: "pack-city-coffee",
+      category: "咖啡漫游",
+      templateKey: "travel",
+      title: "全球独立烘豆与蓝调时刻咖啡馆",
+      subtitle: "避开连锁与网红滤镜，挑选拥有绝佳手冲豆单、自然采光与安静窗景的社区咖啡空间。",
+      creator: "Kiko · 城市漫游者",
+      avatar: "K",
+      avatarBg: "linear-gradient(135deg,#d97706,#ea580c)",
+      saves: "3.1k 收藏",
+      artKey: "cafe",
+      pins: [
+        { title: "Koffee Mameya 表参道", material: "roastery", year: 2025, status: "visited", lat: 35.6672, lon: 139.7112, city: "东京 · 日本", note: "木质格栅极简吧台，咖啡师会像调香师一样根据风味偏好一对一推荐浅烘豆。" },
+        { title: "La Cabra 哥本哈根老店", material: "bakery", year: 2024, status: "revisit", lat: 55.6805, lon: 12.5784, city: "哥本哈根 · 丹麦", note: "豆蔻面包配水洗肯尼亚手冲，午后斜阳洒在北欧旧木桌上。" },
+        { title: "永康路转角手冲窗口", material: "roastery", year: 2026, status: "visited", lat: 31.2094, lon: 121.4547, city: "上海 · 中国", note: "梧桐树影下的街角窗口，拿一杯冰美式沿着老洋房慢走半小时最舒服。" }
+      ]
+    },
+    {
+      id: "pack-cinema-pilgrimage",
+      category: "电影取景地",
+      templateKey: "cinema",
+      title: "华语与日系电影胶片取景地图",
+      subtitle: "走进银幕里的天桥、渡轮与深夜电车站，重走《花样年华》《重庆森林》与《海街日记》的真实坐标。",
+      creator: "阿帧 · 迷影胶片控",
+      avatar: "帧",
+      avatarBg: "linear-gradient(135deg,#7c3aed,#ec4899)",
+      saves: "4.2k 收藏",
+      artKey: "cinema",
+      pins: [
+        { title: "镰仓高校前平交道口", material: "35mm", year: 2024, status: "visited", lat: 35.3067, lon: 139.5005, city: "镰仓 · 日本", note: "避开正午人潮，清晨六点半的江之电伴着湘南海岸反光，像一帧干净的动漫。" },
+        { title: "香港中环半山扶梯", material: "neon", year: 2025, status: "revisit", lat: 22.2827, lon: 114.1549, city: "香港 · 中国", note: "雨夜霓虹反射在潮湿阶梯上，耳边仿佛响起王菲翻唱的 Dreams。" },
+        { title: "九份竖崎路石阶夜灯", material: "noir", year: 2023, status: "queued", lat: 25.1089, lon: 121.8452, city: "新北 · 中国", note: "傍晚海雾升起时红灯笼依次亮起，山城与太平洋在同一画框交汇。" }
+      ]
+    },
+    {
+      id: "pack-alpine-huts",
+      category: "秘境徒步",
+      templateKey: "travel",
+      title: "阿尔卑斯与雪山木屋观星点",
+      subtitle: "低光害、高海拔的徒步木屋与湖畔露营坐标，适合拍摄夏季银河与晨曦日照金山。",
+      creator: "北辰 · 星空徒步者",
+      avatar: "辰",
+      avatarBg: "linear-gradient(135deg,#0ea5e9,#1d4ed8)",
+      saves: "1.5k 收藏",
+      artKey: "alpine",
+      pins: [
+        { title: "采尔马特利菲尔湖倒影", material: "alpine", year: 2025, status: "visited", lat: 45.9830, lon: 7.7623, city: "瓦莱州 · 瑞士", note: "清晨无风时的镜面湖水完整倒映马特洪峰金顶，午夜可见清晰银心。" },
+        { title: "多洛米蒂刀锋山脊", material: "ridge", year: 2024, status: "queued", lat: 46.6001, lon: 11.7260, city: "南蒂罗尔 · 意大利", note: "斜插云端的白云岩锯齿峰，黄昏时分整个山谷被染成玫瑰金色。" }
+      ]
+    }
+  ];
+
+  /* Rich editorial enrichment for known seed titles so native DB records look vibrant */
+  var STORY_ENRICHMENT = {
+    "河湾图书馆": {
+      city: "东京 · 日本",
+      artKey: "concrete",
+      note: "临水悬挑的清水混凝土阅读大厅，黄昏时河面波光折射到二层通高书架上，极适合安静读完一本书。"
+    },
+    "木屋展亭": {
+      city: "苏黎世 · 瑞士",
+      artKey: "timber",
+      note: "全榫卯原木结构轻盈落在湖岸草坡，午后阳光穿过木格栅投下细密几何影，散发淡淡雪松木香。"
+    },
+    "北岸旧仓": {
+      city: "待定 · 工业遗产",
+      artKey: "brick",
+      note: "1954 年红砖锯齿天窗货仓，保留完整铸铁立柱与码头吊轨，待现场踏勘后补充精确坐标。"
+    }
+  };
+
+  /* Standalone preview dataset (used when opened outside native host for design verification) */
+  var STANDALONE_LAYERS = [
+    { layerId: "custom:architecture", displayName: "建筑观察", color: "#38bdf8" },
+    { layerId: "custom:coffee_walk", displayName: "城市咖啡漫游", color: "#f59e0b" },
+    { layerId: "custom:wetland_birds", displayName: "湿地观鸟手账", color: "#34d399" }
+  ];
+
+  var STANDALONE_RECORDS = {
+    "custom:architecture": [
+      { entryId: "rec-arch-1", layerId: "custom:architecture", title: "河湾图书馆", material: "concrete", year: 2018, status: "revisit", lat: 35.6812, lon: 139.7671, city: "东京 · 日本", artKey: "concrete", note: "临水悬挑的清水混凝土阅读大厅，黄昏时河面波光折射到二层通高书架上，极适合安静读完一本书。" },
+      { entryId: "rec-arch-2", layerId: "custom:architecture", title: "木屋展亭", material: "timber", year: 2021, status: "visited", lat: 47.3769, lon: 8.5417, city: "苏黎世 · 瑞士", artKey: "timber", note: "全榫卯原木结构轻盈落在湖岸草坡，午后阳光穿过木格栅投下细密几何影，散发淡淡雪松木香。" },
+      { entryId: "rec-arch-3", layerId: "custom:architecture", title: "滨江美术馆", material: "steel", year: 2023, status: "visited", lat: 31.1862, lon: 121.4648, city: "上海 · 中国", artKey: "gallery", note: "西岸工业煤斗与极简玻璃幕墙对话，傍晚江风和落日余晖让露台成为绝佳打卡机位。" },
+      { entryId: "rec-arch-4", layerId: "custom:architecture", title: "京都山林光影堂", material: "stone", year: 2020, status: "visited", lat: 35.0116, lon: 135.7681, city: "京都 · 日本", artKey: "alpine", note: "隐于北山杉林间的石砌静思空间，雨天屋檐水帘像天然幕布，氛围感拉满。" },
+      { entryId: "rec-arch-5", layerId: "custom:architecture", title: "港湾歌剧穹顶", material: "shell", year: 2024, status: "queued", lat: 22.3019, lon: 114.1560, city: "香港 · 中国", artKey: "cinema", note: "海滨流线曲面屋顶，夜晚维港灯火倒映在金属曲面，已列入今年秋日必去清单。" },
+      { entryId: "rec-arch-6", layerId: "custom:architecture", title: "北岸旧仓", material: "brick", year: 1954, status: "queued", lat: null, lon: null, city: "待定位 · 工业遗产", artKey: "brick", note: "1954 年红砖锯齿天窗货仓，保留完整铸铁立柱与码头吊轨，待点图落点。" }
+    ],
+    "custom:coffee_walk": [
+      { entryId: "rec-cof-1", layerId: "custom:coffee_walk", title: "代官山蓝调烘豆所", material: "roastery", year: 2025, status: "visited", lat: 35.6489, lon: 139.7031, city: "东京 · 日本", artKey: "cafe", note: "浅烘埃塞俄比亚瑰夏带着清澈柑橘与茉莉香，窗边刚好能看街角银杏。" },
+      { entryId: "rec-cof-2", layerId: "custom:coffee_walk", title: "武康路老洋房手冲", material: "roastery", year: 2026, status: "revisit", lat: 31.2063, lon: 121.4382, city: "上海 · 中国", artKey: "cafe", note: "红砖拱门里的小院子，周末九点前人最少，澳白奶泡绵密如丝。" },
+      { entryId: "rec-cof-3", layerId: "custom:coffee_walk", title: "哥本哈根港湾烘焙馆", material: "bakery", year: 2024, status: "queued", lat: 55.6798, lon: 12.5914, city: "哥本哈根 · 丹麦", artKey: "timber", note: "现烤肉桂卷搭配北欧极浅烘手冲，木栈道旁吹着海风发呆。" }
+    ],
+    "custom:wetland_birds": [
+      { entryId: "rec-bird-1", layerId: "custom:wetland_birds", title: "东滩日出观鸟塔", material: "wetland", year: 2025, status: "visited", lat: 31.5018, lon: 121.9642, city: "上海 · 中国", artKey: "wetland", note: "清晨五点半守到黑脸琵鹭与反嘴鹬同框，金色潮汐线美到失语。" },
+      { entryId: "rec-bird-2", layerId: "custom:wetland_birds", title: "西溪秋芦飞雪水道", material: "wetland", year: 2025, status: "visited", lat: 30.2681, lon: 120.0628, city: "杭州 · 中国", artKey: "wetland", note: "摇橹船缓缓滑过芦苇深处，翠鸟停在枯枝上等待水面涟漪。" }
+    ]
+  };
+
+  var localNotes = loadLocalNotes();
+  var isNativeHost = Boolean(
+    (window.chrome && window.chrome.webview) ||
+    (window.StarMapAndroidBridge && typeof window.StarMapAndroidBridge.postMessage === "function")
+  );
+
+  var appState = {
+    theme: loadSavedTheme(),
+    view: "map",
+    projection: "globe3d",
+    basemap: "satellite",
+    railOpen: true,
+    filter: "all",
+    search: "",
+    plazaCategory: "全部精选",
+    pickLocationMode: false,
+    editDrawerOpen: false,
+    selectedTemplateKey: "architecture",
+    nativeHydrated: false,
+    runtimeLabel: "本地离线",
+    runtimeTooltip: "Format v5 SQLite 离线存储引擎已就绪",
+    layers: cloneDeep(STANDALONE_LAYERS),
+    activeLayerId: "custom:architecture",
+    recordsByLayer: cloneDeep(STANDALONE_RECORDS),
+    selectedEntryId: null,
+    detailOpen: false,
+    mapReady: false,
+    hasAutoFitted: false,
+    undoStack: []
+  };
+
+  var map = null;
+  var markersById = Object.create(null);
+  var activeMarkerEl = null;
+  var toastTimer = null;
+  var viewportTimer = null;
+  var svgUidCounter = 0;
+
+  /* ========================================================================
+     Bespoke Atmospheric Editorial SVG Artworks (100% Offline, Retina Crisp)
+     ======================================================================== */
+  function pickArtKey(record) {
+    if (record.artKey) return record.artKey;
+    var enriched = STORY_ENRICHMENT[record.title];
+    if (enriched && enriched.artKey) return enriched.artKey;
+    var text = ((record.material || "") + " " + (record.title || "") + " " + (record.layerId || "")).toLowerCase();
+    if (text.indexOf("timber") >= 0 || text.indexOf("木") >= 0) return "timber";
+    if (text.indexOf("brick") >= 0 || text.indexOf("砖") >= 0 || text.indexOf("仓") >= 0) return "brick";
+    if (text.indexOf("bird") >= 0 || text.indexOf("wetland") >= 0 || text.indexOf("湿地") >= 0 || text.indexOf("鸟") >= 0 || text.indexOf("芦") >= 0) return "wetland";
+    if (text.indexOf("cafe") >= 0 || text.indexOf("roast") >= 0 || text.indexOf("coffee") >= 0 || text.indexOf("咖啡") >= 0 || text.indexOf("烘") >= 0) return "cafe";
+    if (text.indexOf("cinema") >= 0 || text.indexOf("neon") >= 0 || text.indexOf("35mm") >= 0 || text.indexOf("影") >= 0 || text.indexOf("歌剧") >= 0) return "cinema";
+    if (text.indexOf("alpine") >= 0 || text.indexOf("stone") >= 0 || text.indexOf("雪") >= 0 || text.indexOf("山") >= 0) return "alpine";
+    if (text.indexOf("steel") >= 0 || text.indexOf("馆") >= 0) return "gallery";
+    return "concrete";
+  }
+
+  function renderCoverSvg(artKey) {
+    var uid = "smu" + (++svgUidCounter);
+    switch (artKey) {
+      case "timber":
+        return (
+          '<svg viewBox="0 0 400 240" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' +
+          '<defs>' +
+            '<linearGradient id="' + uid + 's" x1="0" y1="0" x2="0.8" y2="1"><stop offset="0%" stop-color="#0f2342"/><stop offset="48%" stop-color="#365578"/><stop offset="82%" stop-color="#c98456"/><stop offset="100%" stop-color="#f2b880"/></linearGradient>' +
+            '<radialGradient id="' + uid + 'g" cx="76%" cy="28%" r="42%"><stop offset="0%" stop-color="#fef3c7" stop-opacity="0.85"/><stop offset="45%" stop-color="#f59e0b" stop-opacity="0.25"/><stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/></radialGradient>' +
+            '<linearGradient id="' + uid + 'w" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#172c47"/><stop offset="100%" stop-color="#071120"/></linearGradient>' +
+          '</defs>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 's)"/>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 'g)"/>' +
+          '<path d="M0 148 Q70 96 146 132 T296 92 L400 142 L400 170 L0 170 Z" fill="#182b44" opacity="0.62"/>' +
+          '<path d="M0 162 L78 124 L164 152 L262 110 L400 156 L400 176 L0 176 Z" fill="#101f33" opacity="0.82"/>' +
+          '<rect x="0" y="168" width="400" height="72" fill="url(#' + uid + 'w)"/>' +
+          '<polygon points="82,168 198,100 318,168" fill="#3a2112"/>' +
+          '<polygon points="96,168 198,108 304,168" fill="#a86838"/>' +
+          '<polygon points="104,168 198,113 296,168" fill="#1f120b"/>' +
+          '<g fill="#fcd34d"><rect x="134" y="142" width="28" height="24" opacity="0.88"/><rect x="168" y="142" width="28" height="24" opacity="0.95"/><rect x="202" y="142" width="28" height="24" opacity="0.9"/><rect x="236" y="142" width="28" height="24" opacity="0.82"/></g>' +
+          '<g stroke="#29160b" stroke-width="2"><line x1="148" y1="142" x2="148" y2="166"/><line x1="182" y1="142" x2="182" y2="166"/><line x1="216" y1="142" x2="216" y2="166"/><line x1="250" y1="142" x2="250" y2="166"/></g>' +
+          '<g stroke="#fde68a" stroke-linecap="round"><line x1="126" y1="180" x2="274" y2="180" stroke-opacity="0.45" stroke-width="2.2"/><line x1="144" y1="194" x2="254" y2="194" stroke-opacity="0.28" stroke-width="1.8"/><line x1="168" y1="208" x2="232" y2="208" stroke-opacity="0.18" stroke-width="1.5"/></g>' +
+          '</svg>'
+        );
+      case "brick":
+        return (
+          '<svg viewBox="0 0 400 240" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' +
+          '<defs>' +
+            '<linearGradient id="' + uid + 's" x1="0" y1="0" x2="0.2" y2="1"><stop offset="0%" stop-color="#171326"/><stop offset="52%" stop-color="#4e2a3e"/><stop offset="100%" stop-color="#c96f49"/></linearGradient>' +
+            '<radialGradient id="' + uid + 'g" cx="24%" cy="30%" r="44%"><stop offset="0%" stop-color="#fed7aa" stop-opacity="0.72"/><stop offset="100%" stop-color="#fb923c" stop-opacity="0"/></radialGradient>' +
+            '<linearGradient id="' + uid + 'b" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#7c3329"/><stop offset="100%" stop-color="#3b1615"/></linearGradient>' +
+          '</defs>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 's)"/>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 'g)"/>' +
+          '<path d="M28 240 V116 L96 80 V116 L164 80 V116 L232 80 V116 L300 80 V116 L368 80 V240 Z" fill="url(#' + uid + 'b)"/>' +
+          '<path d="M96 80 V116 L112 116 L96 80 Z M164 80 V116 L180 116 L164 80 Z M232 80 V116 L248 116 L232 80 Z M300 80 V116 L316 116 L300 80 Z" fill="#fef3c7" opacity="0.22"/>' +
+          '<g fill="#fde68a" opacity="0.88"><rect x="54" y="138" width="28" height="46" rx="14"/><rect x="114" y="138" width="28" height="46" rx="14"/><rect x="174" y="138" width="28" height="46" rx="14"/><rect x="234" y="138" width="28" height="46" rx="14"/><rect x="294" y="138" width="28" height="46" rx="14"/></g>' +
+          '<g stroke="#451a14" stroke-width="1.5"><line x1="68" y1="138" x2="68" y2="184"/><line x1="128" y1="138" x2="128" y2="184"/><line x1="188" y1="138" x2="188" y2="184"/><line x1="248" y1="138" x2="248" y2="184"/><line x1="308" y1="138" x2="308" y2="184"/></g>' +
+          '<rect x="0" y="198" width="400" height="42" fill="#140d18" opacity="0.9"/>' +
+          '<path d="M46 212 H334 M88 224 H292" stroke="#fdba74" stroke-opacity="0.25" stroke-width="1.5" stroke-linecap="round"/>' +
+          '</svg>'
+        );
+      case "wetland":
+        return (
+          '<svg viewBox="0 0 400 240" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' +
+          '<defs>' +
+            '<linearGradient id="' + uid + 's" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#07222c"/><stop offset="46%" stop-color="#165a62"/><stop offset="74%" stop-color="#e9a968"/><stop offset="100%" stop-color="#091d27"/></linearGradient>' +
+            '<radialGradient id="' + uid + 'g" cx="59%" cy="49%" r="36%"><stop offset="0%" stop-color="#fffbeb" stop-opacity="0.95"/><stop offset="40%" stop-color="#fcd34d" stop-opacity="0.45"/><stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/></radialGradient>' +
+          '</defs>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 's)"/>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 'g)"/>' +
+          '<circle cx="236" cy="118" r="30" fill="#fef9c3" opacity="0.92"/>' +
+          '<rect x="0" y="148" width="400" height="92" fill="#071b24" opacity="0.78"/>' +
+          '<ellipse cx="236" cy="166" rx="92" ry="9" fill="#fde68a" opacity="0.42"/>' +
+          '<ellipse cx="236" cy="186" rx="54" ry="5" fill="#fcd34d" opacity="0.26"/>' +
+          '<path d="M112 78 q12 -11 24 0 q12 -11 24 0 M158 58 q8 -8 16 0 q8 -8 16 0 M84 96 q7 -6 14 0 q7 -6 14 0" stroke="#082026" stroke-width="2.1" fill="none" stroke-linecap="round"/>' +
+          '<g stroke="#041319" stroke-width="2.6" stroke-linecap="round" fill="none"><path d="M28 240 Q36 174 22 126"/><path d="M46 240 Q58 180 54 118"/><path d="M68 240 Q72 192 86 148"/><path d="M332 240 Q324 184 344 128"/><path d="M356 240 Q348 176 368 138"/><path d="M376 240 Q372 192 388 154"/></g>' +
+          '</svg>'
+        );
+      case "cafe":
+        return (
+          '<svg viewBox="0 0 400 240" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' +
+          '<defs>' +
+            '<linearGradient id="' + uid + 's" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1f120d"/><stop offset="50%" stop-color="#5e2f19"/><stop offset="100%" stop-color="#d4914a"/></linearGradient>' +
+            '<radialGradient id="' + uid + 'g" cx="32%" cy="32%" r="55%"><stop offset="0%" stop-color="#fde68a" stop-opacity="0.48"/><stop offset="100%" stop-color="#92400e" stop-opacity="0"/></radialGradient>' +
+          '</defs>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 's)"/>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 'g)"/>' +
+          '<rect x="34" y="28" width="188" height="154" rx="14" fill="#170d09" stroke="#f59e0b" stroke-opacity="0.22"/>' +
+          '<polygon points="48,172 138,44 206,44 122,172" fill="#fef3c7" opacity="0.14"/>' +
+          '<line x1="128" y1="28" x2="128" y2="182" stroke="#2d1a12" stroke-width="3"/>' +
+          '<line x1="34" y1="106" x2="222" y2="106" stroke="#2d1a12" stroke-width="3"/>' +
+          '<rect x="0" y="180" width="400" height="60" fill="#23140e"/>' +
+          '<ellipse cx="294" cy="184" rx="52" ry="12" fill="#f1f5f9" opacity="0.9"/>' +
+          '<path d="M260 132 h68 v34 c0 16 -15 24 -34 24 s-34 -8 -34 -24 z" fill="#f8fafc"/>' +
+          '<path d="M328 142 c14 0 18 18 0 22" fill="none" stroke="#f8fafc" stroke-width="5" stroke-linecap="round"/>' +
+          '<ellipse cx="294" cy="132" rx="34" ry="8" fill="#78350f"/>' +
+          '<ellipse cx="294" cy="132" rx="20" ry="4" fill="#d97706" opacity="0.55"/>' +
+          '<path d="M280 114 q-6 -12 4 -22 M298 112 q-6 -12 4 -22 M312 116 q-5 -10 3 -18" stroke="#fef3c7" stroke-width="2" fill="none" stroke-linecap="round" opacity="0.68"/>' +
+          '</svg>'
+        );
+      case "cinema":
+        return (
+          '<svg viewBox="0 0 400 240" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' +
+          '<defs>' +
+            '<linearGradient id="' + uid + 's" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#090c1e"/><stop offset="50%" stop-color="#2a1345"/><stop offset="100%" stop-color="#9d174d"/></linearGradient>' +
+            '<radialGradient id="' + uid + 'g" cx="72%" cy="36%" r="42%"><stop offset="0%" stop-color="#f43f5e" stop-opacity="0.52"/><stop offset="100%" stop-color="#f43f5e" stop-opacity="0"/></radialGradient>' +
+            '<radialGradient id="' + uid + 'c" cx="24%" cy="56%" r="36%"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.42"/><stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/></radialGradient>' +
+          '</defs>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 's)"/>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 'g)"/>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 'c)"/>' +
+          '<path d="M36 188 Q128 96 206 116 T372 178 L372 204 L36 204 Z" fill="#141834" stroke="#f472b6" stroke-opacity="0.42" stroke-width="1.5"/>' +
+          '<path d="M72 188 Q168 118 248 134 T364 188" fill="none" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1.4"/>' +
+          '<g fill="#fde68a" opacity="0.85"><circle cx="118" cy="166" r="2.2"/><circle cx="152" cy="158" r="2.2"/><circle cx="188" cy="154" r="2.2"/><circle cx="226" cy="158" r="2.2"/><circle cx="264" cy="164" r="2.2"/></g>' +
+          '<rect x="0" y="196" width="400" height="44" fill="#070a18" opacity="0.92"/>' +
+          '<path d="M68 210 H194 M218 216 H328 M112 226 H268" stroke="#f472b6" stroke-width="2.2" stroke-opacity="0.45" stroke-linecap="round"/>' +
+          '</svg>'
+        );
+      case "alpine":
+        return (
+          '<svg viewBox="0 0 400 240" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' +
+          '<defs>' +
+            '<linearGradient id="' + uid + 's" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#051126"/><stop offset="56%" stop-color="#173e69"/><stop offset="100%" stop-color="#60a5fa"/></linearGradient>' +
+            '<radialGradient id="' + uid + 'g" cx="72%" cy="22%" r="44%"><stop offset="0%" stop-color="#bae6fd" stop-opacity="0.42"/><stop offset="100%" stop-color="#0284c7" stop-opacity="0"/></radialGradient>' +
+          '</defs>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 's)"/>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 'g)"/>' +
+          '<g fill="#ffffff" opacity="0.85"><circle cx="66" cy="44" r="1.4"/><circle cx="122" cy="28" r="1.2"/><circle cx="198" cy="48" r="1.5"/><circle cx="264" cy="30" r="1.8"/><circle cx="338" cy="52" r="1.3"/><circle cx="94" cy="72" r="1"/></g>' +
+          '<path d="M0 192 L106 84 L182 146 L278 52 L400 184 L400 240 L0 240 Z" fill="#0d2240"/>' +
+          '<path d="M278 52 L318 108 L290 96 L268 112 L248 94 Z" fill="#e0f2fe" opacity="0.92"/>' +
+          '<path d="M106 84 L136 118 L112 108 L88 122 Z" fill="#bae6fd" opacity="0.84"/>' +
+          '<rect x="0" y="182" width="400" height="58" fill="#061224" opacity="0.86"/>' +
+          '<path d="M106 232 L182 192 L278 234" stroke="#7dd3fc" stroke-opacity="0.34" stroke-width="1.8" fill="none"/>' +
+          '</svg>'
+        );
+      case "gallery":
+        return (
+          '<svg viewBox="0 0 400 240" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' +
+          '<defs>' +
+            '<linearGradient id="' + uid + 's" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0b1529"/><stop offset="52%" stop-color="#1f3b5c"/><stop offset="100%" stop-color="#d97746"/></linearGradient>' +
+            '<radialGradient id="' + uid + 'g" cx="80%" cy="28%" r="45%"><stop offset="0%" stop-color="#fed7aa" stop-opacity="0.78"/><stop offset="48%" stop-color="#f97316" stop-opacity="0.25"/><stop offset="100%" stop-color="#f97316" stop-opacity="0"/></radialGradient>' +
+            '<linearGradient id="' + uid + 'm" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#e2e8f0"/><stop offset="100%" stop-color="#94a3b8"/></linearGradient>' +
+          '</defs>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 's)"/>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 'g)"/>' +
+          '<polygon points="24,186 24,96 276,80 276,186" fill="url(#' + uid + 'm)"/>' +
+          '<polygon points="276,80 374,108 374,186 276,186" fill="#475569"/>' +
+          '<rect x="44" y="110" width="212" height="58" fill="#0f172a"/>' +
+          '<polygon points="44,168 122,110 174,110 96,168" fill="#38bdf8" opacity="0.28"/>' +
+          '<polygon points="154,168 228,110 256,110 184,168" fill="#fb923c" opacity="0.28"/>' +
+          '<g stroke="#cbd5e1" stroke-opacity="0.35" stroke-width="1.5"><line x1="96" y1="110" x2="96" y2="168"/><line x1="150" y1="110" x2="150" y2="168"/><line x1="204" y1="110" x2="204" y2="168"/></g>' +
+          '<rect x="0" y="186" width="400" height="54" fill="#091222" opacity="0.92"/>' +
+          '<path d="M52 204 H260 M84 218 H228" stroke="#fdba74" stroke-opacity="0.32" stroke-width="1.8" stroke-linecap="round"/>' +
+          '</svg>'
+        );
+      default: /* concrete / Riverbend architectural twilight */
+        return (
+          '<svg viewBox="0 0 400 240" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' +
+          '<defs>' +
+            '<linearGradient id="' + uid + 's" x1="0" y1="0" x2="0.9" y2="1"><stop offset="0%" stop-color="#071126"/><stop offset="50%" stop-color="#143259"/><stop offset="100%" stop-color="#2b7cb3"/></linearGradient>' +
+            '<radialGradient id="' + uid + 'g" cx="78%" cy="24%" r="44%"><stop offset="0%" stop-color="#bae6fd" stop-opacity="0.52"/><stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/></radialGradient>' +
+            '<linearGradient id="' + uid + 'c" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#dce4ee"/><stop offset="100%" stop-color="#94a3b8"/></linearGradient>' +
+          '</defs>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 's)"/>' +
+          '<rect width="400" height="240" fill="url(#' + uid + 'g)"/>' +
+          '<polygon points="32,174 32,88 264,66 264,174" fill="url(#' + uid + 'c)"/>' +
+          '<polygon points="264,66 356,98 356,174 264,174" fill="#52657d"/>' +
+          '<rect x="52" y="110" width="192" height="40" fill="#0b1526"/>' +
+          '<rect x="58" y="116" width="54" height="28" fill="#fcd34d" opacity="0.88"/>' +
+          '<rect x="120" y="116" width="56" height="28" fill="#7dd3fc" opacity="0.72"/>' +
+          '<rect x="184" y="116" width="54" height="28" fill="#fbbf24" opacity="0.82"/>' +
+          '<g stroke="#64748b" stroke-opacity="0.35" stroke-width="1"><line x1="32" y1="104" x2="264" y2="88"/><line x1="32" y1="158" x2="264" y2="158"/></g>' +
+          '<rect x="0" y="174" width="400" height="66" fill="#050e1e" opacity="0.94"/>' +
+          '<g stroke-linecap="round"><line x1="58" y1="190" x2="244" y2="190" stroke="#fde68a" stroke-opacity="0.38" stroke-width="2"/><line x1="84" y1="204" x2="218" y2="204" stroke="#7dd3fc" stroke-opacity="0.32" stroke-width="1.8"/><line x1="112" y1="218" x2="192" y2="218" stroke="#fde68a" stroke-opacity="0.22" stroke-width="1.5"/></g>' +
+          '</svg>'
+        );
+    }
+  }
+
+  /* ========================================================================
+     Helpers & Persistence
+     ======================================================================== */
+  function hashString(str) {
+    var h = 2166136261;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h | 0;
+  }
+
+  function cloneDeep(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
+  function loadSavedTheme() {
+    try {
+      var saved = window.localStorage.getItem(STORAGE_THEME_KEY);
+      if (saved === "light" || saved === "dark") return saved;
+    } catch (_) {}
+    return "dark";
+  }
+
+  function loadLocalNotes() {
+    try {
+      var raw = window.localStorage.getItem(STORAGE_NOTES_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (_) {}
+    return {};
+  }
+
+  function saveLocalNote(entryId, note) {
+    if (!entryId) return;
+    localNotes[entryId] = note;
+    try {
+      window.localStorage.setItem(STORAGE_NOTES_KEY, JSON.stringify(localNotes));
+    } catch (_) {}
+  }
+
+  function escapeHtml(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function statusMeta(record) {
+    if (!isPlaced(record)) {
+      return { key: "unplaced", label: "待定位", cls: "status-unplaced", color: "#fb7185" };
+    }
+    var st = String(record.status || "").toLowerCase();
+    if (st === "visited" || st === "reviewed") {
+      return { key: "visited", label: "已打卡", cls: "status-visited", color: "#34d399" };
+    }
+    if (st === "revisit") {
+      return { key: "visited", label: "值得二刷", cls: "status-visited", color: "#38bdf8" };
+    }
+    return { key: "wishlist", label: "想去收藏", cls: "status-wishlist", color: "#fbbf24" };
+  }
+
+  function isPlaced(record) {
+    return record && typeof record.lat === "number" && typeof record.lon === "number" &&
+      !isNaN(record.lat) && !isNaN(record.lon);
+  }
+
+  function getActiveRecords() {
+    return appState.recordsByLayer[appState.activeLayerId] || [];
+  }
+
+  function getActiveLayer() {
+    for (var i = 0; i < appState.layers.length; i++) {
+      if (appState.layers[i].layerId === appState.activeLayerId) return appState.layers[i];
+    }
+    return appState.layers[0] || { layerId: appState.activeLayerId, displayName: "我的星图", color: "#38bdf8" };
+  }
+
+  function getRecordById(entryId) {
+    var list = getActiveRecords();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].entryId === entryId) return list[i];
+    }
+    return null;
+  }
+
+  function getRecordNote(record) {
+    if (!record) return "";
+    if (localNotes[record.entryId]) return localNotes[record.entryId];
+    if (record.note) return record.note;
+    if (STORY_ENRICHMENT[record.title] && STORY_ENRICHMENT[record.title].note) {
+      return STORY_ENRICHMENT[record.title].note;
+    }
+    var cityPart = record.city ? record.city + " · " : "";
+    var matPart = record.material ? "标签「" + record.material + "」" : "自由记录";
+    return cityPart + matPart + "。点击「编辑笔记」补充你的现场光影、机位或私藏攻略。";
+  }
+
+  function getRecordCity(record) {
+    if (!record) return "";
+    if (record.city) return record.city;
+    if (STORY_ENRICHMENT[record.title] && STORY_ENRICHMENT[record.title].city) {
+      return STORY_ENRICHMENT[record.title].city;
+    }
+    if (isPlaced(record)) {
+      return record.lat.toFixed(2) + "°N, " + record.lon.toFixed(2) + "°E";
+    }
+    return "尚未定位";
+  }
+
+  function getFilteredRecords() {
+    var list = getActiveRecords();
+    var q = (appState.search || "").trim().toLowerCase();
+    var filter = appState.filter;
+    return list.filter(function (rec) {
+      var st = statusMeta(rec);
+      if (filter === "visited" && st.key !== "visited") return false;
+      if (filter === "wishlist" && st.key !== "wishlist") return false;
+      if (filter === "unplaced" && st.key !== "unplaced") return false;
+      if (!q) return true;
+      var hay = [
+        rec.title,
+        rec.material,
+        rec.status,
+        getRecordCity(rec),
+        getRecordNote(rec),
+        rec.year
+      ].join(" ").toLowerCase();
+      return hay.indexOf(q) >= 0;
+    });
+  }
+
+  function postToHost(payload) {
+    try {
+      if (window.chrome && window.chrome.webview) {
+        window.chrome.webview.postMessage(payload);
+      } else if (window.StarMapAndroidBridge && typeof window.StarMapAndroidBridge.postMessage === "function") {
+        window.StarMapAndroidBridge.postMessage(JSON.stringify(payload));
+      }
+    } catch (_) {}
+  }
+
+  function showToast(msg) {
+    var el = document.getElementById("toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add("visible");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      el.classList.remove("visible");
+    }, 2600);
+  }
+
+  /* ========================================================================
+     MapLibre GL JS v5 Engine (3D Globe + 2D Planar + Zero-Key Esri / Offline)
+     ======================================================================== */
+  function buildGraticuleGeoJson() {
+    var features = [];
+    for (var lon = -150; lon <= 180; lon += 30) {
+      var coords = [];
+      for (var lat = -80; lat <= 80; lat += 10) coords.push([lon, lat]);
+      features.push({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: coords } });
+    }
+    for (var lat2 = -60; lat2 <= 60; lat2 += 30) {
+      var coords2 = [];
+      for (var lon2 = -180; lon2 <= 180; lon2 += 10) coords2.push([lon2, lat2]);
+      features.push({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: coords2 } });
+    }
+    return { type: "FeatureCollection", features: features };
+  }
+
+  function buildMapStyle(basemapKey, projectionKey, isLightTheme) {
+    var isOffline = basemapKey === "offline" || !BASEMAP_SOURCES[basemapKey];
+    var isDarkCanvas = basemapKey === "dark" || basemapKey === "satellite" || (!isLightTheme && isOffline);
+    var sources = {
+      "starmap-graticule": { type: "geojson", data: buildGraticuleGeoJson() },
+      "starmap-countries": {
+        type: "geojson",
+        data: window.STARMAP_WORLD_COUNTRIES || { type: "FeatureCollection", features: [] }
+      }
+    };
+    var layers = [
+      {
+        id: "starmap-bg",
+        type: "background",
+        paint: {
+          "background-color": isLightTheme && basemapKey === "light"
+            ? "#dbeafe"
+            : isDarkCanvas ? "#030b1d" : "#dce8f5"
+        }
+      },
+      {
+        id: "starmap-countries-fill",
+        type: "fill",
+        source: "starmap-countries",
+        paint: {
+          "fill-color": isDarkCanvas ? "#10203a" : "#eef3f8",
+          "fill-opacity": isOffline ? 0.96 : 0.65
+        }
+      },
+      {
+        id: "starmap-countries-line",
+        type: "line",
+        source: "starmap-countries",
+        paint: {
+          "line-color": isDarkCanvas ? "rgba(125,211,252,0.28)" : "rgba(100,116,139,0.42)",
+          "line-width": isOffline ? 0.9 : 0.5
+        }
+      },
+      {
+        id: "starmap-graticule-line",
+        type: "line",
+        source: "starmap-graticule",
+        paint: {
+          "line-color": isDarkCanvas ? "rgba(148,163,184,0.16)" : "rgba(100,116,139,0.18)",
+          "line-width": 0.65
+        }
+      }
+    ];
+
+    if (!isOffline) {
+      var cfg = BASEMAP_SOURCES[basemapKey];
+      sources["starmap-basemap"] = {
+        type: "raster",
+        tiles: cfg.tiles,
+        tileSize: 256,
+        attribution: cfg.attribution,
+        maxzoom: 18
+      };
+      layers.push({
+        id: "starmap-basemap-layer",
+        type: "raster",
+        source: "starmap-basemap",
+        paint: {
+          "raster-fade-duration": 220,
+          "raster-saturation": basemapKey === "satellite" ? 0.08 : 0,
+          "raster-contrast": basemapKey === "satellite" ? 0.06 : 0
+        }
+      });
+      if (cfg.overlay) {
+        sources["starmap-labels"] = {
+          type: "raster",
+          tiles: cfg.overlay,
+          tileSize: 256,
+          maxzoom: 18
+        };
+        layers.push({
+          id: "starmap-labels-layer",
+          type: "raster",
+          source: "starmap-labels",
+          paint: { "raster-opacity": 0.86 }
+        });
+      }
+    }
+
+    var style = {
+      version: 8,
+      name: "StarMap-" + basemapKey,
+      projection: { type: projectionKey === "globe3d" ? "globe" : "mercator" },
+      sources: sources,
+      layers: layers
+    };
+
+    if (projectionKey === "globe3d") {
+      style.sky = isLightTheme && basemapKey === "light"
+        ? {
+            "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 0.72, 5, 0.45, 7, 0]
+          }
+        : {
+            "sky-color": "#020614",
+            "sky-horizon-blend": 0.45,
+            "horizon-color": "#0c2552",
+            "horizon-fog-blend": 0.6,
+            "fog-color": "#040d21",
+            "fog-ground-blend": 0.4,
+            "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 0.85, 5, 0.55, 7, 0]
+          };
+    }
+
+    return style;
+  }
+
+  function initMap() {
+    if (typeof maplibregl === "undefined") {
+      updateReadout("MapLibre 引擎未加载");
+      return;
+    }
+
+    map = new maplibregl.Map({
+      container: "map",
+      style: buildMapStyle(appState.basemap, appState.projection, appState.theme === "light"),
+      center: [122, 31],
+      zoom: 2.55,
+      pitch: 14,
+      attributionControl: false,
+      antialias: true
+    });
+    map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
+
+    map.on("load", function () {
+      appState.mapReady = true;
+      renderMapMarkers();
+      updateReadout();
+      if (!appState.hasAutoFitted) {
+        appState.hasAutoFitted = true;
+        fitGlobeToPlaced(false);
+      }
+      postToHost({ type: "ready", viewport: getCurrentViewport() });
+    });
+
+    map.on("moveend", function () {
+      updateReadout();
+      if (viewportTimer) clearTimeout(viewportTimer);
+      viewportTimer = setTimeout(function () {
+        postToHost({ type: "viewport_changed", viewport: getCurrentViewport() });
+      }, 240);
+    });
+
+    map.on("click", function (ev) {
+      if (!ev || !ev.lngLat) return;
+      var lat = ev.lngLat.lat;
+      var lon = ev.lngLat.lng;
+      if (appState.pickLocationMode) {
+        handlePlaceCoordinateAt(lat, lon);
+        return;
+      }
+      postToHost({
+        type: "pick",
+        lat: lat,
+        lon: lon,
+        toleranceDeg: Math.max(0.15, 3.0 / Math.pow(2, map.getZoom() - 1))
+      });
+    });
+  }
+
+  function getCurrentViewport() {
+    if (!map) {
+      return { minLat: -85, maxLat: 85, minLon: -180, maxLon: 180, zoom: 2.35, projection: appState.projection };
+    }
+    var b = map.getBounds();
+    return {
+      minLat: Math.max(-85, b.getSouth()),
+      maxLat: Math.min(85, b.getNorth()),
+      minLon: Math.max(-180, b.getWest()),
+      maxLon: Math.min(180, b.getEast()),
+      zoom: Number(map.getZoom().toFixed(2)),
+      projection: appState.projection
+    };
+  }
+
+  function applyProjection(projKey) {
+    if (projKey !== "globe3d" && projKey !== "planar2d") projKey = "globe3d";
+    appState.projection = projKey;
+    document.getElementById("btn-proj-3d").classList.toggle("active", projKey === "globe3d");
+    document.getElementById("btn-proj-2d").classList.toggle("active", projKey === "planar2d");
+
+    if (map && appState.mapReady) {
+      try {
+        map.setProjection({ type: projKey === "globe3d" ? "globe" : "mercator" });
+      } catch (_) {
+        rebuildMapStylePreserveCamera();
+      }
+    }
+    updateReadout();
+    postToHost({ type: "projection_changed", projection: projKey, viewport: getCurrentViewport() });
+  }
+
+  function applyBasemap(basemapKey) {
+    if (!BASEMAP_SOURCES[basemapKey] && basemapKey !== "offline") basemapKey = "satellite";
+    appState.basemap = basemapKey;
+    ["satellite", "dark", "light", "offline"].forEach(function (k) {
+      var btn = document.getElementById("btn-base-" + k);
+      if (btn) btn.classList.toggle("active", k === basemapKey);
+    });
+    rebuildMapStylePreserveCamera();
+    updateReadout();
+  }
+
+  function rebuildMapStylePreserveCamera() {
+    if (!map) return;
+    var center = map.getCenter();
+    var zoom = map.getZoom();
+    var pitch = map.getPitch();
+    var bearing = map.getBearing();
+    map.setStyle(buildMapStyle(appState.basemap, appState.projection, appState.theme === "light"));
+    map.once("style.load", function () {
+      map.jumpTo({ center: center, zoom: zoom, pitch: pitch, bearing: bearing });
+      renderMapMarkers();
+    });
+  }
+
+  function applyTheme(themeKey, syncBasemap) {
+    appState.theme = themeKey === "light" ? "light" : "dark";
+    document.body.classList.toggle("theme-light", appState.theme === "light");
+    var iconEl = document.getElementById("theme-icon");
+    if (iconEl) iconEl.textContent = appState.theme === "light" ? "🌙" : "☀️";
+    try { window.localStorage.setItem(STORAGE_THEME_KEY, appState.theme); } catch (_) {}
+    postToHost({ type: "theme_changed", theme: appState.theme });
+
+    if (syncBasemap) {
+      if (appState.theme === "light" && appState.basemap !== "light" && appState.basemap !== "offline") {
+        applyBasemap("light");
+      } else if (appState.theme === "dark" && appState.basemap === "light") {
+        applyBasemap("satellite");
+      }
+    }
+  }
+
+  function clearMarkers() {
+    Object.keys(markersById).forEach(function (id) {
+      try { markersById[id].remove(); } catch (_) {}
+    });
+    markersById = Object.create(null);
+    activeMarkerEl = null;
+  }
+
+  function renderMapMarkers() {
+    if (!map || typeof maplibregl === "undefined") return;
+    clearMarkers();
+
+    var layer = getActiveLayer();
+    var pinColor = layer.color || "#38bdf8";
+    var records = getFilteredRecords();
+
+    records.forEach(function (rec) {
+      if (!isPlaced(rec)) return;
+      var st = statusMeta(rec);
+      var artKey = pickArtKey(rec);
+      var host = document.createElement("div");
+      host.className = "sm-marker-host";
+
+      var el = document.createElement("div");
+      el.className = "sm-bubble" + (rec.entryId === appState.selectedEntryId ? " selected" : "");
+      el.style.setProperty("--pin-color", st.key === "wishlist" ? "#fbbf24" : pinColor);
+      el.innerHTML =
+        '<span class="sm-bubble-thumb">' + renderCoverSvg(artKey) + '</span>' +
+        '<span class="sm-bubble-text">' +
+          '<span class="sm-bubble-title">' + escapeHtml(rec.title) + '</span>' +
+          '<span class="sm-bubble-sub">' + escapeHtml(st.label + (rec.year ? " · " + rec.year : "")) + '</span>' +
+        '</span>';
+
+      host.appendChild(el);
+      host.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        selectEntry(rec.entryId, { openDetail: true, fly: true });
+      });
+
+      if (rec.entryId === appState.selectedEntryId) {
+        activeMarkerEl = el;
+      }
+
+      var marker = new maplibregl.Marker({ element: host, anchor: "left" })
+        .setLngLat([rec.lon, rec.lat])
+        .addTo(map);
+      markersById[rec.entryId] = marker;
+    });
+  }
+
+  function fitGlobeToPlaced(animate) {
+    if (!map) return;
+    var placed = getActiveRecords().filter(isPlaced);
+    if (placed.length === 0) {
+      map.easeTo({ center: [118, 31], zoom: 2.45, duration: animate ? 800 : 0 });
+      return;
+    }
+    if (placed.length === 1) {
+      map.easeTo({ center: [placed[0].lon, placed[0].lat], zoom: 5.5, duration: animate ? 900 : 0 });
+      return;
+    }
+    var lons = placed.map(function (r) { return r.lon; }).sort(function (a, b) { return a - b; });
+    var lats = placed.map(function (r) { return r.lat; }).sort(function (a, b) { return a - b; });
+    var lonSpan = lons[lons.length - 1] - lons[0];
+    if (lonSpan > 90) {
+      /* Global span: focus on the median cluster longitude so multiple pins shine on the 3D globe */
+      var midIdx = Math.floor(lons.length / 2);
+      var focusLon = lons[midIdx] - 8;
+      var focusLat = Math.max(18, Math.min(44, lats[midIdx]));
+      map.easeTo({
+        center: [focusLon, focusLat],
+        zoom: appState.projection === "globe3d" ? 2.55 : 2.2,
+        pitch: appState.projection === "globe3d" ? 14 : 0,
+        padding: { left: appState.railOpen ? 260 : 20, right: 20, top: 64, bottom: 72 },
+        duration: animate ? 950 : 0
+      });
+    } else {
+      map.fitBounds([[lons[0], lats[0]], [lons[lons.length - 1], lats[lats.length - 1]]], {
+        padding: { top: 100, bottom: 110, left: 320, right: 120 },
+        maxZoom: 10.5,
+        duration: animate ? 900 : 0
+      });
+    }
+  }
+
+  function flyToRecord(rec) {
+    if (!map || !isPlaced(rec)) return;
+    var targetZoom = Math.max(map.getZoom(), 6.2);
+    if (targetZoom > 13) targetZoom = 11;
+    map.flyTo({
+      center: [rec.lon, rec.lat],
+      zoom: targetZoom,
+      pitch: appState.projection === "globe3d" ? 20 : 0,
+      padding: {
+        left: appState.railOpen ? 290 : 24,
+        right: appState.detailOpen ? 375 : 24,
+        top: 76,
+        bottom: 90
+      },
+      speed: 1.4,
+      curve: 1.3
+    });
+  }
+
+  function updateReadout(customText) {
+    var el = document.getElementById("readout-text");
+    if (!el) return;
+    if (customText) {
+      el.textContent = customText;
+      return;
+    }
+    var layer = getActiveLayer();
+    var placedCount = getActiveRecords().filter(isPlaced).length;
+    var projLabel = appState.projection === "globe3d" ? "3D 地球" : "2D 平面";
+    var baseLabel = BASEMAP_SOURCES[appState.basemap] ? BASEMAP_SOURCES[appState.basemap].label : "离线矢量";
+    var zoomStr = map ? (" · Z" + map.getZoom().toFixed(1)) : "";
+    el.textContent = layer.displayName + " · " + placedCount + " 处落点 · " + projLabel + " " + baseLabel + zoomStr;
+  }
+
+  /* ========================================================================
+     UI Renderers (Left Rail, Detail Card, Gallery, Timeline, Plaza, Table)
+     ======================================================================== */
+  function renderAll() {
+    renderRailStatsAndLayers();
+    renderPlaceList();
+    renderMapMarkers();
+    renderDetailCard();
+    if (appState.view === "gallery") renderGallery();
+    if (appState.view === "timeline") renderTimeline();
+    if (appState.view === "plaza") renderPlaza();
+    if (appState.view === "table") renderTable();
+    updateReadout();
+  }
+
+  function renderRailStatsAndLayers() {
+    var records = getActiveRecords();
+    var visited = 0;
+    var wishlist = 0;
+    records.forEach(function (r) {
+      var st = statusMeta(r);
+      if (st.key === "visited") visited++;
+      else wishlist++;
+    });
+    document.getElementById("stat-visited").textContent = String(visited);
+    document.getElementById("stat-wishlist").textContent = String(wishlist);
+    document.getElementById("stat-layers").textContent = String(appState.layers.length);
+
+    var badgeText = document.getElementById("runtime-badge-text");
+    var badgeEl = document.getElementById("runtime-badge");
+    if (badgeText) badgeText.textContent = appState.runtimeLabel;
+    if (badgeEl) badgeEl.title = appState.runtimeTooltip;
+
+    var pillsWrap = document.getElementById("layer-pills");
+    pillsWrap.innerHTML = appState.layers.map(function (layer, idx) {
+      var color = layer.color || LAYER_COLORS[idx % LAYER_COLORS.length];
+      var active = layer.layerId === appState.activeLayerId ? " active" : "";
+      return (
+        '<button type="button" class="layer-chip' + active + '" data-layer-id="' + escapeHtml(layer.layerId) + '">' +
+          '<span class="layer-dot" style="background:' + color + ';"></span>' +
+          '<span>' + escapeHtml(layer.displayName) + '</span>' +
+        '</button>'
+      );
+    }).join("");
+
+    pillsWrap.querySelectorAll(".layer-chip").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        selectLayer(btn.getAttribute("data-layer-id"));
+      });
+    });
+  }
+
+  function renderPlaceList() {
+    var listEl = document.getElementById("place-list");
+    var filtered = getFilteredRecords();
+    if (filtered.length === 0) {
+      listEl.innerHTML =
+        '<div style="padding:26px 12px;text-align:center;color:var(--ink-muted);font-size:12.5px;line-height:1.6;">' +
+        '暂无符合条件的打卡地点<br/>点击底部「＋ 打卡」或前往发现广场复刻主题地图' +
+        '</div>';
+      return;
+    }
+
+    listEl.innerHTML = filtered.map(function (rec) {
+      var st = statusMeta(rec);
+      var active = rec.entryId === appState.selectedEntryId ? " active" : "";
+      var artKey = pickArtKey(rec);
+      var pinBtn = !isPlaced(rec)
+        ? '<button type="button" class="pin-place-btn" data-place-id="' + escapeHtml(rec.entryId) + '">定图</button>'
+        : "";
+      return (
+        '<div class="place-mini' + active + '" data-entry-id="' + escapeHtml(rec.entryId) + '">' +
+          '<div class="place-thumb">' + renderCoverSvg(artKey, rec.entryId) + '</div>' +
+          '<div class="place-mini-body">' +
+            '<div class="place-mini-title">' + escapeHtml(rec.title) + '</div>' +
+            '<div class="place-mini-meta">' +
+              '<span class="status-badge ' + st.cls + '">' + escapeHtml(st.label) + '</span>' +
+              '<span>' + escapeHtml(getRecordCity(rec)) + '</span>' +
+            '</div>' +
+          '</div>' +
+          pinBtn +
+        '</div>'
+      );
+    }).join("");
+
+    listEl.querySelectorAll(".place-mini").forEach(function (row) {
+      row.addEventListener("click", function () {
+        selectEntry(row.getAttribute("data-entry-id"), { openDetail: true, fly: true });
+      });
+    });
+
+    listEl.querySelectorAll(".pin-place-btn").forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var id = btn.getAttribute("data-place-id");
+        selectEntry(id, { openDetail: true, fly: false });
+        setPickLocationMode(true);
+      });
+    });
+  }
+
+  function renderDetailCard() {
+    var card = document.getElementById("detail-card");
+    var tools = document.getElementById("map-tools");
+    var rec = getRecordById(appState.selectedEntryId);
+    var shouldOpen = appState.detailOpen && appState.view === "map" && Boolean(rec);
+
+    card.classList.toggle("open", shouldOpen);
+    tools.classList.toggle("shifted", shouldOpen);
+    if (!rec) return;
+
+    var st = statusMeta(rec);
+    var artKey = pickArtKey(rec);
+    document.getElementById("detail-cover-art").innerHTML = renderCoverSvg(artKey, rec.entryId);
+    document.getElementById("detail-status-pill").textContent = st.label;
+    document.getElementById("detail-title").textContent = rec.title || "未命名地点";
+    document.getElementById("detail-sub").textContent =
+      getRecordCity(rec) + (rec.year ? "  ·  " + rec.year : "");
+
+    var isVisited = st.key === "visited";
+    document.getElementById("detail-toggle-icon").textContent = isVisited ? "★" : "✓";
+    document.getElementById("detail-toggle-label").textContent = isVisited ? "改为想去" : "标记已打卡";
+
+    var tags = [];
+    var layer = getActiveLayer();
+    if (layer && layer.displayName) tags.push("# " + layer.displayName);
+    if (rec.material) tags.push(rec.material);
+    if (rec.year) tags.push(String(rec.year) + " 年");
+    tags.push(isPlaced(rec) ? "精确落点" : "待地图落点");
+
+    document.getElementById("detail-tags").innerHTML = tags.map(function (t) {
+      return '<span class="hobby-tag">' + escapeHtml(t) + '</span>';
+    }).join("");
+
+    document.getElementById("detail-story").textContent = getRecordNote(rec);
+    document.getElementById("detail-coord-text").textContent = isPlaced(rec)
+      ? rec.lat.toFixed(4) + ", " + rec.lon.toFixed(4)
+      : "尚未定位（点击上方「点图落点」）";
+    document.getElementById("btn-detail-fly").style.display = isPlaced(rec) ? "inline-flex" : "none";
+
+    var form = document.getElementById("detail-edit-form");
+    form.classList.toggle("visible", appState.editDrawerOpen);
+    if (appState.editDrawerOpen) {
+      document.getElementById("edit-title").value = rec.title || "";
+      document.getElementById("edit-material").value = rec.material || "";
+      document.getElementById("edit-year").value = rec.year != null ? String(rec.year) : "";
+      document.getElementById("edit-status").value = rec.status || "visited";
+      document.getElementById("edit-coord").value = isPlaced(rec)
+        ? rec.lat.toFixed(5) + ", " + rec.lon.toFixed(5)
+        : "";
+      document.getElementById("edit-note").value = getRecordNote(rec);
+    }
+  }
+
+  function renderGallery() {
+    var layer = getActiveLayer();
+    var records = getFilteredRecords();
+    document.getElementById("gallery-sub").textContent =
+      "当前图层「" + layer.displayName + "」共收藏 " + records.length + " 处灵感坐标，点击卡片直接飞往 3D 地球";
+
+    var grid = document.getElementById("gallery-grid");
+    grid.innerHTML = records.map(function (rec) {
+      var st = statusMeta(rec);
+      var artKey = pickArtKey(rec);
+      return (
+        '<article class="polaroid-card" data-entry-id="' + escapeHtml(rec.entryId) + '">' +
+          '<div class="polaroid-media">' +
+            renderCoverSvg(artKey, rec.entryId) +
+            '<div class="polaroid-float-top">' +
+              '<span class="polaroid-badge">' + escapeHtml(st.label) + '</span>' +
+              '<span class="polaroid-badge">' + escapeHtml(rec.material || layer.displayName) + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="polaroid-body">' +
+            '<h3 class="polaroid-title">' + escapeHtml(rec.title) + '</h3>' +
+            '<p class="polaroid-note">' + escapeHtml(getRecordNote(rec)) + '</p>' +
+            '<div class="polaroid-footer">' +
+              '<span>' + escapeHtml(getRecordCity(rec)) + '</span>' +
+              '<span>' + (rec.year ? escapeHtml(String(rec.year)) : "—") + '</span>' +
+            '</div>' +
+          '</div>' +
+        '</article>'
+      );
+    }).join("");
+
+    grid.querySelectorAll(".polaroid-card").forEach(function (card) {
+      card.addEventListener("click", function () {
+        var id = card.getAttribute("data-entry-id");
+        setView("map");
+        selectEntry(id, { openDetail: true, fly: true });
+      });
+    });
+  }
+
+  function renderTimeline() {
+    var records = getFilteredRecords().slice().sort(function (a, b) {
+      return (b.year || 0) - (a.year || 0);
+    });
+    var layer = getActiveLayer();
+    document.getElementById("timeline-sub").textContent =
+      "「" + layer.displayName + "」按年份排列的 " + records.length + " 次停留与探索记录";
+
+    var list = document.getElementById("timeline-list");
+    list.innerHTML = records.map(function (rec) {
+      var st = statusMeta(rec);
+      var artKey = pickArtKey(rec);
+      return (
+        '<article class="timeline-item" data-entry-id="' + escapeHtml(rec.entryId) + '">' +
+          '<div class="timeline-year">' + escapeHtml(rec.year ? String(rec.year) : "待定") + '</div>' +
+          '<div class="timeline-thumb">' + renderCoverSvg(artKey, rec.entryId) + '</div>' +
+          '<div>' +
+            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+              '<strong style="font-size:16px;">' + escapeHtml(rec.title) + '</strong>' +
+              '<span class="status-badge ' + st.cls + '">' + escapeHtml(st.label) + '</span>' +
+            '</div>' +
+            '<div style="font-size:12.5px;color:var(--ink-muted);margin-top:6px;line-height:1.5;">' + escapeHtml(getRecordNote(rec)) + '</div>' +
+            '<div style="font-size:11.5px;color:var(--ink-muted);margin-top:6px;">' + escapeHtml(getRecordCity(rec)) + (rec.material ? " · " + escapeHtml(rec.material) : "") + '</div>' +
+          '</div>' +
+          '<button type="button" class="mini-action-btn">定位查看 →</button>' +
+        '</article>'
+      );
+    }).join("");
+
+    list.querySelectorAll(".timeline-item").forEach(function (item) {
+      item.addEventListener("click", function () {
+        var id = item.getAttribute("data-entry-id");
+        setView("map");
+        selectEntry(id, { openDetail: true, fly: true });
+      });
+    });
+  }
+
+  function renderPlaza() {
+    var heroPack = PLAZA_PACKS[0];
+    document.getElementById("plaza-hero").innerHTML =
+      '<div class="plaza-hero-copy">' +
+        '<div style="display:flex;align-items:center;gap:8px;">' +
+          '<span class="status-badge status-visited">编辑精选 · 开源离线包</span>' +
+          '<span style="font-size:12px;color:var(--ink-muted);">' + escapeHtml(heroPack.pins.length + " 处精选坐标 · " + heroPack.saves) + '</span>' +
+        '</div>' +
+        '<h2 class="plaza-hero-title">' + escapeHtml(heroPack.title) + '</h2>' +
+        '<p class="plaza-hero-desc">' + escapeHtml(heroPack.subtitle) + '</p>' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:4px;">' +
+          '<div class="creator-row">' +
+            '<span class="avatar-dot" style="background:' + heroPack.avatarBg + ';">' + escapeHtml(heroPack.avatar) + '</span>' +
+            '<span>' + escapeHtml(heroPack.creator) + '</span>' +
+          '</div>' +
+          '<button type="button" class="btn-primary" data-clone-pack="' + escapeHtml(heroPack.id) + '">✦ 一键复刻到我的星图</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="plaza-hero-art">' + renderCoverSvg(heroPack.artKey, heroPack.id) + '</div>';
+
+    var cats = ["全部精选", "建筑巡礼", "湿地观鸟", "咖啡漫游", "电影取景地", "秘境徒步"];
+    var catsEl = document.getElementById("plaza-cats");
+    catsEl.innerHTML = cats.map(function (c) {
+      var active = c === appState.plazaCategory ? " active" : "";
+      return '<button type="button" class="layer-chip' + active + '" data-plaza-cat="' + escapeHtml(c) + '">' + escapeHtml(c) + '</button>';
+    }).join("");
+
+    catsEl.querySelectorAll(".layer-chip").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        appState.plazaCategory = btn.getAttribute("data-plaza-cat");
+        renderPlaza();
+      });
+    });
+
+    var visiblePacks = PLAZA_PACKS.filter(function (p) {
+      return appState.plazaCategory === "全部精选" || p.category === appState.plazaCategory;
+    });
+
+    var grid = document.getElementById("plaza-grid");
+    grid.innerHTML = visiblePacks.map(function (pack) {
+      return (
+        '<article class="polaroid-card">' +
+          '<div class="polaroid-media">' +
+            renderCoverSvg(pack.artKey, pack.id) +
+            '<div class="polaroid-float-top">' +
+              '<span class="polaroid-badge">' + escapeHtml(pack.category) + '</span>' +
+              '<span class="polaroid-badge">' + escapeHtml(pack.pins.length + " 处打卡点") + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="polaroid-body">' +
+            '<h3 class="polaroid-title">' + escapeHtml(pack.title) + '</h3>' +
+            '<p class="polaroid-note">' + escapeHtml(pack.subtitle) + '</p>' +
+            '<div class="polaroid-footer">' +
+              '<div class="creator-row">' +
+                '<span class="avatar-dot" style="background:' + pack.avatarBg + ';">' + escapeHtml(pack.avatar) + '</span>' +
+                '<span>' + escapeHtml(pack.creator) + '</span>' +
+              '</div>' +
+              '<button type="button" class="mini-action-btn" data-clone-pack="' + escapeHtml(pack.id) + '">复刻图层</button>' +
+            '</div>' +
+          '</div>' +
+        '</article>'
+      );
+    }).join("");
+
+    document.querySelectorAll("[data-clone-pack]").forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        clonePlazaPack(btn.getAttribute("data-clone-pack"));
+      });
+    });
+  }
+
+  function renderTable() {
+    var records = getFilteredRecords();
+    var layer = getActiveLayer();
+    document.getElementById("table-sub").textContent =
+      "「" + layer.displayName + "」共 " + records.length + " 条记录 · 点击任意行可在 3D 地球查看详情";
+
+    var tbody = document.getElementById("pro-table-body");
+    tbody.innerHTML = records.map(function (rec) {
+      var st = statusMeta(rec);
+      var artKey = pickArtKey(rec);
+      var coordText = isPlaced(rec) ? (rec.lat.toFixed(4) + ", " + rec.lon.toFixed(4)) : "待定位";
+      return (
+        '<tr data-entry-id="' + escapeHtml(rec.entryId) + '">' +
+          '<td>' +
+            '<div style="display:flex;align-items:center;gap:10px;">' +
+              '<div class="place-thumb" style="width:36px;height:36px;border-radius:9px;">' + renderCoverSvg(artKey, rec.entryId) + '</div>' +
+              '<div><div style="font-weight:650;">' + escapeHtml(rec.title) + '</div><div style="font-size:11px;color:var(--ink-muted);">' + escapeHtml(getRecordCity(rec)) + '</div></div>' +
+            '</div>' +
+          '</td>' +
+          '<td><span class="hobby-tag">' + escapeHtml(rec.material || "未分类") + '</span></td>' +
+          '<td>' + escapeHtml(rec.year ? String(rec.year) : "—") + '</td>' +
+          '<td><span class="status-badge ' + st.cls + '">' + escapeHtml(st.label) + '</span></td>' +
+          '<td class="mono" style="color:var(--ink-muted);">' + escapeHtml(coordText) + '</td>' +
+          '<td style="text-align:right;">' +
+            '<button type="button" class="mini-action-btn" data-table-locate="' + escapeHtml(rec.entryId) + '">' +
+              (isPlaced(rec) ? "飞向坐标" : "去点图") +
+            '</button>' +
+          '</td>' +
+        '</tr>'
+      );
+    }).join("");
+
+    tbody.querySelectorAll("tr").forEach(function (tr) {
+      tr.addEventListener("click", function () {
+        var id = tr.getAttribute("data-entry-id");
+        setView("map");
+        selectEntry(id, { openDetail: true, fly: true });
+      });
+    });
+
+    tbody.querySelectorAll("[data-table-locate]").forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var id = btn.getAttribute("data-table-locate");
+        var rec = getRecordById(id);
+        setView("map");
+        selectEntry(id, { openDetail: true, fly: isPlaced(rec) });
+        if (!isPlaced(rec)) setPickLocationMode(true);
+      });
+    });
+  }
+
+  /* ========================================================================
+     Actions & Native Bidirectional Mutations
+     ======================================================================== */
+  function setView(viewKey) {
+    appState.view = viewKey;
+    document.querySelectorAll(".dock-item").forEach(function (btn) {
+      btn.classList.toggle("active", btn.getAttribute("data-view") === viewKey);
+    });
+    ["gallery", "timeline", "plaza", "table"].forEach(function (v) {
+      var el = document.getElementById("page-" + v);
+      if (el) el.classList.toggle("active", v === viewKey);
+    });
+    var isMap = viewKey === "map";
+    document.getElementById("left-rail").style.display = isMap ? "flex" : "none";
+    document.getElementById("map-tools").style.display = isMap ? "flex" : "none";
+    document.getElementById("map-readout").style.display = isMap ? "inline-flex" : "none";
+    renderDetailCard();
+
+    if (viewKey === "gallery") renderGallery();
+    if (viewKey === "timeline") renderTimeline();
+    if (viewKey === "plaza") renderPlaza();
+    if (viewKey === "table") renderTable();
+    if (isMap && map) {
+      setTimeout(function () { map.resize(); }, 40);
+    }
+  }
+
+  function selectLayer(layerId) {
+    if (!layerId || layerId === appState.activeLayerId) return;
+    appState.activeLayerId = layerId;
+    appState.selectedEntryId = null;
+    appState.detailOpen = false;
+    appState.editDrawerOpen = false;
+    postToHost({ type: "select_layer", layerId: layerId });
+    renderAll();
+    fitGlobeToPlaced(true);
+  }
+
+  function selectEntry(entryId, opts) {
+    opts = opts || {};
+    appState.selectedEntryId = entryId;
+    appState.editDrawerOpen = false;
+    if (opts.openDetail) appState.detailOpen = true;
+    renderPlaceList();
+    renderMapMarkers();
+    renderDetailCard();
+    var rec = getRecordById(entryId);
+    if (opts.fly && rec && isPlaced(rec)) {
+      flyToRecord(rec);
+    }
+    postToHost({ type: "select_entry", entryId: entryId });
+  }
+
+  function setPickLocationMode(enabled) {
+    appState.pickLocationMode = Boolean(enabled);
+    var mapEl = document.getElementById("map");
+    var banner = document.getElementById("pick-banner");
+    var btn = document.getElementById("btn-pick-mode");
+    if (mapEl) mapEl.classList.toggle("pick-mode", appState.pickLocationMode);
+    if (banner) banner.classList.toggle("visible", appState.pickLocationMode);
+    if (btn) btn.classList.toggle("pick-active", appState.pickLocationMode);
+
+    if (appState.pickLocationMode) {
+      var rec = getRecordById(appState.selectedEntryId);
+      document.getElementById("pick-banner-text").textContent = rec
+        ? ("点击地图任意位置，为「" + rec.title + "」落点")
+        : "点击地图任意位置创建新打卡点";
+    }
+  }
+
+  function handlePlaceCoordinateAt(lat, lon) {
+    var rec = getRecordById(appState.selectedEntryId);
+    setPickLocationMode(false);
+    if (rec) {
+      pushUndoSnapshot();
+      rec.lat = lat;
+      rec.lon = lon;
+      postToHost({ type: "place_coordinate", entryId: rec.entryId, lat: lat, lon: lon });
+      renderAll();
+      showToast("已将「" + rec.title + "」落点至 (" + lat.toFixed(3) + ", " + lon.toFixed(3) + ")");
+    } else {
+      openCheckinModal(lat, lon);
+    }
+  }
+
+  function toggleSelectedStatus() {
+    var rec = getRecordById(appState.selectedEntryId);
+    if (!rec) return;
+    pushUndoSnapshot();
+    var st = statusMeta(rec);
+    var nextStatus = st.key === "visited" ? "queued" : "visited";
+    rec.status = nextStatus;
+    postToHost({
+      type: "update_record",
+      entryId: rec.entryId,
+      title: rec.title,
+      material: rec.material || "",
+      year: rec.year || null,
+      status: nextStatus,
+      lat: rec.lat,
+      lon: rec.lon
+    });
+    renderAll();
+    showToast(nextStatus === "visited" ? ("已打卡「" + rec.title + "」✦") : ("已移入想去清单「" + rec.title + "」"));
+  }
+
+  function saveDetailEditForm(ev) {
+    ev.preventDefault();
+    var rec = getRecordById(appState.selectedEntryId);
+    if (!rec) return;
+    pushUndoSnapshot();
+
+    var title = document.getElementById("edit-title").value.trim() || rec.title;
+    var material = document.getElementById("edit-material").value.trim();
+    var yearRaw = document.getElementById("edit-year").value.trim();
+    var year = yearRaw ? parseInt(yearRaw, 10) : null;
+    if (isNaN(year)) year = null;
+    var status = document.getElementById("edit-status").value || "visited";
+    var coordParsed = parseCoordInput(document.getElementById("edit-coord").value);
+    var note = document.getElementById("edit-note").value.trim();
+
+    rec.title = title;
+    rec.material = material;
+    rec.year = year;
+    rec.status = status;
+    if (coordParsed) {
+      rec.lat = coordParsed.lat;
+      rec.lon = coordParsed.lon;
+    }
+    if (note) {
+      rec.note = note;
+      saveLocalNote(rec.entryId, note);
+    }
+
+    appState.editDrawerOpen = false;
+    postToHost({
+      type: "update_record",
+      entryId: rec.entryId,
+      title: rec.title,
+      material: rec.material,
+      year: rec.year,
+      status: rec.status,
+      lat: rec.lat,
+      lon: rec.lon
+    });
+    renderAll();
+    showToast("已保存「" + rec.title + "」的打卡手记");
+  }
+
+  function openCheckinModal(prefillLat, prefillLon) {
+    document.getElementById("new-rec-title").value = "";
+    document.getElementById("new-rec-material").value = "";
+    document.getElementById("new-rec-year").value = String(new Date().getFullYear());
+    document.getElementById("new-rec-status").value = "visited";
+    document.getElementById("new-rec-note").value = "";
+    var coordInput = document.getElementById("new-rec-coord");
+    if (typeof prefillLat === "number" && typeof prefillLon === "number") {
+      coordInput.value = prefillLat.toFixed(5) + ", " + prefillLon.toFixed(5);
+    } else {
+      coordInput.value = "";
+    }
+    document.getElementById("modal-checkin").classList.add("open");
+    setTimeout(function () { document.getElementById("new-rec-title").focus(); }, 60);
+  }
+
+  function submitCheckinModal(ev) {
+    ev.preventDefault();
+    var title = document.getElementById("new-rec-title").value.trim();
+    if (!title) return;
+    var material = document.getElementById("new-rec-material").value.trim();
+    var yearRaw = document.getElementById("new-rec-year").value.trim();
+    var year = yearRaw ? parseInt(yearRaw, 10) : new Date().getFullYear();
+    if (isNaN(year)) year = new Date().getFullYear();
+    var status = document.getElementById("new-rec-status").value || "visited";
+    var coord = parseCoordInput(document.getElementById("new-rec-coord").value);
+    var note = document.getElementById("new-rec-note").value.trim();
+
+    pushUndoSnapshot();
+    var entryId = "rec-local-" + Date.now();
+    var newRec = {
+      entryId: entryId,
+      layerId: appState.activeLayerId,
+      title: title,
+      material: material,
+      year: year,
+      status: status,
+      lat: coord ? coord.lat : null,
+      lon: coord ? coord.lon : null,
+      note: note
+    };
+    if (note) saveLocalNote(entryId, note);
+
+    if (!appState.recordsByLayer[appState.activeLayerId]) {
+      appState.recordsByLayer[appState.activeLayerId] = [];
+    }
+    appState.recordsByLayer[appState.activeLayerId].unshift(newRec);
+    appState.selectedEntryId = entryId;
+    appState.detailOpen = true;
+
+    document.getElementById("modal-checkin").classList.remove("open");
+    postToHost({
+      type: "create_record",
+      title: title,
+      material: material,
+      year: year,
+      status: status,
+      lat: coord ? coord.lat : null,
+      lon: coord ? coord.lon : null,
+      note: note
+    });
+    setView("map");
+    renderAll();
+    if (isPlaced(newRec)) flyToRecord(newRec);
+    showToast("已记录「" + title + "」✦");
+  }
+
+  function openNewLayerModal() {
+    document.getElementById("new-layer-name").value = "";
+    renderTemplateGrid();
+    document.getElementById("modal-layer").classList.add("open");
+    setTimeout(function () { document.getElementById("new-layer-name").focus(); }, 60);
+  }
+
+  function renderTemplateGrid() {
+    var grid = document.getElementById("template-grid");
+    grid.innerHTML = LAYER_TEMPLATES.map(function (tpl) {
+      var active = tpl.key === appState.selectedTemplateKey ? " active" : "";
+      return (
+        '<button type="button" class="tpl-card' + active + '" data-tpl="' + tpl.key + '">' +
+          '<span style="font-size:19px;">' + tpl.icon + '</span>' +
+          '<div><div style="font-size:12.5px;font-weight:700;">' + escapeHtml(tpl.title) + '</div>' +
+          '<div style="font-size:10.5px;color:var(--ink-muted);margin-top:2px;">' + escapeHtml(tpl.desc) + '</div></div>' +
+        '</button>'
+      );
+    }).join("");
+    grid.querySelectorAll(".tpl-card").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        appState.selectedTemplateKey = btn.getAttribute("data-tpl");
+        renderTemplateGrid();
+      });
+    });
+  }
+
+  function submitNewLayerModal(ev) {
+    ev.preventDefault();
+    var displayName = document.getElementById("new-layer-name").value.trim();
+    if (!displayName) return;
+    var tplKey = appState.selectedTemplateKey || "architecture";
+    var layerId = "custom:" + tplKey + "_" + Math.random().toString(16).slice(2, 10);
+    var color = LAYER_COLORS[appState.layers.length % LAYER_COLORS.length];
+
+    appState.layers.push({ layerId: layerId, displayName: displayName, color: color });
+    appState.recordsByLayer[layerId] = [];
+    appState.activeLayerId = layerId;
+    appState.selectedEntryId = null;
+    appState.detailOpen = false;
+
+    document.getElementById("modal-layer").classList.remove("open");
+    postToHost({
+      type: "create_layer",
+      layerId: layerId,
+      displayName: displayName,
+      templateKey: tplKey
+    });
+    renderAll();
+    showToast("已创建爱好图层「" + displayName + "」");
+  }
+
+  function clonePlazaPack(packId) {
+    var pack = null;
+    for (var i = 0; i < PLAZA_PACKS.length; i++) {
+      if (PLAZA_PACKS[i].id === packId) { pack = PLAZA_PACKS[i]; break; }
+    }
+    if (!pack) return;
+
+    var layerId = "custom:" + pack.templateKey + "_" + Math.random().toString(16).slice(2, 10);
+    var color = LAYER_COLORS[appState.layers.length % LAYER_COLORS.length];
+    var clonedRecords = pack.pins.map(function (p, idx) {
+      var id = "rec-pack-" + Date.now() + "-" + idx;
+      if (p.note) saveLocalNote(id, p.note);
+      return {
+        entryId: id,
+        layerId: layerId,
+        title: p.title,
+        material: p.material,
+        year: p.year,
+        status: p.status,
+        lat: p.lat,
+        lon: p.lon,
+        city: p.city,
+        artKey: pack.artKey,
+        note: p.note
+      };
+    });
+
+    appState.layers.push({ layerId: layerId, displayName: pack.title.slice(0, 10), color: color });
+    appState.recordsByLayer[layerId] = clonedRecords;
+    appState.activeLayerId = layerId;
+    appState.selectedEntryId = clonedRecords[0] ? clonedRecords[0].entryId : null;
+    appState.detailOpen = Boolean(clonedRecords[0]);
+
+    postToHost({
+      type: "clone_plaza_pack",
+      layerId: layerId,
+      displayName: pack.title.slice(0, 14),
+      templateKey: pack.templateKey,
+      pins: pack.pins
+    });
+
+    setView("map");
+    renderAll();
+    fitGlobeToPlaced(true);
+    showToast("已将「" + pack.title + "」复刻为独立本地图层 ✦");
+  }
+
+  function batchMarkVisited() {
+    var records = getActiveRecords();
+    if (records.length === 0) return;
+    pushUndoSnapshot();
+    records.forEach(function (r) { r.status = "visited"; });
+    postToHost({ type: "batch_status", status: "visited" });
+    renderAll();
+    showToast("已将当前图层 " + records.length + " 处地点标为已打卡");
+  }
+
+  function pushUndoSnapshot() {
+    appState.undoStack.push(cloneDeep(appState.recordsByLayer[appState.activeLayerId] || []));
+    if (appState.undoStack.length > 20) appState.undoStack.shift();
+  }
+
+  function triggerUndo() {
+    if (isNativeHost && appState.nativeHydrated) {
+      postToHost({ type: "undo" });
+      showToast("已发送撤销指令");
+      return;
+    }
+    if (appState.undoStack.length === 0) {
+      showToast("暂无可撤销操作");
+      return;
+    }
+    appState.recordsByLayer[appState.activeLayerId] = appState.undoStack.pop();
+    renderAll();
+    showToast("已撤销上一步操作");
+  }
+
+  function parseCoordInput(str) {
+    if (!str) return null;
+    var parts = str.replace(/[()]/g, "").split(/[,，\s]+/).filter(Boolean);
+    if (parts.length < 2) return null;
+    var lat = parseFloat(parts[0]);
+    var lon = parseFloat(parts[1]);
+    if (isNaN(lat) || isNaN(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+    return { lat: lat, lon: lon };
+  }
+
+  /* ========================================================================
+     Native Host Hydration API (window.StarMapApp + legacy StarMapCanvas)
+     ======================================================================== */
+  function hydrateFromNative(payload) {
+    var data = typeof payload === "string" ? JSON.parse(payload) : payload;
+    if (!data) return;
+    appState.nativeHydrated = true;
+
+    if (data.runtimeLabel) appState.runtimeLabel = data.runtimeLabel;
+    if (data.runtimeTooltip) appState.runtimeTooltip = data.runtimeTooltip;
+
+    if (Array.isArray(data.layers) && data.layers.length > 0) {
+      appState.layers = data.layers.map(function (l, idx) {
+        return {
+          layerId: l.layerId,
+          displayName: l.displayName || l.layerId,
+          color: l.color || LAYER_COLORS[idx % LAYER_COLORS.length]
+        };
+      });
+    }
+    if (data.activeLayerId) {
+      appState.activeLayerId = data.activeLayerId;
+    }
+    if (Array.isArray(data.entries)) {
+      appState.recordsByLayer[appState.activeLayerId] = data.entries.map(function (e) {
+        var enriched = STORY_ENRICHMENT[e.title] || {};
+        return {
+          entryId: e.entryId,
+          layerId: e.layerId || appState.activeLayerId,
+          title: e.title || "未命名地点",
+          material: e.material || "",
+          year: e.year != null ? e.year : null,
+          status: e.status || "visited",
+          lat: typeof e.lat === "number" ? e.lat : null,
+          lon: typeof e.lon === "number" ? e.lon : null,
+          city: e.city || enriched.city || "",
+          artKey: e.artKey || enriched.artKey || null,
+          note: e.note || localNotes[e.entryId] || enriched.note || ""
+        };
+      });
+    }
+    if (data.selectedEntryId !== undefined) {
+      appState.selectedEntryId = data.selectedEntryId;
+    }
+    if (typeof data.pickLocationMode === "boolean") {
+      setPickLocationMode(data.pickLocationMode);
+    }
+    if (data.projection && data.projection !== appState.projection) {
+      applyProjection(data.projection);
+    }
+    if (data.toast) {
+      showToast(data.toast);
+    }
+    renderAll();
+    if (!appState.hasAutoFitted && appState.mapReady) {
+      appState.hasAutoFitted = true;
+      fitGlobeToPlaced(false);
+    }
+  }
+
+  /* Backward-compatible adapter when legacy native hosts call StarMapCanvas.setScene(...) */
+  function handleLegacySetScene(scenePayload) {
+    var scene = typeof scenePayload === "string" ? JSON.parse(scenePayload) : scenePayload;
+    if (!scene) return;
+    if (scene.projection && scene.projection !== appState.projection) {
+      applyProjection(scene.projection);
+    }
+    if (!appState.nativeHydrated && Array.isArray(scene.features)) {
+      var entries = scene.features.map(function (f) {
+        var enriched = STORY_ENRICHMENT[f.label] || {};
+        return {
+          entryId: f.entry_id || f.feature_id,
+          layerId: f.layer_id || appState.activeLayerId,
+          title: f.label || "未命名地点",
+          material: "",
+          year: null,
+          status: "visited",
+          lat: f.lat,
+          lon: f.lon,
+          city: enriched.city || "",
+          artKey: enriched.artKey || null,
+          note: enriched.note || ""
+        };
+      });
+      if (entries.length > 0) {
+        appState.recordsByLayer[appState.activeLayerId] = entries;
+        renderAll();
+      }
+    }
+  }
+
+  /* ========================================================================
+     Event Binding & Initialization
+     ======================================================================== */
+  function bindEvents() {
+    document.getElementById("btn-brand-home").addEventListener("click", function () {
+      setView("map");
+      appState.detailOpen = false;
+      renderDetailCard();
+      fitGlobeToPlaced(true);
+    });
+
+    document.getElementById("search-input").addEventListener("input", function (ev) {
+      appState.search = ev.target.value || "";
+      renderAll();
+    });
+
+    document.getElementById("btn-toggle-rail").addEventListener("click", function (ev) {
+      appState.railOpen = !appState.railOpen;
+      document.getElementById("left-rail").classList.toggle("collapsed", !appState.railOpen);
+      ev.currentTarget.classList.toggle("active", appState.railOpen);
+    });
+
+    document.getElementById("btn-proj-3d").addEventListener("click", function () { applyProjection("globe3d"); });
+    document.getElementById("btn-proj-2d").addEventListener("click", function () { applyProjection("planar2d"); });
+
+    ["satellite", "dark", "light", "offline"].forEach(function (k) {
+      document.getElementById("btn-base-" + k).addEventListener("click", function () { applyBasemap(k); });
+    });
+
+    document.getElementById("btn-theme-toggle").addEventListener("click", function () {
+      applyTheme(appState.theme === "dark" ? "light" : "dark", true);
+      showToast(appState.theme === "light" ? "已切换至「通透白编辑指南」主题 ☀️" : "已切换至「暗夜星图空间玻璃」主题 🌙");
+    });
+
+    document.querySelectorAll(".filter-pill").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        appState.filter = btn.getAttribute("data-filter");
+        document.querySelectorAll(".filter-pill").forEach(function (b) {
+          b.classList.toggle("active", b === btn);
+        });
+        renderAll();
+      });
+    });
+
+    document.getElementById("btn-open-new-layer").addEventListener("click", openNewLayerModal);
+    document.getElementById("btn-zoom-in").addEventListener("click", function () { if (map) map.zoomIn({ duration: 240 }); });
+    document.getElementById("btn-zoom-out").addEventListener("click", function () { if (map) map.zoomOut({ duration: 240 }); });
+    document.getElementById("btn-fit-all").addEventListener("click", function () { fitGlobeToPlaced(true); });
+    document.getElementById("btn-pick-mode").addEventListener("click", function () { setPickLocationMode(!appState.pickLocationMode); });
+    document.getElementById("btn-cancel-pick").addEventListener("click", function () { setPickLocationMode(false); });
+    document.getElementById("btn-undo").addEventListener("click", triggerUndo);
+
+    document.getElementById("btn-close-detail").addEventListener("click", function () {
+      appState.detailOpen = false;
+      appState.editDrawerOpen = false;
+      renderDetailCard();
+    });
+    document.getElementById("btn-detail-toggle-status").addEventListener("click", toggleSelectedStatus);
+    document.getElementById("detail-status-pill").addEventListener("click", toggleSelectedStatus);
+    document.getElementById("btn-detail-place").addEventListener("click", function () { setPickLocationMode(true); });
+    document.getElementById("btn-detail-edit-toggle").addEventListener("click", function () {
+      appState.editDrawerOpen = !appState.editDrawerOpen;
+      renderDetailCard();
+    });
+    document.getElementById("btn-edit-cancel").addEventListener("click", function () {
+      appState.editDrawerOpen = false;
+      renderDetailCard();
+    });
+    document.getElementById("detail-edit-form").addEventListener("submit", saveDetailEditForm);
+    document.getElementById("btn-detail-fly").addEventListener("click", function () {
+      var rec = getRecordById(appState.selectedEntryId);
+      if (rec && isPlaced(rec)) flyToRecord(rec);
+    });
+
+    document.querySelectorAll(".dock-item").forEach(function (btn) {
+      btn.addEventListener("click", function () { setView(btn.getAttribute("data-view")); });
+    });
+    document.getElementById("btn-dock-checkin").addEventListener("click", function () { openCheckinModal(); });
+    document.getElementById("btn-gallery-new").addEventListener("click", function () { openCheckinModal(); });
+    document.getElementById("btn-table-new").addEventListener("click", function () { openCheckinModal(); });
+    document.getElementById("btn-table-batch").addEventListener("click", batchMarkVisited);
+    document.getElementById("btn-timeline-map").addEventListener("click", function () { setView("map"); });
+
+    document.getElementById("btn-use-map-center").addEventListener("click", function () {
+      if (!map) return;
+      var c = map.getCenter();
+      document.getElementById("new-rec-coord").value = c.lat.toFixed(5) + ", " + c.lng.toFixed(5);
+    });
+
+    document.getElementById("form-checkin").addEventListener("submit", submitCheckinModal);
+    document.getElementById("form-layer").addEventListener("submit", submitNewLayerModal);
+
+    document.querySelectorAll("[data-close-modal]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var id = btn.getAttribute("data-close-modal");
+        var modal = document.getElementById(id);
+        if (modal) modal.classList.remove("open");
+      });
+    });
+
+    document.querySelectorAll(".modal-backdrop").forEach(function (backdrop) {
+      backdrop.addEventListener("click", function (ev) {
+        if (ev.target === backdrop) backdrop.classList.remove("open");
+      });
+    });
+
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") {
+        setPickLocationMode(false);
+        document.querySelectorAll(".modal-backdrop.open").forEach(function (m) { m.classList.remove("open"); });
+      }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z" && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "TEXTAREA") {
+        ev.preventDefault();
+        triggerUndo();
+      }
+    });
+  }
+
+  /* Expose clean unified API + legacy StarMapCanvas API */
+  window.StarMapApp = {
+    hydrateState: hydrateFromNative,
+    setView: setView,
+    setTheme: function (t) { applyTheme(t, true); },
+    setBasemap: applyBasemap,
+    setProjection: applyProjection,
+    selectEntry: function (id, openDetail) { selectEntry(id, { openDetail: openDetail !== false, fly: true }); },
+    openCheckinModal: openCheckinModal,
+    openNewLayerModal: openNewLayerModal,
+    setPickLocationMode: setPickLocationMode,
+    fitAll: function () { fitGlobeToPlaced(true); }
+  };
+
+  window.StarMapCanvas = {
+    setScene: handleLegacySetScene,
+    setSelected: function (entryId) {
+      if (entryId) selectEntry(entryId, { openDetail: true, fly: true });
+    },
+    setPickLocationMode: setPickLocationMode,
+    setBasemap: applyBasemap,
+    fitToFeatures: function () { fitGlobeToPlaced(true); }
+  };
+
+  function boot() {
+    applyTheme(appState.theme, false);
+    if (appState.theme === "light") appState.basemap = "light";
+    bindEvents();
+    renderAll();
+    initMap();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
