@@ -54,6 +54,7 @@ data class PickedFeatureUi(
 
 data class MapCanvasUiState(
     val hydratedStateJson: String? = null,
+    val pendingPhotoScript: String? = null,
     val sceneJson: String? = null,
     val projection: String = "globe3d",
     val featureCount: Int = 0,
@@ -101,6 +102,13 @@ fun MapCanvasScreen(
         val json = uiState.hydratedStateJson
         if (hostReady && !json.isNullOrBlank() && json != lastPushedHydratedJson) {
             pushHydratedToWebView(webViewRef, json)
+        }
+    }
+
+    LaunchedEffect(uiState.pendingPhotoScript, hostReady) {
+        val script = uiState.pendingPhotoScript
+        if (hostReady && !script.isNullOrBlank()) {
+            webViewRef?.evaluateJavascript(script, null)
         }
     }
 

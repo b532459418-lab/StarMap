@@ -291,14 +291,23 @@ public sealed partial class MainWindow : Window
         var status = TryReadString(root, "status", out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : "visited";
         double? lat = TryReadDouble(root, "lat", out var parsedLat) ? parsedLat : null;
         double? lon = TryReadDouble(root, "lon", out var parsedLon) ? parsedLon : null;
+        string? note = TryReadString(root, "note", out var n) && !string.IsNullOrWhiteSpace(n) ? n.Trim() : null;
 
         try
         {
-            _viewModel.CreateRecord(title, material, year, status, lat, lon);
+            _viewModel.CreateRecord(title, material, year, status, lat, lon, note);
         }
         catch (StarMapBridgeException)
         {
-            // Captured on _viewModel.LastErrorMessage
+            // Fallback for pre-existing layers created before optional f_note was added.
+            try
+            {
+                _viewModel.CreateRecord(title, material, year, status, lat, lon);
+            }
+            catch (StarMapBridgeException)
+            {
+                // Captured on _viewModel.LastErrorMessage
+            }
         }
 
         _ = PushHydratedStateAsync($"已保存打卡「{title}」");
@@ -332,6 +341,17 @@ public sealed partial class MainWindow : Window
             if (TryReadDouble(root, "lat", out var lat) && TryReadDouble(root, "lon", out var lon))
             {
                 _viewModel.PlaceEntry(entryId, lat, lon, "exact");
+            }
+            if (TryReadString(root, "note", out var note))
+            {
+                try
+                {
+                    _viewModel.EditField(entryId, "f_note", note.Trim());
+                }
+                catch (StarMapBridgeException)
+                {
+                    // Legacy layer schema without f_note falls back to local UI cache.
+                }
             }
             _viewModel.SelectEntry(entryId);
         }
@@ -420,7 +440,8 @@ public sealed partial class MainWindow : Window
                     var status = TryReadString(pin, "status", out var ps) ? ps : "visited";
                     double? lat = TryReadDouble(pin, "lat", out var plat) ? plat : null;
                     double? lon = TryReadDouble(pin, "lon", out var plon) ? plon : null;
-                    _viewModel.CreateRecord(title, material, year, status, lat, lon);
+                    string? note = TryReadString(pin, "note", out var pnote) ? pnote : null;
+                    _viewModel.CreateRecord(title, material, year, status, lat, lon, note);
                 }
             }
         }
@@ -560,6 +581,7 @@ public sealed partial class MainWindow : Window
                 material = e.Material,
                 year = e.BuiltYear,
                 status = e.Status,
+                note = e.Note,
                 lat = e.Latitude,
                 lon = e.Longitude,
             }).ToArray(),

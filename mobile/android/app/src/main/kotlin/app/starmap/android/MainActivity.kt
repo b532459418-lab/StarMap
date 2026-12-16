@@ -1,9 +1,16 @@
 package app.starmap.android
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
+import android.util.Base64
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import java.io.ByteArrayOutputStream
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
@@ -45,10 +52,24 @@ class MainActivity : ComponentActivity() {
     private var sqliteVersionLabel: String = "离线"
     private var activeLayerId: String = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID
     private var selectedEntryId: String? = null
+    private var pendingPhotoTargetKey: String? = null
 
     private var mapUiState by mutableStateOf(
         MapCanvasUiState(projection = StarMapMobileBridge.PROJECTION_GLOBE_3D),
     )
+
+    private val photoPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri: Uri? ->
+        val target = pendingPhotoTargetKey ?: selectedEntryId
+        if (uri != null && !target.isNullOrBlank()) {
+            runCatching { loadScaledPhotoDataUri(uri) }.getOrNull()?.let { dataUri ->
+                val script = "window.StarMapApp && window.StarMapApp.setPhotoDataUrl(" +
+                    "${JSONObject.quote(target)}, ${JSONObject.quote(dataUri)});"
+                mapUiState = mapUiState.copy(pendingPhotoScript = script)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -140,7 +161,8 @@ class MainActivity : ComponentActivity() {
                         .put(fieldDef("f_material", "立面材料", "Material", "single_select", required = false))
                         .put(fieldDef("f_year", "年份", "Year", "number", required = false))
                         .put(fieldDef("f_status", "状态", "Status", "single_select", required = false))
-                        .put(fieldDef("f_point", "主位置", "Location", "point", required = false)),
+                        .put(fieldDef("f_point", "主位置", "Location", "point", required = false))
+                        .put(fieldDef("f_note", "打卡手记", "Note", "text", required = false)),
                 )
             }
             nativeBridge.createLayer(handle, archLayer)
@@ -346,7 +368,34 @@ class MainActivity : ComponentActivity() {
                 val proj = msg.optString("projection", StarMapMobileBridge.PROJECTION_GLOBE_3D)
                 currentViewport = currentViewport.copy(projection = proj)
             }
+
+            "pick_photo" -> {
+                pendingPhotoTargetKey = msg.optString("targetKey").ifBlank { selectedEntryId }
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            }
         }
+    }
+
+    private fun loadScaledPhotoDataUri(uri: Uri): String? {
+        val raw = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return null
+        val maxSide = 960
+        val scale = if (raw.width > maxSide) maxSide.toFloat() / raw.width.toFloat() else 1f
+        val scaled = if (scale < 1f) {
+            Bitmap.createScaledBitmap(
+                raw,
+                (raw.width * scale).toInt().coerceAtLeast(1),
+                (raw.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else {
+            raw
+        }
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        return "data:image/jpeg;base64,$b64"
     }
 
     private fun buildRecordPatch(obj: JSONObject, title: String?): JSONObject = JSONObject().apply {
@@ -354,6 +403,7 @@ class MainActivity : ComponentActivity() {
         if (obj.has("material")) put("f_material", obj.optString("material", ""))
         if (obj.has("year") && !obj.isNull("year")) put("f_year", obj.optInt("year"))
         if (obj.has("status") && !obj.isNull("status")) put("f_status", obj.optString("status", "visited"))
+        if (obj.has("note") && !obj.isNull("note")) put("f_note", obj.optString("note", ""))
         val lat = obj.optDouble("lat", Double.NaN)
         val lon = obj.optDouble("lon", Double.NaN)
         if (!lat.isNaN() && !lon.isNaN()) {
@@ -395,6 +445,7 @@ class MainActivity : ComponentActivity() {
                             put("year", entry.values.optInt("f_year"))
                         }
                         put("status", entry.values.optString("f_status", "visited"))
+                        put("note", entry.values.optString("f_note", ""))
                         if (lat != null && lon != null && !lat.isNaN() && !lon.isNaN()) {
                             put("lat", lat)
                             put("lon", lon)

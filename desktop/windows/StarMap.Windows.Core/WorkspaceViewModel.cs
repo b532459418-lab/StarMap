@@ -21,6 +21,7 @@ public sealed class WorkspaceEntryRow
     public string Material { get; init; } = string.Empty;
     public int? BuiltYear { get; init; }
     public string Status { get; init; } = string.Empty;
+    public string Note { get; init; } = string.Empty;
     public double? Latitude { get; init; }
     public double? Longitude { get; init; }
     public string? Precision { get; init; }
@@ -70,6 +71,7 @@ public sealed class WorkspaceEntryRow
             Material = ReadString(record.Values, "f_material"),
             BuiltYear = year,
             Status = ReadString(record.Values, "f_status"),
+            Note = ReadString(record.Values, "f_note"),
             Latitude = lat,
             Longitude = lon,
             Precision = precision,
@@ -426,6 +428,13 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
                     FieldType = "point",
                     Required = false,
                 },
+                new()
+                {
+                    Key = "f_note",
+                    Label = new Dictionary<string, string> { ["zh-Hans"] = "打卡手记", ["en"] = "Note" },
+                    FieldType = "text",
+                    Required = false,
+                },
             },
         };
 
@@ -471,7 +480,8 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
         int? year = null,
         string status = "draft",
         double? lat = null,
-        double? lon = null)
+        double? lon = null,
+        string? note = null)
     {
         ClearError();
         var trimmedTitle = string.IsNullOrWhiteSpace(title) ? "未命名记录" : title.Trim();
@@ -488,6 +498,10 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
         if (year.HasValue)
         {
             patch["f_year"] = year.Value;
+        }
+        if (!string.IsNullOrWhiteSpace(note))
+        {
+            patch["f_note"] = note.Trim();
         }
 
         var req = new SaveEntryRequest
@@ -575,6 +589,13 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
                     Key = "f_point",
                     Label = new Dictionary<string, string> { ["zh-Hans"] = "主位置", ["en"] = "Location" },
                     FieldType = "point",
+                    Required = false,
+                },
+                new()
+                {
+                    Key = "f_note",
+                    Label = new Dictionary<string, string> { ["zh-Hans"] = "打卡手记", ["en"] = "Note" },
+                    FieldType = "text",
                     Required = false,
                 },
             },

@@ -11,13 +11,17 @@
 <body>
   <div id="starfield" aria-hidden="true"></div>
   <div id="map" role="application" aria-label="StarMap 交互地图画布"></div>
+  <div id="mobile-scrim" class="mobile-scrim"></div>
+  <input id="photo-file-input" type="file" accept="image/*" style="display:none;" />
 
   <!-- Top Floating Chrome -->
   <header class="top-floating">
     <div class="top-left-cluster">
       <div class="brand-search-pill glass">
         <div class="brand-mark" id="btn-brand-home" title="回到星图全景">
-          <span class="brand-orb" aria-hidden="true">✦</span>
+          <span class="brand-orb" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.3 7.7L22 12l-7.7 2.3L12 22l-2.3-7.7L2 12l7.7-2.3z"/></svg>
+          </span>
           <span class="brand-name">StarMap</span>
         </div>
         <div class="search-wrap">
@@ -27,8 +31,8 @@
           </svg>
           <input id="search-input" class="search-input" type="search" placeholder="搜地点、标签、城市或笔记…" autocomplete="off" />
         </div>
-        <button id="btn-toggle-rail" class="icon-circle-btn active" type="button" title="展开/收起我的星图">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <button id="btn-toggle-rail" class="icon-circle-btn active map-only-ctrl" type="button" title="展开/收起我的星图">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="4" width="18" height="16" rx="3"></rect>
             <line x1="9" y1="4" x2="9" y2="20"></line>
           </svg>
@@ -37,21 +41,45 @@
     </div>
 
     <div class="top-right-cluster">
-      <div class="seg-pill glass" role="group" aria-label="地图投影">
+      <div class="seg-pill glass map-only-ctrl desktop-map-pills" role="group" aria-label="地图投影">
         <button id="btn-proj-3d" class="seg-btn active" type="button">3D 地球</button>
         <button id="btn-proj-2d" class="seg-btn" type="button">2D 平面</button>
       </div>
-      <div class="seg-pill glass" role="group" aria-label="底图风格">
+      <div class="seg-pill glass map-only-ctrl desktop-map-pills" role="group" aria-label="底图风格">
         <button id="btn-base-satellite" class="seg-btn active" type="button">卫星</button>
         <button id="btn-base-dark" class="seg-btn" type="button">暗夜</button>
         <button id="btn-base-light" class="seg-btn" type="button">浅色</button>
         <button id="btn-base-offline" class="seg-btn" type="button">离线</button>
       </div>
+      <button id="btn-mobile-map-menu" class="theme-btn map-only-ctrl mobile-map-btn" type="button" title="地图模式与底图" aria-label="地图模式">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+          <polyline points="2 17 12 22 22 17"></polyline>
+          <polyline points="2 12 12 17 22 12"></polyline>
+        </svg>
+      </button>
       <button id="btn-theme-toggle" class="theme-btn" type="button" title="切换暗夜星图 / 通透白指南主题" aria-label="切换主题">
-        <span id="theme-icon">☀️</span>
+        <span id="theme-icon" style="display:grid;place-items:center;"></span>
       </button>
     </div>
   </header>
+
+  <!-- Mobile Compact Map Settings Popover -->
+  <div id="mobile-map-popover" class="mobile-map-popover glass" role="dialog" aria-label="地图显示设置">
+    <div class="section-heading">视图投影</div>
+    <div style="display:flex;gap:6px;">
+      <button class="seg-btn active" data-m-proj="globe3d" type="button" style="flex:1;">3D 地球</button>
+      <button class="seg-btn" data-m-proj="planar2d" type="button" style="flex:1;">2D 平面</button>
+    </div>
+    <div class="section-heading" style="margin-top:4px;">底图风格</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+      <button class="seg-btn active" data-m-base="satellite" type="button">卫星</button>
+      <button class="seg-btn" data-m-base="dark" type="button">暗夜</button>
+      <button class="seg-btn" data-m-base="light" type="button">浅色</button>
+      <button class="seg-btn" data-m-base="offline" type="button">离线</button>
+    </div>
+    <button id="btn-mobile-sat-labels" class="btn-ghost" type="button" style="width:100%;margin-top:2px;">卫星地名标注：关</button>
+  </div>
 
   <!-- Pick-Location Crosshair Banner -->
   <div id="pick-banner" role="status" aria-live="polite">
@@ -104,37 +132,58 @@
   </aside>
 
   <!-- Right Floating Map Tool Stack -->
-  <div id="map-tools" class="map-tool-stack glass" aria-label="地图工具">
-    <button id="btn-zoom-in" class="tool-btn" type="button" title="放大">+</button>
-    <button id="btn-zoom-out" class="tool-btn" type="button" title="缩小">−</button>
+  <div id="map-tools" class="map-tool-stack glass map-only-ctrl" aria-label="地图工具">
+    <button id="btn-zoom-in" class="tool-btn" type="button" title="放大">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+    </button>
+    <button id="btn-zoom-out" class="tool-btn" type="button" title="缩小">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+    </button>
     <div class="tool-sep"></div>
     <button id="btn-fit-all" class="tool-btn" type="button" title="聚焦全部打卡点">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path>
       </svg>
     </button>
+    <button id="btn-toggle-labels" class="tool-btn" type="button" title="开启/关闭卫星地名标注">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 7V4h16v3"></path><path d="M9 20h6"></path><path d="M12 4v16"></path>
+      </svg>
+    </button>
     <button id="btn-pick-mode" class="tool-btn" type="button" title="在地图上点选落点">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="3"></circle>
         <path d="M12 2v4M12 18v4M2 12h4M18 12h4"></path>
       </svg>
     </button>
     <button id="btn-undo" class="tool-btn" type="button" title="撤销上一步 (Ctrl+Z)">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M9 14 4 9l5-5"></path>
         <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path>
       </svg>
     </button>
   </div>
 
-  <!-- Right Floating Location Check-In Detail Card -->
+  <!-- Right Floating Location Check-In Detail Card (Bottom Sheet on Mobile) -->
   <section id="detail-card" class="detail-card glass" aria-label="地点打卡详情">
+    <div class="sheet-handle" aria-hidden="true"></div>
     <div class="detail-cover">
       <div id="detail-cover-art" style="width:100%;height:100%;"></div>
       <div class="detail-cover-scrim"></div>
       <div class="detail-cover-top">
         <button id="detail-status-pill" class="cover-pill" type="button">已打卡</button>
-        <button id="btn-close-detail" class="cover-close" type="button" aria-label="关闭详情">×</button>
+        <div class="detail-cover-right">
+          <button id="btn-detail-fav" class="cover-icon-btn square" type="button" title="加入特别喜爱" aria-label="喜爱星标">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+          </button>
+          <button id="btn-detail-photo" class="cover-icon-btn" type="button" title="上传实拍封面照片">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+            <span>实拍</span>
+          </button>
+          <button id="btn-close-detail" class="cover-close" type="button" aria-label="关闭详情">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
+        </div>
       </div>
       <div class="detail-cover-bottom">
         <h3 id="detail-title" class="detail-title">地点名称</h3>
@@ -145,16 +194,20 @@
     <div class="detail-scroll">
       <div class="detail-actions">
         <button id="btn-detail-toggle-status" class="action-tile primary" type="button">
-          <span id="detail-toggle-icon">✓</span>
-          <span id="detail-toggle-label">标记已打卡</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          <span id="detail-toggle-label">标记打卡</span>
         </button>
         <button id="btn-detail-place" class="action-tile" type="button">
-          <span>◎</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
           <span>点图落点</span>
         </button>
         <button id="btn-detail-edit-toggle" class="action-tile" type="button">
-          <span>✎</span>
-          <span>编辑笔记</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+          <span>编辑手记</span>
+        </button>
+        <button id="btn-detail-poster" class="action-tile" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
+          <span>分享海报</span>
         </button>
       </div>
 
@@ -205,9 +258,12 @@
           <label class="field-lbl" for="edit-note">打卡手记</label>
           <textarea id="edit-note" class="field-textarea" rows="3" placeholder="写下光线、机位、味道或想再来一次的理由…"></textarea>
         </div>
-        <div style="display:flex;gap:8px;justify-content:flex-end;">
-          <button id="btn-edit-cancel" class="btn-ghost" type="button">收起</button>
-          <button id="btn-edit-save" class="btn-primary" type="submit">保存更改</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <button id="btn-edit-delete" class="btn-danger-ghost" type="button">移除地点</button>
+          <div style="display:flex;gap:8px;">
+            <button id="btn-edit-cancel" class="btn-ghost" type="button">收起</button>
+            <button id="btn-edit-save" class="btn-primary" type="submit">保存更改</button>
+          </div>
         </div>
       </form>
     </div>
@@ -243,7 +299,7 @@
     </div>
   </section>
 
-  <!-- Spatial Overlay Page: Discovery Plaza (Offline-First Curated Starter Packs) -->
+  <!-- Spatial Overlay Page: Discovery Plaza -->
   <section id="page-plaza" class="page-overlay" aria-label="发现广场">
     <div class="page-shell">
       <div class="page-head">
@@ -252,7 +308,6 @@
           <p class="page-sub">同好精选主题地图包 · 本地开源离线可用，一键复刻为你的独立自由图层</p>
         </div>
       </div>
-
       <div id="plaza-hero" class="plaza-hero"></div>
       <div id="plaza-cats" class="plaza-cats"></div>
       <div id="plaza-grid" class="gallery-grid"></div>
@@ -290,19 +345,40 @@
     </div>
   </section>
 
-  <!-- Bottom-Center VisionOS Spatial Dock -->
+  <!-- Soft Bottom Gradient Scrim Above VisionOS Dock -->
+  <div class="dock-bottom-fade" aria-hidden="true"></div>
+
+  <!-- Bottom-Center VisionOS Spatial Dock (Unified 1.8px Linear SVG Icons) -->
   <nav class="bottom-dock glass" aria-label="主导航">
-    <button class="dock-item active" data-view="map" type="button">✦ 探索</button>
-    <button class="dock-item" data-view="gallery" type="button">◫ 画廊</button>
-    <button class="dock-item" data-view="timeline" type="button">◎ 足迹</button>
-    <button class="dock-item" data-view="plaza" type="button">✺ 广场</button>
-    <button class="dock-item" data-view="table" type="button">☰ 表格</button>
+    <button class="dock-item active" data-view="map" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+      <span>探索</span>
+    </button>
+    <button class="dock-item" data-view="gallery" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"></rect><rect x="14" y="3" width="7" height="5" rx="1.5"></rect><rect x="14" y="12" width="7" height="9" rx="1.5"></rect><rect x="3" y="16" width="7" height="5" rx="1.5"></rect></svg>
+      <span>画廊</span>
+    </button>
+    <button class="dock-item" data-view="timeline" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>
+      <span>足迹</span>
+    </button>
+    <button class="dock-item" data-view="plaza" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon><circle cx="12" cy="12" r="10"></circle></svg>
+      <span>广场</span>
+    </button>
+    <button class="dock-item" data-view="table" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="3" y1="10" x2="21" y2="10"></line><line x1="9" y1="10" x2="9" y2="20"></line></svg>
+      <span>表格</span>
+    </button>
     <span class="dock-sep" aria-hidden="true"></span>
-    <button id="btn-dock-checkin" class="dock-cta" type="button">＋ 打卡</button>
+    <button id="btn-dock-checkin" class="dock-cta" type="button" title="新增打卡点">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+      <span class="dock-cta-text">打卡</span>
+    </button>
   </nav>
 
   <!-- Bottom-Left Quiet Telemetry Chip -->
-  <div id="map-readout" class="map-readout glass">
+  <div id="map-readout" class="map-readout glass map-only-ctrl">
     <span id="readout-text">3D 卫星地球 · 离线引擎就绪</span>
   </div>
 
@@ -312,6 +388,16 @@
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <h2 id="modal-checkin-title" class="modal-title">记录一个新的打卡点</h2>
         <button class="icon-circle-btn" data-close-modal="modal-checkin" type="button">×</button>
+      </div>
+      <div class="photo-drop-row">
+        <div id="new-rec-photo-preview" class="photo-preview-thumb">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+        </div>
+        <div style="flex:1;min-width:0;">
+          <div style="font-size:12.5px;font-weight:650;">封面实拍照片（可选）</div>
+          <div id="new-rec-photo-hint" style="font-size:11px;color:var(--ink-muted);margin-top:2px;">留空将自动匹配专属艺术封面</div>
+        </div>
+        <button id="btn-new-rec-pick-photo" class="mini-action-btn" type="button">选择照片</button>
       </div>
       <div>
         <label class="field-lbl" for="new-rec-title">地点名称</label>
@@ -346,7 +432,7 @@
         <textarea id="new-rec-note" class="field-textarea" rows="2" placeholder="记录当时的光线、感受或私藏攻略…"></textarea>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;">
-        <button id="btn-use-map-center" class="btn-ghost" type="button">填入当前中心坐标</button>
+        <button id="btn-use-map-center" class="btn-ghost" type="button">填入当前中心</button>
         <div style="display:flex;gap:8px;">
           <button class="btn-ghost" data-close-modal="modal-checkin" type="button">取消</button>
           <button class="btn-primary" type="submit">保存打卡</button>
@@ -375,6 +461,26 @@
         <button class="btn-primary" type="submit">创建并切换</button>
       </div>
     </form>
+  </div>
+
+  <!-- Modal: Polaroid Share Poster Preview & Export -->
+  <div id="modal-poster" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-poster-title">
+    <div class="modal-card poster-modal-card glass">
+      <div style="display:flex;justify-content:space-between;align-items:center;width:100%;">
+        <h2 id="modal-poster-title" class="modal-title">拍立得打卡海报</h2>
+        <button class="icon-circle-btn" data-close-modal="modal-poster" type="button">×</button>
+      </div>
+      <div class="poster-canvas-wrap">
+        <canvas id="poster-canvas" width="900" height="1200"></canvas>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;width:100%;gap:8px;">
+        <span style="font-size:11.5px;color:var(--ink-muted);">离线本地高清生成 · 无水印</span>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-ghost" data-close-modal="modal-poster" type="button">关闭</button>
+          <button id="btn-download-poster" class="btn-primary" type="button">下载 PNG 海报</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
