@@ -486,9 +486,13 @@ public sealed partial class MainWindow : Window
                 break;
 
             case WorkspaceViewMode.Split:
+                if (_isInspectorOpen)
+                {
+                    SetInspectorOpen(false);
+                }
                 TableStageColumn.Width = new GridLength(1, GridUnitType.Star);
                 DataTableGrid.Visibility = Visibility.Visible;
-                MapStageColumn.Width = new GridLength(1.35, GridUnitType.Star);
+                MapStageColumn.Width = new GridLength(1.25, GridUnitType.Star);
                 MapStageBorder.Visibility = Visibility.Visible;
                 _viewModel.SwitchSurface(WorkspaceSurface.MapCanvas);
                 break;

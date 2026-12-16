@@ -107,21 +107,13 @@
                 </StackPanel>
             </Border>
 
-            <!-- Right: Search + New Record + Undo + Inspector Drawer Toggle -->
+            <!-- Right: New Record + Undo + Inspector Drawer Toggle (clean at 150% DPI) -->
             <StackPanel
                 Grid.Column="2"
                 Orientation="Horizontal"
                 Spacing="6"
                 VerticalAlignment="Center"
                 HorizontalAlignment="Right">
-                <TextBox
-                    x:Name="SearchRecordsBox"
-                    Width="188"
-                    PlaceholderText="搜索当前图层..."
-                    TextChanged="OnSearchRecordsTextChanged"
-                    VerticalAlignment="Center"
-                    AutomationProperties.AutomationId="SearchRecordsBox"
-                    AutomationProperties.Name="Search Current Layer Records" />
                 <Button
                     x:Name="NewRecordButton"
                     Content="+ 新建记录"
@@ -132,7 +124,7 @@
                     AutomationProperties.Name="Create New Record" />
                 <Button
                     x:Name="UndoButton"
-                    Content="撤销 (Ctrl+Z)"
+                    Content="撤销"
                     Click="OnUndoClicked"
                     ToolTipService.ToolTip="撤销上一步修改 (Ctrl+Z)"
                     AutomationProperties.AutomationId="UndoButton"
@@ -147,15 +139,15 @@
             </StackPanel>
         </Grid>
 
-        <!-- 3-Column Main Grid: Left Layer Rail (240px) | Center Stage (*) | Right Collapsible Inspector Drawer (320px) -->
+        <!-- 3-Column Main Grid: Left Layer Rail (224px) | Center Stage (*) | Right Collapsible Inspector Drawer (300px) -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="240" />
+                <ColumnDefinition Width="224" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <!-- Column 0: Left Layer Rail (240px) -->
+            <!-- Column 0: Left Layer Rail (224px) -->
             <Border
                 Grid.Column="0"
                 BorderThickness="0,0,1,0"
@@ -165,6 +157,7 @@
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
@@ -172,8 +165,18 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
+                    <!-- Search Box in Left Rail -->
+                    <TextBox
+                        x:Name="SearchRecordsBox"
+                        Grid.Row="0"
+                        Margin="0,0,0,10"
+                        PlaceholderText="搜索当前图层..."
+                        TextChanged="OnSearchRecordsTextChanged"
+                        AutomationProperties.AutomationId="SearchRecordsBox"
+                        AutomationProperties.Name="Search Current Layer Records" />
+
                     <!-- Free Layers Header + New Layer Button -->
-                    <Grid Grid.Row="0" Margin="2,0,0,8">
+                    <Grid Grid.Row="1" Margin="2,0,0,8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -197,7 +200,7 @@
                     <!-- Layer Rail List -->
                     <ListView
                         x:Name="LayerRailList"
-                        Grid.Row="1"
+                        Grid.Row="2"
                         SelectionMode="Single"
                         SelectionChanged="OnLayerSelectionChanged"
                         AutomationProperties.AutomationId="LayerRailList"
@@ -240,13 +243,13 @@
 
                     <!-- Divider -->
                     <Border
-                        Grid.Row="2"
+                        Grid.Row="3"
                         Height="1"
                         Margin="0,10,0,10"
                         Background="{ThemeResource CardStrokeColorDefaultBrush}" />
 
                     <!-- Unplaced ("待定位") Section Header -->
-                    <Grid Grid.Row="3" Margin="2,0,0,6">
+                    <Grid Grid.Row="4" Margin="2,0,0,6">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -271,7 +274,7 @@
                     </Grid>
 
                     <!-- Unplaced Entries List -->
-                    <Grid Grid.Row="4" MaxHeight="210">
+                    <Grid Grid.Row="5" MaxHeight="200">
                         <TextBlock
                             x:Name="UnplacedEmptyHint"
                             Text="当前图层所有记录均已落点"
@@ -328,7 +331,7 @@
 
                     <!-- Compact Bottom Rail Footer -->
                     <StackPanel
-                        Grid.Row="5"
+                        Grid.Row="6"
                         Spacing="8"
                         Margin="0,10,0,0"
                         Padding="0,10,0,0"
@@ -495,7 +498,7 @@
             <Border
                 x:Name="InspectorDrawerBorder"
                 Grid.Column="2"
-                Width="320"
+                Width="300"
                 Visibility="Collapsed"
                 BorderThickness="1,0,0,0"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
