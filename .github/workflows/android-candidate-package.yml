@@ -185,10 +185,13 @@ jobs:
           if missing_symbols:
               errors.append(f"Missing exported C-ABI symbols: {missing_symbols}")
 
-          # 4. Verify embedded SQLite 3.55.0 version string in libstarmap_bridge.so
-          strings_out = run_cmd(["strings", so_path])
-          has_sqlite_3550 = bool(re.search(r"(?m)^3\.55\.0$", strings_out))
-          detected_sqlite_versions = sorted(set(re.findall(r"(?m)^3\.5\d+\.\d+$", strings_out)))
+          # 4. Verify embedded SQLite 3.55.0 version string in libstarmap_bridge.so raw ELF bytes
+          with open(so_path, "rb") as so_f:
+              raw_so = so_f.read()
+          has_sqlite_3550 = (b"3.55.0\x00" in raw_so) or (b"3.55.0" in raw_so)
+          detected_sqlite_versions = sorted(
+              set(m.group(0).decode("ascii") for m in re.finditer(rb"3\.5\d\.\d+", raw_so))
+          )
           if not has_sqlite_3550:
               errors.append(
                   f"Embedded SQLite 3.55.0 version string not found (detected: {detected_sqlite_versions})"
