@@ -1,0 +1,60 @@
+name: Community Edition Clean-Build Hygiene Gate
+
+on:
+  pull_request:
+    paths:
+      - "native/**"
+      - "contracts/**"
+      - "interop/stage4-verify/verify_community_build.py"
+      - ".github/workflows/community-clean-build.yml"
+  push:
+    branches:
+      - main
+      - "feat/v15-*"
+    paths:
+      - "native/**"
+      - "contracts/**"
+      - "interop/stage4-verify/verify_community_build.py"
+      - ".github/workflows/community-clean-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env: {}
+
+jobs:
+  community-clean-build:
+    name: MIT Community Clean Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env: {}
+    steps:
+      - name: Check out public MIT repository without credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build Rust release cdylib (offline community core)
+        run: cargo build --manifest-path native/Cargo.toml --release
+
+      - name: Run MIT Community Edition isolation & offline runtime audit
+        run: python interop/stage4-verify/verify_community_build.py --report-json community-isolation-audit.json
+
+      - name: Upload community isolation audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: community-isolation-audit-${{ matrix.os }}
+          path: community-isolation-audit.json
+          if-no-files-found: warn
+          retention-days: 14

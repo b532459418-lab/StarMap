@@ -9,9 +9,9 @@
 // `libstarmap_bridge.so` binaries under `app/src/main/jniLibs/{arm64-v8a,x86_64}/`.
 
 plugins {
-    id("com.android.application") version "8.7.2"
-    id("org.jetbrains.kotlin.android") version "2.0.21"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
@@ -51,7 +51,11 @@ android {
 }
 
 dependencies {
-    implementation(project(":core-bridge"))
+    implementation("app.starmap.mobile:core-bridge") {
+        // Android uses the JNA AAR below (which bundles libjnidispatch.so for arm64-v8a / x86_64);
+        // exclude the desktop JVM JNA JAR from core-bridge to prevent duplicate com.sun.jna classes.
+        exclude(group = "net.java.dev.jna", module = "jna")
+    }
 
     // JNA Android AAR supplies libjnidispatch.so for arm64-v8a / x86_64.
     implementation("net.java.dev.jna:jna:5.15.0@aar")

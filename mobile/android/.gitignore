@@ -1,0 +1,7 @@
+.gradle/
+build/
+local.properties
+app/build/
+app/src/main/jniLibs/
+core-bridge/.gradle/
+core-bridge/build/

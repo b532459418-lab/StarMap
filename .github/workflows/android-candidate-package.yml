@@ -1,0 +1,252 @@
+name: Android ARM64 Candidate APK Package
+
+on:
+  pull_request:
+    paths:
+      - "mobile/android/**"
+      - "native/**"
+      - ".github/workflows/android-candidate-package.yml"
+  push:
+    branches:
+      - main
+      - "feat/v15-*"
+    paths:
+      - "mobile/android/**"
+      - "native/**"
+      - ".github/workflows/android-candidate-package.yml"
+  workflow_dispatch:
+
+jobs:
+  android-arm64-candidate-apk:
+    name: Build & Audit Android ARM64 Candidate APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Install Rust aarch64-linux-android target
+        run: rustup target add aarch64-linux-android
+
+      - name: Configure Android NDK LLVM toolchain for ARM64
+        run: |
+          set -euo pipefail
+          NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK_HOME" ] || [ ! -d "$NDK_HOME" ]; then
+            NDK_HOME="$(ls -d /usr/local/lib/android/sdk/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$NDK_HOME" ] || [ ! -d "$NDK_HOME" ]; then
+            echo "ERROR: Android NDK not found on runner" >&2
+            exit 1
+          fi
+
+          TOOLCHAIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          CLANG_ARM64="$TOOLCHAIN/bin/aarch64-linux-android26-clang"
+          LLVM_AR="$TOOLCHAIN/bin/llvm-ar"
+          LLVM_RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
+
+          test -x "$CLANG_ARM64"
+          test -x "$LLVM_AR"
+          test -x "$LLVM_RANLIB"
+
+          echo "Using Android NDK: $NDK_HOME"
+          {
+            echo "NDK_HOME=$NDK_HOME"
+            echo "TOOLCHAIN=$TOOLCHAIN"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$CLANG_ARM64"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_AR=$LLVM_AR"
+            echo "CC_aarch64_linux_android=$CLANG_ARM64"
+            echo "AR_aarch64_linux_android=$LLVM_AR"
+            echo "RANLIB_aarch64_linux_android=$LLVM_RANLIB"
+          } >> "$GITHUB_ENV"
+
+      - name: Cross-compile Rust starmap_bridge cdylib for arm64-v8a
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path native/Cargo.toml --release --target aarch64-linux-android
+          mkdir -p mobile/android/app/src/main/jniLibs/arm64-v8a
+          cp native/target/aarch64-linux-android/release/libstarmap_bridge.so \
+            mobile/android/app/src/main/jniLibs/arm64-v8a/libstarmap_bridge.so
+          ls -lh mobile/android/app/src/main/jniLibs/arm64-v8a/libstarmap_bridge.so
+
+      - name: Ensure Android SDK Platform 35 & Build Tools 35.0.0
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -d "$SDK_ROOT/platforms/android-35" ] || [ ! -d "$SDK_ROOT/build-tools/35.0.0" ]; then
+            if [ -x "$SDKMANAGER" ]; then
+              yes | "$SDKMANAGER" --licenses >/dev/null || true
+              "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+            fi
+          fi
+
+      - name: Assemble Android debug candidate APK
+        working-directory: mobile/android
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Audit APK, ARM64 ELF, embedded SQLite 3.55.0 & permission posture
+        run: |
+          set -euo pipefail
+          mkdir -p dist-android
+          APK_SRC="mobile/android/app/build/outputs/apk/debug/app-debug.apk"
+          APK_OUT="dist-android/StarMap-Android-Candidate-arm64.apk"
+          SO_PATH="mobile/android/app/src/main/jniLibs/arm64-v8a/libstarmap_bridge.so"
+          AUDIT_JSON="dist-android/android-candidate-audit.json"
+
+          test -f "$APK_SRC"
+          cp "$APK_SRC" "$APK_OUT"
+
+          # Locate aapt2 from Android SDK build-tools
+          AAPT2="$(ls -d "${ANDROID_HOME}/build-tools"/*/aapt2 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$AAPT2" ] || [ ! -x "$AAPT2" ]; then
+            echo "ERROR: aapt2 not found under ${ANDROID_HOME}/build-tools" >&2
+            exit 1
+          fi
+
+          # Use NDK llvm-nm if present, falling back to GNU nm
+          NM_BIN="$TOOLCHAIN/bin/llvm-nm"
+          if [ ! -x "$NM_BIN" ]; then
+            NM_BIN="$(command -v nm)"
+          fi
+
+          export APK_OUT SO_PATH AUDIT_JSON AAPT2 NM_BIN
+          python3 - <<'PY'
+          import datetime
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          import zipfile
+
+          apk_path = os.environ["APK_OUT"]
+          so_path = os.environ["SO_PATH"]
+          audit_path = os.environ["AUDIT_JSON"]
+          aapt2 = os.environ["AAPT2"]
+          nm_bin = os.environ["NM_BIN"]
+
+          def sha256_file(path: str) -> str:
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          def run_cmd(cmd: list[str]) -> str:
+              return subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
+
+          errors: list[str] = []
+
+          # 1. Verify APK zip contents (unzip -l equivalent + exact entries)
+          unzip_listing = run_cmd(["unzip", "-l", apk_path])
+          with zipfile.ZipFile(apk_path, "r") as zf:
+              apk_entries = set(zf.namelist())
+
+          has_bridge_so = "lib/arm64-v8a/libstarmap_bridge.so" in apk_entries
+          has_jna_dispatch = "lib/arm64-v8a/libjnidispatch.so" in apk_entries
+          if not has_bridge_so:
+              errors.append("Missing lib/arm64-v8a/libstarmap_bridge.so in APK")
+          if not has_jna_dispatch:
+              errors.append("Missing lib/arm64-v8a/libjnidispatch.so in APK")
+
+          # 2. Verify ELF header architecture is AArch64 (readelf -h)
+          readelf_out = run_cmd(["readelf", "-h", so_path])
+          machine_match = re.search(r"Machine:\s+(.+)", readelf_out)
+          elf_machine = machine_match.group(1).strip() if machine_match else "UNKNOWN"
+          is_aarch64 = "AArch64" in elf_machine
+          if not is_aarch64:
+              errors.append(f"Expected AArch64 ELF machine, got: {elf_machine}")
+
+          # 3. Verify exported starmap_bridge C-ABI symbols (nm -D)
+          nm_out = run_cmd([nm_bin, "-D", "--defined-only", so_path])
+          required_symbols = [
+              "starmap_bridge_version",
+              "starmap_open_library",
+              "starmap_invoke",
+              "starmap_close_library",
+              "starmap_string_free",
+          ]
+          present_symbols = {
+              sym: bool(re.search(rf"\b{re.escape(sym)}\b", nm_out))
+              for sym in required_symbols
+          }
+          missing_symbols = [sym for sym, ok in present_symbols.items() if not ok]
+          if missing_symbols:
+              errors.append(f"Missing exported C-ABI symbols: {missing_symbols}")
+
+          # 4. Verify embedded SQLite 3.55.0 version string in libstarmap_bridge.so raw ELF bytes
+          with open(so_path, "rb") as so_f:
+              raw_so = so_f.read()
+          has_sqlite_3550 = (b"3.55.0\x00" in raw_so) or (b"3.55.0" in raw_so)
+          detected_sqlite_versions = sorted(
+              set(m.group(0).decode("ascii") for m in re.finditer(rb"3\.5\d\.\d+", raw_so))
+          )
+          if not has_sqlite_3550:
+              errors.append(
+                  f"Embedded SQLite 3.55.0 version string not found (detected: {detected_sqlite_versions})"
+              )
+
+          # 5. Verify APK permissions via aapt2 dump permissions
+          perm_out = run_cmd([aapt2, "dump", "permissions", apk_path])
+          declared_permissions = sorted(
+              set(re.findall(r"uses-permission:\s+name='([^']+)'", perm_out))
+          )
+          forbidden_permissions = [
+              "android.permission.ACCESS_BACKGROUND_LOCATION",
+              "android.permission.READ_EXTERNAL_STORAGE",
+              "android.permission.READ_MEDIA_IMAGES",
+          ]
+          found_forbidden = [
+              p for p in declared_permissions
+              if p in forbidden_permissions or any(f.split(".")[-1] in p for f in forbidden_permissions)
+          ]
+          if found_forbidden:
+              errors.append(f"Forbidden permissions found in APK: {found_forbidden}")
+
+          audit = {
+              "schemaVersion": 1,
+              "auditedAtUtc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              "artifact": {
+                  "apkFileName": os.path.basename(apk_path),
+                  "apkBytes": os.path.getsize(apk_path),
+                  "apkSha256": sha256_file(apk_path),
+                  "bridgeSoBytes": os.path.getsize(so_path),
+                  "bridgeSoSha256": sha256_file(so_path),
+              },
+              "checks": {
+                  "apkContainsBridgeSoArm64": has_bridge_so,
+                  "apkContainsJnaDispatchArm64": has_jna_dispatch,
+                  "elfMachine": elf_machine,
+                  "elfIsAArch64": is_aarch64,
+                  "exportedSymbols": present_symbols,
+                  "embeddedSqlite3550Present": has_sqlite_3550,
+                  "detectedSqliteVersionStrings": detected_sqlite_versions,
+                  "declaredPermissions": declared_permissions,
+                  "forbiddenPermissionsFound": found_forbidden,
+                  "permissionPostureClean": len(found_forbidden) == 0,
+              },
+              "passed": len(errors) == 0,
+              "errors": errors,
+          }
+
+          with open(audit_path, "w", encoding="utf-8") as f:
+              json.dump(audit, f, indent=2)
+              f.write("\n")
+
+          print(json.dumps(audit, indent=2))
+          if errors:
+              print("AUDIT FAILED:", errors, file=sys.stderr)
+              sys.exit(1)
+          PY
+          # Public CI verifies ARM64 NDK build, APK assembly, ELF/SQLite/permission audit only; no APK is published or uploaded.
