@@ -2014,7 +2014,7 @@
       var dotColor = LAYER_COLORS[idx % LAYER_COLORS.length];
       return (
         '<button type="button" class="tpl-card' + active + '" data-tpl="' + tpl.key + '">' +
-          '<span style="width:10px;height:10px;border-radius:50%;background:' + dotColor + ';flex-shrink:0;box-shadow:0 0 10px ' + dotColor + ';"></span>' +
+          '<span style="width:9px;height:9px;border-radius:50%;background:' + dotColor + ';flex-shrink:0;"></span>' +
           '<div><div style="font-size:12.5px;font-weight:700;">' + escapeHtml(tpl.title) + '</div>' +
           '<div style="font-size:10.5px;color:var(--ink-muted);margin-top:2px;">' + escapeHtml(tpl.desc) + '</div></div>' +
         '</button>'
