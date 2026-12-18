@@ -495,4 +495,74 @@ class Mob1OfflineCaptureTest {
             Files.deleteIfExists(tempDir)
         }
     }
+
+    @Test
+    fun listLayersDeleteEntryUndoAndBatchPatchPersistAcrossReopen() {
+        val bridge = StarMapMobileBridge()
+        val fixture = JSONObject(Files.readString(locateArchitectureFixture(), StandardCharsets.UTF_8))
+        val libraryId = fixture.getString("libraryId")
+
+        val tempDir = Files.createTempDirectory("starmap-mob1-p04-")
+        val dbPath = tempDir.resolve("starmap_p04_v5.db")
+
+        try {
+            val (_, controller1) = OfflineCaptureController.open(
+                libraryId = libraryId,
+                dbPath = dbPath.toString(),
+                bridge = bridge,
+            )
+            try {
+                seedArchitectureFixture(bridge, controller1.sessionHandle, fixture)
+                controller1.createFreeLayer("custom:coffee_walk", "城市咖啡漫游", "travel")
+
+                val layers = controller1.listLayers()
+                assertTrue(layers.any { it.layerId == OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID })
+                assertTrue(layers.any { it.layerId == "custom:coffee_walk" && it.resolveDisplayName() == "城市咖啡漫游" })
+
+                // Batch patch f_status to "visited"
+                val archEntries = controller1.queryLayer(OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID).entries
+                val batchReceipt = controller1.applyBatchPatch(
+                    layerId = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID,
+                    entryIds = archEntries.map { it.entryId },
+                    fieldKey = "f_status",
+                    newValue = "visited",
+                )
+                assertEquals(archEntries.size, batchReceipt.updatedCount)
+
+                // Delete an entry, undo restores it, then delete permanently
+                val targetId = "rec-01930000-0000-7000-8000-000000000203"
+                val del1 = controller1.deleteEntry(targetId)
+                assertTrue(del1.deleted)
+                assertEquals(2, controller1.queryLayer(OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID).totalCount)
+
+                val undoReceipt = controller1.undo()
+                assertTrue(undoReceipt.undone)
+                assertEquals(3, controller1.queryLayer(OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID).totalCount)
+
+                val del2 = controller1.deleteEntry(targetId)
+                assertTrue(del2.deleted)
+            } finally {
+                controller1.close()
+            }
+
+            // Reopen and verify layers + batch status + durable deletion survived restart
+            val (_, controller2) = OfflineCaptureController.open(
+                libraryId = libraryId,
+                dbPath = dbPath.toString(),
+                bridge = bridge,
+            )
+            try {
+                val reopenedLayers = controller2.listLayers()
+                assertTrue(reopenedLayers.any { it.layerId == "custom:coffee_walk" })
+                val reopenedArch = controller2.queryLayer(OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID)
+                assertEquals(2, reopenedArch.totalCount)
+                assertTrue(reopenedArch.entries.all { it.values.optString("f_status") == "visited" })
+            } finally {
+                controller2.close()
+            }
+        } finally {
+            deleteDbFiles(dbPath)
+            Files.deleteIfExists(tempDir)
+        }
+    }
 }

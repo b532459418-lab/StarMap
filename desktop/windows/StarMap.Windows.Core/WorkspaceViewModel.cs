@@ -274,8 +274,45 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
     {
         var client = StarMapNativeClient.Open(libraryId, dbPath, hostBridgeVersion, distribution);
         var vm = new WorkspaceViewModel(client);
-        vm.TryLoadExistingLayer(ArchitectureLayerId);
+        vm.LoadPersistedLayers();
         return vm;
+    }
+
+    public IReadOnlyList<LayerDef> ListLayers()
+    {
+        return _client.ListLayers();
+    }
+
+    public int LoadPersistedLayers()
+    {
+        var layers = _client.ListLayers();
+        if (layers.Count == 0)
+        {
+            return 0;
+        }
+
+        LayerIds.Clear();
+        LayerDisplayNames.Clear();
+
+        foreach (var layer in layers)
+        {
+            RegisterLayerDisplayName(layer);
+            if (!LayerIds.Contains(layer.LayerId))
+            {
+                LayerIds.Add(layer.LayerId);
+            }
+        }
+
+        ActiveLayerId = LayerIds.Contains(ArchitectureLayerId)
+            ? ArchitectureLayerId
+            : LayerIds[0];
+
+        if (ActiveMapDocument is null)
+        {
+            EnsureDefaultMapDocument();
+        }
+        RefreshView();
+        return layers.Count;
     }
 
     public bool TryLoadExistingLayer(string layerId)
@@ -481,11 +518,14 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
         string status = "draft",
         double? lat = null,
         double? lon = null,
-        string? note = null)
+        string? note = null,
+        string? entryId = null)
     {
         ClearError();
         var trimmedTitle = string.IsNullOrWhiteSpace(title) ? "未命名记录" : title.Trim();
-        var entryId = $"rec-{Guid.NewGuid():N}";
+        var resolvedEntryId = !string.IsNullOrWhiteSpace(entryId)
+            ? entryId.Trim()
+            : Guid.NewGuid().ToString("D");
         var patch = new Dictionary<string, object?>
         {
             ["f_title"] = trimmedTitle,
@@ -508,7 +548,7 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
         {
             RequestId = NextRequestId("create-record"),
             LayerId = ActiveLayerId,
-            EntryId = entryId,
+            EntryId = resolvedEntryId,
             EntityId = null,
             ExpectedRevision = null,
             Patch = patch,
@@ -521,6 +561,28 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
             RefreshView();
             SelectEntry(receipt.EntryId);
             LastStatusMessage = $"已新建记录「{trimmedTitle}」({receipt.PositionStatus})。";
+            return receipt;
+        }
+        catch (StarMapBridgeException ex)
+        {
+            RecordError(ex);
+            throw;
+        }
+    }
+
+    public DeleteEntryReceipt DeleteEntry(string entryId)
+    {
+        ClearError();
+        try
+        {
+            var receipt = _client.DeleteEntry(entryId);
+            if (string.Equals(SelectedEntryId, entryId, StringComparison.Ordinal))
+            {
+                SelectedEntryId = null;
+                SelectedEntry = null;
+            }
+            RefreshView();
+            LastStatusMessage = $"已删除记录 ({entryId})。";
             return receipt;
         }
         catch (StarMapBridgeException ex)
@@ -913,23 +975,33 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
             return null;
         }
 
+        var layerIdsToRegister = LayerIds.Count > 0
+            ? LayerIds.ToList()
+            : new List<string> { ActiveLayerId };
+        var layerRefs = new List<MapLayerRef>();
+        foreach (var layerId in layerIdsToRegister)
+        {
+            var refId = string.Equals(layerId, ArchitectureLayerId, StringComparison.Ordinal)
+                ? "ref-architecture"
+                : BuildUniqueLayerRefId(layerId, layerRefs);
+            layerRefs.Add(new MapLayerRef
+            {
+                RefId = refId,
+                LayerId = layerId,
+                PresetId = GuessPresetForLayerId(layerId),
+                Visible = true,
+                LabelFieldOverride = "f_title",
+            });
+        }
+
+        var primaryRefId = layerRefs[0].RefId;
         var doc = new MapDocument
         {
             MapId = "map-architecture-overview",
             Title = "Architecture Notes Map",
             Revision = 1,
             ThemeId = "editorial_light",
-            LayerRefs = new List<MapLayerRef>
-            {
-                new()
-                {
-                    RefId = "ref-architecture",
-                    LayerId = ActiveLayerId,
-                    PresetId = "pin.architectural.minimal",
-                    Visible = true,
-                    LabelFieldOverride = "f_title",
-                },
-            },
+            LayerRefs = layerRefs,
             Blocks = new List<MapBlock>
             {
                 new()
@@ -946,7 +1018,7 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
                     Kind = "map_canvas",
                     Order = 2,
                     Text = null,
-                    SourceLayerRef = "ref-architecture",
+                    SourceLayerRef = primaryRefId,
                 },
             },
         };
@@ -955,6 +1027,16 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
         ActiveMapDocument = doc;
         LibraryRevision = resp.LibraryRevision;
         return resp;
+    }
+
+    private static string GuessPresetForLayerId(string layerId)
+    {
+        var lower = layerId.ToLowerInvariant();
+        if (lower.Contains("bird")) return "pin.birding.amber";
+        if (lower.Contains("cinema") || lower.Contains("film")) return "pin.cinema.slate";
+        if (lower.Contains("travel") || lower.Contains("reading") || lower.Contains("coffee")) return "pin.reading.warm";
+        if (lower.Contains("architecture") || lower.Contains("arch")) return "pin.architectural.minimal";
+        return "pin.default.neutral";
     }
 
     public static string NormalizeProjection(string? projection)

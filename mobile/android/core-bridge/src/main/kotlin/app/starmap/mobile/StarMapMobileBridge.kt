@@ -111,6 +111,43 @@ data class QueryViewResult(
     val entries: List<EntryRecord>,
 )
 
+data class LayerSummary(
+    val layerId: String,
+    val name: Map<String, String>,
+    val definitionRevision: Long,
+    val rawJson: JSONObject,
+) {
+    fun resolveDisplayName(): String =
+        name["zh-Hans"]?.takeIf { it.isNotBlank() }
+            ?: name["en"]?.takeIf { it.isNotBlank() }
+            ?: name.values.firstOrNull { it.isNotBlank() }
+            ?: layerId
+}
+
+data class DeleteEntryReceipt(
+    val entryId: String,
+    val deleted: Boolean,
+    val libraryRevision: Long,
+)
+
+data class UndoReceipt(
+    val undone: Boolean,
+    val libraryRevision: Long,
+)
+
+data class BatchPatchPreview(
+    val layerId: String,
+    val fieldKey: String,
+    val affectedCount: Int,
+    val invalidEntryIds: List<String>,
+    val previewDigest: String,
+)
+
+data class BatchPatchReceipt(
+    val updatedCount: Int,
+    val libraryRevision: Long,
+)
+
 data class PortableBackupResult(
     val exported: Boolean,
     val targetPath: String,
@@ -206,6 +243,116 @@ class StarMapMobileBridge(
         }
         val data = parseEnvelope(invokeRaw(handle, cmd.toString())).getJSONObject("data")
         return data.getLong("libraryRevision")
+    }
+
+    fun listLayers(handle: Long): List<LayerSummary> {
+        val cmd = JSONObject().put("op", "list_layers")
+        val data = parseEnvelope(invokeRaw(handle, cmd.toString())).getJSONObject("data")
+        val rawLayers = data.getJSONArray("layers")
+        return buildList(rawLayers.length()) {
+            for (i in 0 until rawLayers.length()) {
+                val item = rawLayers.getJSONObject(i)
+                val nameObj = item.optJSONObject("name")
+                val nameMap = buildMap {
+                    if (nameObj != null) {
+                        val keys = nameObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            put(k, nameObj.optString(k, ""))
+                        }
+                    }
+                }
+                add(
+                    LayerSummary(
+                        layerId = item.getString("layerId"),
+                        name = nameMap,
+                        definitionRevision = item.optLong("definitionRevision", 1L),
+                        rawJson = item,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun deleteEntry(handle: Long, entryId: String): DeleteEntryReceipt {
+        val cmd = JSONObject().apply {
+            put("op", "delete_entry")
+            put("entry_id", entryId)
+        }
+        val data = parseEnvelope(invokeRaw(handle, cmd.toString())).getJSONObject("data")
+        return DeleteEntryReceipt(
+            entryId = data.getString("entryId"),
+            deleted = data.getBoolean("deleted"),
+            libraryRevision = data.getLong("libraryRevision"),
+        )
+    }
+
+    fun undo(handle: Long): UndoReceipt {
+        val cmd = JSONObject().put("op", "undo")
+        val data = parseEnvelope(invokeRaw(handle, cmd.toString())).getJSONObject("data")
+        return UndoReceipt(
+            undone = data.getBoolean("undone"),
+            libraryRevision = data.getLong("libraryRevision"),
+        )
+    }
+
+    fun previewBatchPatch(
+        handle: Long,
+        layerId: String,
+        entryIds: List<String>,
+        fieldKey: String,
+        newValue: Any?,
+    ): BatchPatchPreview {
+        val req = JSONObject().apply {
+            put("layerId", layerId)
+            put("entryIds", JSONArray(entryIds))
+            put("fieldKey", fieldKey)
+            put("newValue", newValue ?: JSONObject.NULL)
+        }
+        val cmd = JSONObject().apply {
+            put("op", "preview_batch_patch")
+            put("req", req)
+        }
+        val data = parseEnvelope(invokeRaw(handle, cmd.toString())).getJSONObject("data")
+        val rawInvalid = data.getJSONArray("invalidEntryIds")
+        val invalid = buildList(rawInvalid.length()) {
+            for (i in 0 until rawInvalid.length()) {
+                add(rawInvalid.getString(i))
+            }
+        }
+        return BatchPatchPreview(
+            layerId = data.getString("layerId"),
+            fieldKey = data.getString("fieldKey"),
+            affectedCount = data.getInt("affectedCount"),
+            invalidEntryIds = invalid,
+            previewDigest = data.getString("previewDigest"),
+        )
+    }
+
+    fun applyBatchPatch(
+        handle: Long,
+        layerId: String,
+        entryIds: List<String>,
+        fieldKey: String,
+        newValue: Any?,
+        expectedPreviewDigest: String,
+    ): BatchPatchReceipt {
+        val req = JSONObject().apply {
+            put("layerId", layerId)
+            put("entryIds", JSONArray(entryIds))
+            put("fieldKey", fieldKey)
+            put("newValue", newValue ?: JSONObject.NULL)
+        }
+        val cmd = JSONObject().apply {
+            put("op", "apply_batch_patch")
+            put("req", req)
+            put("expected_preview_digest", expectedPreviewDigest)
+        }
+        val data = parseEnvelope(invokeRaw(handle, cmd.toString())).getJSONObject("data")
+        return BatchPatchReceipt(
+            updatedCount = data.getInt("updatedCount"),
+            libraryRevision = data.getLong("libraryRevision"),
+        )
     }
 
     fun upsertEntity(handle: Long, entityJson: JSONObject): Long {

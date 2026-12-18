@@ -292,6 +292,27 @@ public sealed class UndoReceipt
     public ulong LibraryRevision { get; init; }
 }
 
+public sealed class ListLayersResponse
+{
+    [JsonPropertyName("libraryRevision")]
+    public ulong LibraryRevision { get; init; }
+
+    [JsonPropertyName("layers")]
+    public List<LayerDef> Layers { get; init; } = new();
+}
+
+public sealed class DeleteEntryReceipt
+{
+    [JsonPropertyName("entryId")]
+    public string EntryId { get; init; } = string.Empty;
+
+    [JsonPropertyName("deleted")]
+    public bool Deleted { get; init; }
+
+    [JsonPropertyName("libraryRevision")]
+    public ulong LibraryRevision { get; init; }
+}
+
 public sealed class BatchPatchRequest
 {
     [JsonPropertyName("layerId")]

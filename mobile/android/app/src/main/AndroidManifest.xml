@@ -9,7 +9,10 @@
           content:// handles across starmap_bridge (§4.1).
         - Foreground coarse/fine location is strictly optional: denying location never blocks
           offline observation saving (entries inherit linked building position or save unplaced).
+        - INTERNET is declared strictly for optional online basemap tile loading; local SQLite
+          data and offline vector map rendering remain 100% functional offline.
     -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 

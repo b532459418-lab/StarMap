@@ -91,6 +91,14 @@ public sealed class StarMapNativeClient : IDisposable
             "describe_layer");
     }
 
+    public IReadOnlyList<LayerDef> ListLayers()
+    {
+        var resp = InvokeRequired<ListLayersResponse>(
+            new { op = "list_layers" },
+            "list_layers");
+        return resp.Layers;
+    }
+
     public ulong UpsertEntity(EntityRecord entity)
     {
         var resp = InvokeRequired<LibraryRevisionResponse>(
@@ -104,6 +112,13 @@ public sealed class StarMapNativeClient : IDisposable
         return InvokeRequired<SaveEntryReceipt>(
             new { op = "save_entry", req = request },
             "save_entry");
+    }
+
+    public DeleteEntryReceipt DeleteEntry(string entryId)
+    {
+        return InvokeRequired<DeleteEntryReceipt>(
+            new { op = "delete_entry", entry_id = entryId },
+            "delete_entry");
     }
 
     public ResolvedPosition ResolveEntryPosition(string entryId)
