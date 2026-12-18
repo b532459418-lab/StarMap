@@ -499,6 +499,17 @@
     if (dataUrl) localPhotos[entryId] = dataUrl;
     else delete localPhotos[entryId];
     saveJsonStorage(STORAGE_PHOTOS_KEY, localPhotos);
+    try {
+      var mimeMatch = typeof dataUrl === "string" ? dataUrl.match(/^data:([^;]+);/i) : null;
+      window.dispatchEvent(new CustomEvent("starmap:photo-saved", {
+        detail: {
+          entryId: entryId,
+          layerId: appState.activeLayerId,
+          dataUrl: dataUrl || null,
+          mimeType: mimeMatch ? mimeMatch[1].toLowerCase() : "image/jpeg"
+        }
+      }));
+    } catch (_) {}
   }
 
   function formatTagLabel(raw) {
@@ -2408,8 +2419,47 @@
     });
   }
 
+  function exportLocalSyncSnapshot() {
+    var layers = (appState.layers || []).map(function (l) {
+      return {
+        layerId: l.layerId,
+        displayName: l.displayName,
+        schemaVersion: l.schemaVersion || 1,
+        accent: l.accent || null
+      };
+    });
+    var entries = [];
+    Object.keys(appState.recordsByLayer || {}).forEach(function (lid) {
+      var list = appState.recordsByLayer[lid] || [];
+      list.forEach(function (rec) {
+        var mergedNote = localNotes[rec.entryId] != null ? localNotes[rec.entryId] : (rec.note || "");
+        entries.push({
+          entryId: rec.entryId,
+          layerId: rec.layerId || lid,
+          title: rec.title,
+          material: rec.material || "",
+          year: rec.year || null,
+          status: rec.status || "visited",
+          lat: rec.lat != null ? rec.lat : null,
+          lon: rec.lon != null ? rec.lon : null,
+          city: rec.city || "",
+          note: mergedNote
+        });
+      });
+    });
+    return {
+      activeLayerId: appState.activeLayerId,
+      layers: layers,
+      entries: entries
+    };
+  }
+
   window.StarMapApp = {
     hydrateState: hydrateFromNative,
+    exportSyncSnapshot: exportLocalSyncSnapshot,
+    getLocalPhoto: function (entryId) { return entryId ? (localPhotos[entryId] || null) : null; },
+    listLocalPhotos: function () { return Object.assign({}, localPhotos); },
+    getSelectedEntryId: function () { return appState.selectedEntryId || null; },
     setView: setView,
     setTheme: function (t) { applyTheme(t, true); },
     setBasemap: applyBasemap,
