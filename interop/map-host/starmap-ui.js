@@ -55,6 +55,11 @@
     waterbird: "水鸟观测"
   };
 
+  var TAG_REVERSE_MAP = {};
+  Object.keys(TAG_LABEL_MAP).forEach(function (k) {
+    TAG_REVERSE_MAP[TAG_LABEL_MAP[k]] = k;
+  });
+
   var BASEMAP_SOURCES = {
     satellite: {
       label: "卫星",
@@ -177,6 +182,8 @@
     }
   ];
 
+  var activePlazaPacks = cloneDeep(PLAZA_PACKS);
+
   var STORY_ENRICHMENT = {
     "河湾图书馆": {
       city: "东京 · 日本",
@@ -269,6 +276,8 @@
   var viewportTimer = null;
   var declutterTimer = null;
   var svgUidCounter = 0;
+  var tileErrorTimestamps = [];
+  var hasAutoFallbackToOffline = false;
 
   /* ========================================================================
      Bespoke Atmospheric Editorial SVG Artworks + Real Uploaded Photo Covers
@@ -550,6 +559,22 @@
     return TAG_LABEL_MAP[key] || String(raw).trim();
   }
 
+  function normalizeMaterialKey(input, previousRaw) {
+    var trimmed = String(input == null ? "" : input).trim();
+    if (!trimmed) return "";
+    if (previousRaw && formatTagLabel(previousRaw) === trimmed) {
+      return String(previousRaw).trim();
+    }
+    if (Object.prototype.hasOwnProperty.call(TAG_REVERSE_MAP, trimmed)) {
+      return TAG_REVERSE_MAP[trimmed];
+    }
+    var lower = trimmed.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(TAG_LABEL_MAP, lower)) {
+      return lower;
+    }
+    return trimmed;
+  }
+
   function escapeHtml(str) {
     return String(str == null ? "" : str)
       .replace(/&/g, "&amp;")
@@ -600,10 +625,19 @@
     return null;
   }
 
+  function getRawRecordNote(record) {
+    if (!record) return "";
+    if (record.entryId && Object.prototype.hasOwnProperty.call(localNotes, record.entryId) && localNotes[record.entryId] != null) {
+      return String(localNotes[record.entryId]);
+    }
+    if (record.note != null) return String(record.note);
+    return "";
+  }
+
   function getRecordNote(record) {
     if (!record) return "";
-    if (record.note) return record.note;
-    if (localNotes[record.entryId]) return localNotes[record.entryId];
+    var raw = getRawRecordNote(record);
+    if (raw) return raw;
     if (STORY_ENRICHMENT[record.title] && STORY_ENRICHMENT[record.title].note) {
       return STORY_ENRICHMENT[record.title].note;
     }
@@ -640,7 +674,7 @@
         formatTagLabel(rec.material),
         rec.status,
         getRecordCity(rec),
-        getRecordNote(rec),
+        getRawRecordNote(rec),
         rec.year
       ].join(" ").toLowerCase();
       return hay.indexOf(q) >= 0;
@@ -853,6 +887,33 @@
         toleranceDeg: Math.max(0.15, 3.0 / Math.pow(2, map.getZoom() - 1))
       });
     });
+
+    map.on("error", function (ev) {
+      if (hasAutoFallbackToOffline || appState.basemap === "offline") return;
+      var isOfflineNav = typeof navigator !== "undefined" && navigator.onLine === false;
+      var srcId = ev && ev.sourceId ? String(ev.sourceId) : "";
+      var errMsg = ev && ev.error && ev.error.message ? String(ev.error.message) : "";
+      var isTileOrNetErr =
+        isOfflineNav ||
+        srcId === "starmap-basemap" ||
+        srcId === "starmap-labels" ||
+        Boolean(ev && ev.tile) ||
+        /tile|network|failed to fetch|load|ajax|status|timeout|err_|404|500|502|503|504/i.test(errMsg);
+      if (!isTileOrNetErr) return;
+
+      var now = Date.now();
+      tileErrorTimestamps = tileErrorTimestamps.filter(function (ts) {
+        return now - ts <= 10000;
+      });
+      tileErrorTimestamps.push(now);
+
+      if (isOfflineNav || tileErrorTimestamps.length >= 3) {
+        hasAutoFallbackToOffline = true;
+        tileErrorTimestamps = [];
+        applyBasemap("offline");
+        showToast("在线底图暂不可用，已自动切换至 L0 离线矢量底图");
+      }
+    });
   }
 
   function getCurrentViewport() {
@@ -908,6 +969,7 @@
 
   function applyBasemap(basemapKey) {
     if (!BASEMAP_SOURCES[basemapKey] && basemapKey !== "offline") basemapKey = "satellite";
+    tileErrorTimestamps = [];
     appState.basemap = basemapKey;
     syncMapControlsUi();
     rebuildMapStylePreserveCamera();
@@ -1333,7 +1395,7 @@
       document.getElementById("edit-coord").value = isPlaced(rec)
         ? rec.lat.toFixed(5) + ", " + rec.lon.toFixed(5)
         : "";
-      document.getElementById("edit-note").value = getRecordNote(rec);
+      document.getElementById("edit-note").value = getRawRecordNote(rec);
     }
   }
 
@@ -1428,12 +1490,118 @@
     });
   }
 
+  function normalizePlazaPack(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    var id = typeof raw.id === "string" ? raw.id.trim() : "";
+    var title = typeof raw.title === "string" ? raw.title.trim() : "";
+    if (!id || !title || !Array.isArray(raw.pins)) return null;
+
+    var creator = String(raw.creator || raw.author || "StarMap 社区同好").trim() || "StarMap 社区同好";
+    var category = String(raw.category || "精选主题").trim() || "精选主题";
+    var templateKey = String(raw.templateKey || "blank").trim() || "blank";
+    var subtitle = raw.subtitle != null
+      ? String(raw.subtitle)
+      : (raw.description != null ? String(raw.description) : "");
+    var savesText;
+    if (typeof raw.saves === "number" && !isNaN(raw.saves)) {
+      savesText = raw.saves + " 收藏";
+    } else if (raw.saves != null && String(raw.saves).trim()) {
+      savesText = String(raw.saves).trim();
+    } else {
+      savesText = "精选合集";
+    }
+    var badge = raw.badge != null && String(raw.badge).trim()
+      ? String(raw.badge).trim()
+      : "编辑精选 · 开源离线包";
+    var artKey = raw.artKey && String(raw.artKey).trim()
+      ? String(raw.artKey).trim()
+      : pickArtKey({ title: title, material: category, layerId: templateKey });
+
+    var pins = raw.pins
+      .filter(function (pin) { return pin && typeof pin === "object" && typeof pin.title === "string" && pin.title.trim(); })
+      .map(function (pin) {
+        var yr = pin.year != null && pin.year !== "" ? Number(pin.year) : null;
+        return {
+          title: pin.title.trim(),
+          material: pin.material != null ? String(pin.material).trim() : "",
+          year: yr != null && !isNaN(yr) ? yr : null,
+          status: pin.status || "visited",
+          lat: typeof pin.lat === "number" && !isNaN(pin.lat) ? pin.lat : null,
+          lon: typeof pin.lon === "number" && !isNaN(pin.lon) ? pin.lon : null,
+          city: pin.city != null ? String(pin.city) : "",
+          note: pin.note != null ? String(pin.note) : ""
+        };
+      });
+
+    return {
+      id: id,
+      category: category,
+      featured: Boolean(raw.featured),
+      templateKey: templateKey,
+      title: title,
+      subtitle: subtitle,
+      creator: creator,
+      author: creator,
+      avatar: raw.avatar && String(raw.avatar).trim() ? String(raw.avatar).trim() : creator.slice(0, 1),
+      avatarBg: raw.avatarBg || "linear-gradient(135deg,#0284c7,#6366f1)",
+      saves: savesText,
+      badge: badge,
+      artKey: artKey,
+      pins: pins
+    };
+  }
+
+  function setPlazaPacks(packs) {
+    if (!Array.isArray(packs) || packs.length === 0) return false;
+    var normalized = [];
+    for (var i = 0; i < packs.length; i++) {
+      var item = normalizePlazaPack(packs[i]);
+      if (item) normalized.push(item);
+    }
+    if (normalized.length === 0) return false;
+
+    activePlazaPacks = normalized;
+    if (appState.plazaCategory !== "全部精选") {
+      var hasCurrentCategory = activePlazaPacks.some(function (p) {
+        return p.category === appState.plazaCategory;
+      });
+      if (!hasCurrentCategory) {
+        appState.plazaCategory = "全部精选";
+      }
+    }
+    renderPlaza();
+    return true;
+  }
+
+  function getPlazaPacks() {
+    return activePlazaPacks.slice();
+  }
+
   function renderPlaza() {
-    var heroPack = PLAZA_PACKS[0];
-    document.getElementById("plaza-hero").innerHTML =
+    var heroEl = document.getElementById("plaza-hero");
+    var catsEl = document.getElementById("plaza-cats");
+    var grid = document.getElementById("plaza-grid");
+    if (!heroEl || !catsEl || !grid) return;
+
+    if (!activePlazaPacks || activePlazaPacks.length === 0) {
+      heroEl.innerHTML = "";
+      catsEl.innerHTML = "";
+      grid.innerHTML = "";
+      return;
+    }
+
+    var heroPack = activePlazaPacks[0];
+    for (var i = 0; i < activePlazaPacks.length; i++) {
+      if (activePlazaPacks[i].featured) {
+        heroPack = activePlazaPacks[i];
+        break;
+      }
+    }
+
+    heroEl.innerHTML =
       '<div class="plaza-hero-copy">' +
         '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-          '<span class="status-badge status-visited">编辑精选 · 开源离线包</span>' +
+          '<span class="status-badge status-visited">' + escapeHtml(heroPack.badge || "编辑精选 · 开源离线包") + '</span>' +
           '<span style="font-size:12px;color:var(--ink-muted);">' + escapeHtml(heroPack.pins.length + " 处精选坐标 · " + heroPack.saves) + '</span>' +
         '</div>' +
         '<h2 class="plaza-hero-title">' + escapeHtml(heroPack.title) + '</h2>' +
@@ -1448,8 +1616,12 @@
       '</div>' +
       '<div class="plaza-hero-art">' + renderCoverSvg(heroPack.artKey) + '</div>';
 
-    var cats = ["全部精选", "建筑巡礼", "湿地观鸟", "咖啡漫游", "电影取景地", "秘境徒步"];
-    var catsEl = document.getElementById("plaza-cats");
+    var cats = ["全部精选"];
+    activePlazaPacks.forEach(function (p) {
+      if (p.category && cats.indexOf(p.category) < 0) {
+        cats.push(p.category);
+      }
+    });
     catsEl.innerHTML = cats.map(function (c) {
       var active = c === appState.plazaCategory ? " active" : "";
       return '<button type="button" class="layer-chip' + active + '" data-plaza-cat="' + escapeHtml(c) + '">' + escapeHtml(c) + '</button>';
@@ -1462,11 +1634,10 @@
       });
     });
 
-    var visiblePacks = PLAZA_PACKS.filter(function (p) {
+    var visiblePacks = activePlazaPacks.filter(function (p) {
       return appState.plazaCategory === "全部精选" || p.category === appState.plazaCategory;
     });
 
-    var grid = document.getElementById("plaza-grid");
     grid.innerHTML = visiblePacks.map(function (pack) {
       return (
         '<article class="polaroid-card">' +
@@ -1919,7 +2090,7 @@
       material: rec.material || "",
       year: rec.year || null,
       status: nextStatus,
-      note: getRecordNote(rec),
+      note: getRawRecordNote(rec),
       lat: rec.lat,
       lon: rec.lon
     });
@@ -1934,7 +2105,7 @@
     pushUndoSnapshot();
 
     var title = document.getElementById("edit-title").value.trim() || rec.title;
-    var material = document.getElementById("edit-material").value.trim();
+    var material = normalizeMaterialKey(document.getElementById("edit-material").value, rec.material);
     var yearRaw = document.getElementById("edit-year").value.trim();
     var year = yearRaw ? parseInt(yearRaw, 10) : null;
     if (isNaN(year)) year = null;
@@ -1995,7 +2166,7 @@
     ev.preventDefault();
     var title = document.getElementById("new-rec-title").value.trim();
     if (!title) return;
-    var material = document.getElementById("new-rec-material").value.trim();
+    var material = normalizeMaterialKey(document.getElementById("new-rec-material").value, "");
     var yearRaw = document.getElementById("new-rec-year").value.trim();
     var year = yearRaw ? parseInt(yearRaw, 10) : new Date().getFullYear();
     if (isNaN(year)) year = new Date().getFullYear();
@@ -2100,14 +2271,15 @@
 
   function clonePlazaPack(packId) {
     var pack = null;
-    for (var i = 0; i < PLAZA_PACKS.length; i++) {
-      if (PLAZA_PACKS[i].id === packId) { pack = PLAZA_PACKS[i]; break; }
+    for (var i = 0; i < activePlazaPacks.length; i++) {
+      if (activePlazaPacks[i].id === packId) { pack = activePlazaPacks[i]; break; }
     }
     if (!pack) return;
 
-    var layerId = "custom:" + pack.templateKey + "_" + Math.random().toString(16).slice(2, 10);
+    var templateKey = pack.templateKey || "blank";
+    var layerId = "custom:" + templateKey + "_" + Math.random().toString(16).slice(2, 10);
     var color = LAYER_COLORS[appState.layers.length % LAYER_COLORS.length];
-    var clonedRecords = pack.pins.map(function (p) {
+    var clonedRecords = (pack.pins || []).map(function (p) {
       var id = generateUuidV4();
       if (p.note) saveLocalNote(id, p.note);
       return {
@@ -2148,7 +2320,7 @@
       type: "clone_plaza_pack",
       layerId: layerId,
       displayName: pack.title.slice(0, 14),
-      templateKey: pack.templateKey,
+      templateKey: templateKey,
       pins: hostPins
     });
 
@@ -2220,31 +2392,114 @@
         return {
           layerId: l.layerId,
           displayName: l.displayName || l.layerId,
-          color: l.color || LAYER_COLORS[idx % LAYER_COLORS.length]
+          color: l.color || LAYER_COLORS[idx % LAYER_COLORS.length],
+          schemaVersion: l.schemaVersion || 1,
+          accent: l.accent != null ? l.accent : null
         };
       });
+      if (!data.activeLayerId) {
+        var hasCurrentActive = appState.layers.some(function (l) {
+          return l.layerId === appState.activeLayerId;
+        });
+        if (!hasCurrentActive) {
+          appState.activeLayerId = appState.layers[0].layerId;
+        }
+      }
     }
     if (data.activeLayerId) {
       appState.activeLayerId = data.activeLayerId;
     }
-    if (Array.isArray(data.entries)) {
-      appState.recordsByLayer[appState.activeLayerId] = data.entries.map(function (e) {
-        var enriched = STORY_ENRICHMENT[e.title] || {};
-        return {
-          entryId: e.entryId,
-          layerId: e.layerId || appState.activeLayerId,
-          title: e.title || "未命名地点",
-          material: e.material || "",
-          year: e.year != null ? e.year : null,
-          status: e.status || "visited",
-          lat: typeof e.lat === "number" ? e.lat : null,
-          lon: typeof e.lon === "number" ? e.lon : null,
-          city: e.city || enriched.city || "",
-          artKey: e.artKey || enriched.artKey || null,
-          note: e.note || localNotes[e.entryId] || enriched.note || ""
-        };
+
+    var notesDirty = false;
+    var photosDirty = false;
+
+    function normalizeHydratedEntry(e, fallbackLayerId) {
+      var enriched = STORY_ENRICHMENT[e.title] || {};
+      var lid = e.layerId || fallbackLayerId || appState.activeLayerId;
+      var hasRemoteNote = typeof e.note === "string" && e.note.length > 0;
+      if (hasRemoteNote && e.entryId && localNotes[e.entryId] !== e.note) {
+        localNotes[e.entryId] = e.note;
+        notesDirty = true;
+      }
+      var rawNote = hasRemoteNote
+        ? e.note
+        : (e.entryId && Object.prototype.hasOwnProperty.call(localNotes, e.entryId) && localNotes[e.entryId] != null
+            ? String(localNotes[e.entryId])
+            : "");
+      return {
+        entryId: e.entryId,
+        layerId: lid,
+        title: e.title || "未命名地点",
+        material: e.material || "",
+        year: e.year != null ? e.year : null,
+        status: e.status || "visited",
+        lat: typeof e.lat === "number" ? e.lat : null,
+        lon: typeof e.lon === "number" ? e.lon : null,
+        city: e.city || enriched.city || "",
+        artKey: e.artKey || enriched.artKey || null,
+        note: rawNote
+      };
+    }
+
+    if (data.recordsByLayer && typeof data.recordsByLayer === "object" && !Array.isArray(data.recordsByLayer)) {
+      Object.keys(data.recordsByLayer).forEach(function (lid) {
+        var bucket = data.recordsByLayer[lid];
+        if (Array.isArray(bucket)) {
+          appState.recordsByLayer[lid] = bucket.map(function (e) {
+            return normalizeHydratedEntry(e, lid);
+          });
+        }
       });
     }
+
+    if (Array.isArray(data.entries)) {
+      var grouped = {};
+      data.entries.forEach(function (e) {
+        var rec = normalizeHydratedEntry(e, appState.activeLayerId);
+        if (!grouped[rec.layerId]) grouped[rec.layerId] = [];
+        grouped[rec.layerId].push(rec);
+      });
+      Object.keys(grouped).forEach(function (lid) {
+        appState.recordsByLayer[lid] = grouped[lid];
+      });
+      if (!Object.prototype.hasOwnProperty.call(grouped, appState.activeLayerId)) {
+        appState.recordsByLayer[appState.activeLayerId] = [];
+      }
+    }
+
+    if (Array.isArray(data.deletedEntryIds) && data.deletedEntryIds.length > 0) {
+      var deletedMap = {};
+      data.deletedEntryIds.forEach(function (id) {
+        if (id) deletedMap[String(id)] = true;
+      });
+      Object.keys(appState.recordsByLayer).forEach(function (lid) {
+        var list = appState.recordsByLayer[lid];
+        if (Array.isArray(list)) {
+          appState.recordsByLayer[lid] = list.filter(function (rec) {
+            return !(rec && rec.entryId && deletedMap[rec.entryId]);
+          });
+        }
+      });
+      Object.keys(deletedMap).forEach(function (id) {
+        if (Object.prototype.hasOwnProperty.call(localNotes, id)) {
+          delete localNotes[id];
+          notesDirty = true;
+        }
+        if (Object.prototype.hasOwnProperty.call(localPhotos, id)) {
+          delete localPhotos[id];
+          photosDirty = true;
+        }
+      });
+      if (appState.selectedEntryId && deletedMap[appState.selectedEntryId]) {
+        appState.selectedEntryId = null;
+        appState.detailOpen = false;
+        appState.editDrawerOpen = false;
+      }
+    }
+
+    if (notesDirty) saveJsonStorage(STORAGE_NOTES_KEY, localNotes);
+    if (photosDirty) saveJsonStorage(STORAGE_PHOTOS_KEY, localPhotos);
+
     if (data.selectedEntryId !== undefined) {
       appState.selectedEntryId = data.selectedEntryId;
     }
@@ -2485,7 +2740,6 @@
     Object.keys(appState.recordsByLayer || {}).forEach(function (lid) {
       var list = appState.recordsByLayer[lid] || [];
       list.forEach(function (rec) {
-        var mergedNote = localNotes[rec.entryId] != null ? localNotes[rec.entryId] : (rec.note || "");
         entries.push({
           entryId: rec.entryId,
           layerId: rec.layerId || lid,
@@ -2496,7 +2750,7 @@
           lat: rec.lat != null ? rec.lat : null,
           lon: rec.lon != null ? rec.lon : null,
           city: rec.city || "",
-          note: mergedNote
+          note: getRawRecordNote(rec)
         });
       });
     });
@@ -2510,6 +2764,9 @@
   window.StarMapApp = {
     hydrateState: hydrateFromNative,
     exportSyncSnapshot: exportLocalSyncSnapshot,
+    setPlazaPacks: setPlazaPacks,
+    getPlazaPacks: getPlazaPacks,
+    clonePlazaPack: clonePlazaPack,
     getLocalPhoto: function (entryId) { return entryId ? (localPhotos[entryId] || null) : null; },
     listLocalPhotos: function () { return Object.assign({}, localPhotos); },
     getSelectedEntryId: function () { return appState.selectedEntryId || null; },
