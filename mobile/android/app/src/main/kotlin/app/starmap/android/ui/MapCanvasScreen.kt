@@ -6,27 +6,43 @@ import android.os.Looper
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.IOException
 
 private const val MAP_HOST_VIRTUAL_HOST = "starmap.local"
@@ -55,6 +71,8 @@ data class PickedFeatureUi(
 data class MapCanvasUiState(
     val hydratedStateJson: String? = null,
     val pendingPhotoScript: String? = null,
+    val pendingPhotoScriptNonce: Long = 0L,
+    val isLightTheme: Boolean = false,
     val sceneJson: String? = null,
     val projection: String = "globe3d",
     val featureCount: Int = 0,
@@ -81,15 +99,29 @@ fun MapCanvasScreen(
     uiState: MapCanvasUiState,
     onHostReady: (MapViewportState) -> Unit,
     onAppMessage: (JSONObject) -> Unit,
+    onPhotoScriptConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val latestHydratedJson by rememberUpdatedState(uiState.hydratedStateJson)
     val latestOnHostReady by rememberUpdatedState(onHostReady)
     val latestOnAppMessage by rememberUpdatedState(onAppMessage)
+    val latestOnPhotoScriptConsumed by rememberUpdatedState(onPhotoScriptConsumed)
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var hostReady by remember { mutableStateOf(false) }
     var lastPushedHydratedJson by remember { mutableStateOf<String?>(null) }
+    var lastConsumedScriptNonce by remember { mutableStateOf(0L) }
+    var webViewErrorMessage by remember { mutableStateOf<String?>(null) }
+    var webViewRetryNonce by remember { mutableStateOf(0) }
+
+    val bgComposeColor = if (uiState.isLightTheme) Color(0xFFF5F6F8) else Color(0xFF030816)
+    val bgAndroidColor = if (uiState.isLightTheme) {
+        android.graphics.Color.parseColor("#F5F6F8")
+    } else {
+        android.graphics.Color.parseColor("#030816")
+    }
+    val fgTitleColor = if (uiState.isLightTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+    val fgBodyColor = if (uiState.isLightTheme) Color(0xFF475569) else Color(0xFF94A3B8)
 
     fun pushHydratedToWebView(view: WebView?, json: String?) {
         if (view == null || json.isNullOrBlank()) return
@@ -105,112 +137,205 @@ fun MapCanvasScreen(
         }
     }
 
-    LaunchedEffect(uiState.pendingPhotoScript, hostReady) {
+    LaunchedEffect(uiState.pendingPhotoScriptNonce, uiState.pendingPhotoScript, hostReady) {
         val script = uiState.pendingPhotoScript
-        if (hostReady && !script.isNullOrBlank()) {
+        val nonce = uiState.pendingPhotoScriptNonce
+        if (hostReady && !script.isNullOrBlank() && nonce != lastConsumedScriptNonce) {
+            lastConsumedScriptNonce = nonce
             webViewRef?.evaluateJavascript(script, null)
+            latestOnPhotoScriptConsumed()
         }
     }
 
     DisposableEffect(webViewRef) {
+        val current = webViewRef
         onDispose {
-            webViewRef?.let { wv ->
-                wv.removeJavascriptInterface("StarMapAndroidBridge")
-                wv.stopLoading()
-                wv.destroy()
+            current?.let { wv ->
+                runCatching { wv.removeJavascriptInterface("StarMapAndroidBridge") }
+                runCatching { wv.stopLoading() }
+                runCatching { wv.destroy() }
             }
-            webViewRef = null
-            hostReady = false
+            if (webViewRef === current) {
+                webViewRef = null
+                hostReady = false
+            }
         }
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF030816))
+            .background(bgComposeColor)
             .systemBarsPadding(),
     ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { context ->
-                val mainHandler = Handler(Looper.getMainLooper())
-                WebView(context).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                    setBackgroundColor(android.graphics.Color.parseColor("#030816"))
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    @Suppress("DEPRECATION")
-                    settings.databaseEnabled = true
-                    settings.allowFileAccess = true
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    settings.useWideViewPort = true
-                    settings.loadWithOverviewMode = true
+        if (webViewErrorMessage == null) {
+            key(webViewRetryNonce) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { context ->
+                        val mainHandler = Handler(Looper.getMainLooper())
+                        WebView(context).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                            setBackgroundColor(bgAndroidColor)
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            @Suppress("DEPRECATION")
+                            settings.databaseEnabled = true
+                            settings.allowFileAccess = false
+                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
 
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldInterceptRequest(
-                            view: WebView,
-                            request: WebResourceRequest,
-                        ): WebResourceResponse? {
-                            val uri = request.url ?: return null
-                            if (!uri.host.equals(MAP_HOST_VIRTUAL_HOST, ignoreCase = true)) {
-                                return super.shouldInterceptRequest(view, request)
-                            }
-                            val rawPath = uri.path.orEmpty().trimStart('/')
-                            val assetPath = rawPath.ifEmpty { "starmap-map-host.html" }
-                            if (assetPath.contains("..")) {
-                                return null
-                            }
-                            return try {
-                                val stream = context.assets.open(assetPath)
-                                val mimeType = mimeTypeForAssetPath(assetPath)
-                                WebResourceResponse(
-                                    mimeType,
-                                    "UTF-8",
-                                    200,
-                                    "OK",
-                                    mapOf("Access-Control-Allow-Origin" to "*"),
-                                    stream,
-                                )
-                            } catch (_: IOException) {
-                                null
-                            }
-                        }
-
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            super.onPageFinished(view, url)
-                            pushHydratedToWebView(view, latestHydratedJson)
-                        }
-                    }
-
-                    addJavascriptInterface(
-                        StarMapAndroidJsBridge(mainHandler) { rawPayload ->
-                            runCatching {
-                                val msg = JSONObject(rawPayload)
-                                if (msg.optString("type") == "ready") {
-                                    hostReady = true
-                                    val vp = parseViewport(msg.optJSONObject("viewport"))
-                                    latestOnHostReady(vp)
-                                    pushHydratedToWebView(this, latestHydratedJson)
-                                } else {
-                                    latestOnAppMessage(msg)
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(
+                                    view: WebView,
+                                    request: WebResourceRequest,
+                                ): WebResourceResponse? {
+                                    val uri = request.url ?: return null
+                                    if (!uri.host.equals(MAP_HOST_VIRTUAL_HOST, ignoreCase = true)) {
+                                        return super.shouldInterceptRequest(view, request)
+                                    }
+                                    val rawPath = uri.path.orEmpty().trimStart('/')
+                                    val assetPath = rawPath.ifEmpty { "starmap-map-host.html" }
+                                    if (assetPath.contains("..")) {
+                                        return notFoundResponse()
+                                    }
+                                    return try {
+                                        val stream = context.assets.open(assetPath)
+                                        val mimeType = mimeTypeForAssetPath(assetPath)
+                                        WebResourceResponse(
+                                            mimeType,
+                                            "UTF-8",
+                                            200,
+                                            "OK",
+                                            mapOf("Access-Control-Allow-Origin" to "*"),
+                                            stream,
+                                        )
+                                    } catch (_: IOException) {
+                                        notFoundResponse()
+                                    }
                                 }
-                            }.onFailure { err ->
-                                Log.w(MAP_CANVAS_TAG, "Failed to handle WebView message: $rawPayload", err)
-                            }
-                        },
-                        "StarMapAndroidBridge",
-                    )
 
-                    webViewRef = this
-                    loadUrl(MAP_HOST_ASSET_URL)
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    pushHydratedToWebView(view, latestHydratedJson)
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?,
+                                ) {
+                                    super.onReceivedError(view, request, error)
+                                    if (request?.isForMainFrame == true) {
+                                        val desc = error?.description?.toString()?.ifBlank { null }
+                                            ?: "地图画布加载失败"
+                                        Log.w(MAP_CANVAS_TAG, "WebView main-frame error: $desc")
+                                        hostReady = false
+                                        webViewErrorMessage = "地图画布加载异常：$desc"
+                                    }
+                                }
+
+                                override fun onRenderProcessGone(
+                                    view: WebView?,
+                                    detail: RenderProcessGoneDetail?,
+                                ): Boolean {
+                                    Log.w(
+                                        MAP_CANVAS_TAG,
+                                        "WebView render process gone (didCrash=${detail?.didCrash()})",
+                                    )
+                                    hostReady = false
+                                    if (view != null) {
+                                        runCatching { (view.parent as? ViewGroup)?.removeView(view) }
+                                        runCatching { view.removeJavascriptInterface("StarMapAndroidBridge") }
+                                        runCatching { view.destroy() }
+                                    }
+                                    if (webViewRef === view) {
+                                        webViewRef = null
+                                    }
+                                    webViewErrorMessage = "地图渲染进程意外中断，点击下方按钮即可重新加载"
+                                    return true
+                                }
+                            }
+
+                            addJavascriptInterface(
+                                StarMapAndroidJsBridge(mainHandler) { rawPayload ->
+                                    runCatching {
+                                        val msg = JSONObject(rawPayload)
+                                        if (msg.optString("type") == "ready") {
+                                            hostReady = true
+                                            val vp = parseViewport(msg.optJSONObject("viewport"))
+                                            latestOnHostReady(vp)
+                                            pushHydratedToWebView(this, latestHydratedJson)
+                                        } else {
+                                            latestOnAppMessage(msg)
+                                        }
+                                    }.onFailure { err ->
+                                        Log.w(MAP_CANVAS_TAG, "Failed to handle WebView message: $rawPayload", err)
+                                    }
+                                },
+                                "StarMapAndroidBridge",
+                            )
+
+                            webViewRef = this
+                            loadUrl(MAP_HOST_ASSET_URL)
+                        }
+                    },
+                    update = { webView ->
+                        webView.setBackgroundColor(bgAndroidColor)
+                    },
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(bgComposeColor)
+                    .padding(horizontal = 32.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "地图画布暂不可用",
+                    color = fgTitleColor,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = webViewErrorMessage ?: "请重新加载地图画布",
+                    color = fgBodyColor,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                Button(
+                    onClick = {
+                        hostReady = false
+                        lastPushedHydratedJson = null
+                        webViewErrorMessage = null
+                        webViewRetryNonce += 1
+                    },
+                ) {
+                    Text(text = "重新加载")
                 }
-            },
-        )
+            }
+        }
     }
 }
+
+private fun notFoundResponse(): WebResourceResponse = WebResourceResponse(
+    "text/plain",
+    "utf-8",
+    404,
+    "Not Found",
+    emptyMap(),
+    ByteArrayInputStream("Not Found".toByteArray(Charsets.UTF_8)),
+)
 
 private fun mimeTypeForAssetPath(assetPath: String): String {
     val cleanPath = assetPath.substringBefore('?').substringBefore('#').lowercase()

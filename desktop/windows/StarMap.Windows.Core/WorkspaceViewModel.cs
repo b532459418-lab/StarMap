@@ -886,6 +886,44 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    /// <summary>
+    /// Atomically applies multiple field updates (including optional f_point coordinates)
+    /// to an existing record in a single SaveEntry call (1 SQLite transaction and 1 Undo step).
+    /// </summary>
+    public SaveEntryReceipt UpdateRecordFields(string entryId, IDictionary<string, object?> fieldPatch)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(entryId);
+        ArgumentNullException.ThrowIfNull(fieldPatch);
+
+        ClearError();
+        var current = Entries.FirstOrDefault(r => r.EntryId == entryId);
+        var patchCopy = new Dictionary<string, object?>(fieldPatch);
+        var req = new SaveEntryRequest
+        {
+            RequestId = NextRequestId("update-record"),
+            LayerId = ActiveLayerId,
+            EntryId = entryId,
+            EntityId = current?.EntityId,
+            ExpectedRevision = current?.Revision,
+            Patch = patchCopy,
+            TaskId = null,
+        };
+
+        try
+        {
+            var receipt = _client.SaveEntry(req);
+            RefreshView();
+            SelectEntry(entryId);
+            LastStatusMessage = $"Updated {patchCopy.Count} field(s) on {entryId} (rev {receipt.EntryRevision}, {receipt.PositionStatus}).";
+            return receipt;
+        }
+        catch (StarMapBridgeException ex)
+        {
+            RecordError(ex);
+            throw;
+        }
+    }
+
     public SaveEntryReceipt PlaceEntry(string entryId, double lat, double lon, string precision = "exact")
     {
         return EditField(entryId, "f_point", new GeoPoint

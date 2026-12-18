@@ -14,6 +14,14 @@
   var STORAGE_NOTES_KEY = "starmap_2026_notes_v1";
   var STORAGE_PHOTOS_KEY = "starmap_2026_photos_v1";
   var STORAGE_FAVS_KEY = "starmap_2026_favs_v1";
+  var PHOTO_DB_NAME = "starmap_photos_db_v1";
+  var PHOTO_STORE_NAME = "photos";
+  var PHOTO_DB_VERSION = 1;
+  var WEBGL_PIN_THRESHOLD = 40;
+  var WEBGL_PINS_SOURCE_ID = "starmap-webgl-pins";
+  var WEBGL_CLUSTERS_LAYER_ID = "starmap-webgl-clusters";
+  var WEBGL_CLUSTER_COUNT_LAYER_ID = "starmap-webgl-cluster-count";
+  var WEBGL_UNCLUSTERED_LAYER_ID = "starmap-webgl-unclustered-point";
 
   var SUN_SVG =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
@@ -233,7 +241,14 @@
   }
 
   var localNotes = loadJsonStorage(STORAGE_NOTES_KEY, {});
-  var localPhotos = loadJsonStorage(STORAGE_PHOTOS_KEY, {});
+  var photoDb = null;
+  var photoDbOpening = false;
+  var photoDbUnavailable = false;
+  var photoDbReadyCallbacks = [];
+  var photoDbErrorCallbacks = [];
+  var pendingPhotoOps = {};
+  var sessionPhotoOverrides = {};
+  var localPhotos = hasIndexedDb() ? {} : loadJsonStorage(STORAGE_PHOTOS_KEY, {});
   var localFavs = loadJsonStorage(STORAGE_FAVS_KEY, { "rec-arch-1": true, "rec-arch-3": true });
   var pendingPhotoTarget = null; /* "new_record" or entryId */
   var draftNewRecordPhoto = null;
@@ -272,9 +287,11 @@
 
   var map = null;
   var markersList = [];
+  var isWebglPinMode = false;
   var toastTimer = null;
   var viewportTimer = null;
   var declutterTimer = null;
+  var searchDebounceTimer = null;
   var svgUidCounter = 0;
   var tileErrorTimestamps = [];
   var hasAutoFallbackToOffline = false;
@@ -535,11 +552,278 @@
     saveJsonStorage(STORAGE_NOTES_KEY, localNotes);
   }
 
+  function isQuotaExceededError(err) {
+    if (!err) return false;
+    var name = String(err.name || "");
+    var code = err.code;
+    return name === "QuotaExceededError" ||
+      name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+      code === 22 ||
+      code === 1014;
+  }
+
+  function hasIndexedDb() {
+    try {
+      return typeof window !== "undefined" &&
+        Boolean(window.indexedDB && typeof window.indexedDB.open === "function") &&
+        !photoDbUnavailable;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function savePhotosToLocalStorageFallback() {
+    try {
+      window.localStorage.setItem(STORAGE_PHOTOS_KEY, JSON.stringify(localPhotos));
+      return true;
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        showToast("本地照片存储空间已满，请清理部分旧照片或使用云端备份");
+      }
+      return false;
+    }
+  }
+
+  function flushPendingPhotoOps(db) {
+    var keys = Object.keys(pendingPhotoOps);
+    if (!db || keys.length === 0) return;
+    var ops = pendingPhotoOps;
+    pendingPhotoOps = {};
+    try {
+      var tx = db.transaction(PHOTO_STORE_NAME, "readwrite");
+      var store = tx.objectStore(PHOTO_STORE_NAME);
+      keys.forEach(function (entryId) {
+        var val = ops[entryId];
+        if (val) store.put({ entryId: entryId, dataUrl: val });
+        else store.delete(entryId);
+      });
+      tx.onerror = function () {
+        if (isQuotaExceededError(tx.error)) {
+          showToast("本地照片存储空间已满，请清理部分旧照片或使用云端备份");
+        }
+      };
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        showToast("本地照片存储空间已满，请清理部分旧照片或使用云端备份");
+      }
+    }
+  }
+
+  function openPhotoDb(onReady, onError) {
+    if (photoDb) {
+      if (onReady) onReady(photoDb);
+      return;
+    }
+    if (!hasIndexedDb()) {
+      if (onError) onError();
+      return;
+    }
+    if (photoDbOpening) {
+      if (onReady) photoDbReadyCallbacks.push(onReady);
+      if (onError) photoDbErrorCallbacks.push(onError);
+      return;
+    }
+    photoDbOpening = true;
+    if (onReady) photoDbReadyCallbacks.push(onReady);
+    if (onError) photoDbErrorCallbacks.push(onError);
+
+    try {
+      var req = window.indexedDB.open(PHOTO_DB_NAME, PHOTO_DB_VERSION);
+      req.onupgradeneeded = function (ev) {
+        var db = ev && ev.target ? ev.target.result : req.result;
+        if (db && !db.objectStoreNames.contains(PHOTO_STORE_NAME)) {
+          db.createObjectStore(PHOTO_STORE_NAME, { keyPath: "entryId" });
+        }
+      };
+      req.onsuccess = function (ev) {
+        photoDbOpening = false;
+        photoDb = ev && ev.target ? ev.target.result : req.result;
+        flushPendingPhotoOps(photoDb);
+        var cbs = photoDbReadyCallbacks.slice();
+        photoDbReadyCallbacks = [];
+        photoDbErrorCallbacks = [];
+        cbs.forEach(function (fn) {
+          try { fn(photoDb); } catch (_) {}
+        });
+      };
+      req.onerror = function () {
+        photoDbOpening = false;
+        photoDbUnavailable = true;
+        var errs = photoDbErrorCallbacks.slice();
+        photoDbReadyCallbacks = [];
+        photoDbErrorCallbacks = [];
+        errs.forEach(function (fn) {
+          try { fn(); } catch (_) {}
+        });
+      };
+    } catch (_) {
+      photoDbOpening = false;
+      photoDbUnavailable = true;
+      var errs = photoDbErrorCallbacks.slice();
+      photoDbReadyCallbacks = [];
+      photoDbErrorCallbacks = [];
+      errs.forEach(function (fn) {
+        try { fn(); } catch (_) {}
+      });
+    }
+  }
+
+  function persistPhotoRecord(entryId, dataUrl) {
+    if (!entryId) return true;
+    if (!hasIndexedDb()) {
+      return savePhotosToLocalStorageFallback();
+    }
+    if (!photoDb) {
+      pendingPhotoOps[entryId] = dataUrl || null;
+      openPhotoDb(null, function () {
+        savePhotosToLocalStorageFallback();
+      });
+      return true;
+    }
+    try {
+      var tx = photoDb.transaction(PHOTO_STORE_NAME, "readwrite");
+      var store = tx.objectStore(PHOTO_STORE_NAME);
+      if (dataUrl) store.put({ entryId: entryId, dataUrl: dataUrl });
+      else store.delete(entryId);
+      tx.onerror = function () {
+        if (isQuotaExceededError(tx.error)) {
+          showToast("本地照片存储空间已满，请清理部分旧照片或使用云端备份");
+        }
+      };
+      return true;
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        showToast("本地照片存储空间已满，请清理部分旧照片或使用云端备份");
+      }
+      return false;
+    }
+  }
+
+  function hydratePhotosFromIndexedDb() {
+    if (!hasIndexedDb()) {
+      var fallbackMap = loadJsonStorage(STORAGE_PHOTOS_KEY, {});
+      var loadedFallback = 0;
+      if (fallbackMap && typeof fallbackMap === "object") {
+        Object.keys(fallbackMap).forEach(function (k) {
+          if (fallbackMap[k] && !Object.prototype.hasOwnProperty.call(sessionPhotoOverrides, k)) {
+            localPhotos[k] = fallbackMap[k];
+            loadedFallback++;
+          }
+        });
+      }
+      if (loadedFallback > 0) renderAll();
+      return;
+    }
+
+    openPhotoDb(function (db) {
+      var idbRecordMap = {};
+      var loadedCount = 0;
+
+      function finishHydrationAndMigration() {
+        var legacyRaw = null;
+        try { legacyRaw = window.localStorage.getItem(STORAGE_PHOTOS_KEY); } catch (_) {}
+        if (legacyRaw) {
+          var legacyObj = null;
+          try { legacyObj = JSON.parse(legacyRaw); } catch (_) {}
+          var toMigrate = [];
+          if (legacyObj && typeof legacyObj === "object") {
+            Object.keys(legacyObj).forEach(function (k) {
+              var val = legacyObj[k];
+              if (typeof val === "string" && val) {
+                if (!Object.prototype.hasOwnProperty.call(sessionPhotoOverrides, k) && !localPhotos[k]) {
+                  localPhotos[k] = val;
+                  loadedCount++;
+                }
+                if (!idbRecordMap[k] && !Object.prototype.hasOwnProperty.call(sessionPhotoOverrides, k)) {
+                  toMigrate.push({ entryId: k, dataUrl: val });
+                }
+              }
+            });
+          }
+          if (toMigrate.length > 0) {
+            try {
+              var migTx = db.transaction(PHOTO_STORE_NAME, "readwrite");
+              var migStore = migTx.objectStore(PHOTO_STORE_NAME);
+              toMigrate.forEach(function (item) { migStore.put(item); });
+              migTx.oncomplete = function () {
+                try { window.localStorage.removeItem(STORAGE_PHOTOS_KEY); } catch (_) {}
+              };
+            } catch (_) {}
+          } else {
+            try { window.localStorage.removeItem(STORAGE_PHOTOS_KEY); } catch (_) {}
+          }
+        }
+        if (loadedCount > 0) {
+          renderAll();
+        }
+      }
+
+      try {
+        var tx = db.transaction(PHOTO_STORE_NAME, "readonly");
+        var store = tx.objectStore(PHOTO_STORE_NAME);
+        if (typeof store.getAll === "function") {
+          var req = store.getAll();
+          req.onsuccess = function (ev) {
+            var list = (ev && ev.target ? ev.target.result : req.result) || [];
+            for (var i = 0; i < list.length; i++) {
+              var rec = list[i];
+              if (rec && rec.entryId && rec.dataUrl) {
+                idbRecordMap[rec.entryId] = true;
+                if (!Object.prototype.hasOwnProperty.call(sessionPhotoOverrides, rec.entryId)) {
+                  localPhotos[rec.entryId] = rec.dataUrl;
+                  loadedCount++;
+                }
+              }
+            }
+            finishHydrationAndMigration();
+          };
+          req.onerror = finishHydrationAndMigration;
+        } else if (typeof store.openCursor === "function") {
+          var creq = store.openCursor();
+          creq.onsuccess = function (ev) {
+            var cursor = ev && ev.target ? ev.target.result : creq.result;
+            if (cursor) {
+              var rec = cursor.value;
+              if (rec && rec.entryId && rec.dataUrl) {
+                idbRecordMap[rec.entryId] = true;
+                if (!Object.prototype.hasOwnProperty.call(sessionPhotoOverrides, rec.entryId)) {
+                  localPhotos[rec.entryId] = rec.dataUrl;
+                  loadedCount++;
+                }
+              }
+              cursor.continue();
+            } else {
+              finishHydrationAndMigration();
+            }
+          };
+          creq.onerror = finishHydrationAndMigration;
+        } else {
+          finishHydrationAndMigration();
+        }
+      } catch (_) {
+        finishHydrationAndMigration();
+      }
+    }, function () {
+      var fallbackMap = loadJsonStorage(STORAGE_PHOTOS_KEY, {});
+      var loadedFallback = 0;
+      if (fallbackMap && typeof fallbackMap === "object") {
+        Object.keys(fallbackMap).forEach(function (k) {
+          if (fallbackMap[k] && !Object.prototype.hasOwnProperty.call(sessionPhotoOverrides, k)) {
+            localPhotos[k] = fallbackMap[k];
+            loadedFallback++;
+          }
+        });
+      }
+      if (loadedFallback > 0) renderAll();
+    });
+  }
+
   function saveLocalPhoto(entryId, dataUrl) {
-    if (!entryId) return;
+    if (!entryId) return false;
+    sessionPhotoOverrides[entryId] = true;
     if (dataUrl) localPhotos[entryId] = dataUrl;
     else delete localPhotos[entryId];
-    saveJsonStorage(STORAGE_PHOTOS_KEY, localPhotos);
+    var persisted = persistPhotoRecord(entryId, dataUrl || null);
     try {
       var mimeMatch = typeof dataUrl === "string" ? dataUrl.match(/^data:([^;]+);/i) : null;
       window.dispatchEvent(new CustomEvent("starmap:photo-saved", {
@@ -551,6 +835,7 @@
         }
       }));
     } catch (_) {}
+    return persisted;
   }
 
   function formatTagLabel(raw) {
@@ -859,12 +1144,76 @@
       postToHost({ type: "ready", viewport: getCurrentViewport() });
     });
 
+    map.on("styleimagemissing", function (ev) {
+      var id = ev && ev.id ? String(ev.id) : "";
+      if (id.indexOf("sm-cluster-count-") !== 0) return;
+      if (typeof map.hasImage === "function" && map.hasImage(id)) return;
+      var label = id.slice("sm-cluster-count-".length) || "";
+      var size = 64;
+      var canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      var ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.clearRect(0, 0, size, size);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "700 " + (label.length >= 4 ? "20" : "24") + "px -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, size / 2, size / 2 + 1);
+      var imgData = ctx.getImageData(0, 0, size, size);
+      try {
+        map.addImage(id, { width: size, height: size, data: imgData.data }, { pixelRatio: 2 });
+      } catch (_) {}
+    });
+
+    map.on("click", WEBGL_CLUSTERS_LAYER_ID, function (ev) {
+      if (appState.pickLocationMode) return;
+      var features = ev && ev.features ? ev.features : [];
+      if (!features.length) return;
+      if (ev.originalEvent) ev.originalEvent._starmapHandled = true;
+      var coords = features[0].geometry && features[0].geometry.coordinates;
+      if (!coords) return;
+      var targetZoom = Math.min(16, map.getZoom() + 2);
+      map.easeTo({
+        center: coords,
+        zoom: targetZoom,
+        duration: 450
+      });
+    });
+
+    map.on("click", WEBGL_UNCLUSTERED_LAYER_ID, function (ev) {
+      if (appState.pickLocationMode) return;
+      var features = ev && ev.features ? ev.features : [];
+      if (!features.length) return;
+      if (ev.originalEvent) ev.originalEvent._starmapHandled = true;
+      var entryId = features[0].properties && features[0].properties.entryId;
+      if (entryId) {
+        selectEntry(entryId, { openDetail: true, fly: true });
+      }
+    });
+
+    [WEBGL_CLUSTERS_LAYER_ID, WEBGL_UNCLUSTERED_LAYER_ID].forEach(function (layerId) {
+      map.on("mouseenter", layerId, function () {
+        if (map && typeof map.getCanvas === "function") {
+          map.getCanvas().style.cursor = "pointer";
+        }
+      });
+      map.on("mouseleave", layerId, function () {
+        if (map && typeof map.getCanvas === "function") {
+          map.getCanvas().style.cursor = "";
+        }
+      });
+    });
+
     map.on("moveend", function () {
       updateReadout();
-      if (declutterTimer) clearTimeout(declutterTimer);
-      declutterTimer = setTimeout(function () {
-        renderMapMarkers();
-      }, 90);
+      if (!isWebglPinMode) {
+        if (declutterTimer) clearTimeout(declutterTimer);
+        declutterTimer = setTimeout(function () {
+          renderMapMarkers();
+        }, 90);
+      }
       if (viewportTimer) clearTimeout(viewportTimer);
       viewportTimer = setTimeout(function () {
         postToHost({ type: "viewport_changed", viewport: getCurrentViewport() });
@@ -873,6 +1222,7 @@
 
     map.on("click", function (ev) {
       closeMobileMenu();
+      if (ev && ev.originalEvent && ev.originalEvent._starmapHandled) return;
       if (!ev || !ev.lngLat) return;
       var lat = ev.lngLat.lat;
       var lon = ev.lngLat.lng;
@@ -1022,7 +1372,95 @@
     markersList = [];
   }
 
-  /* Smart Screen-Space Decluttering & Polaroid Clustering */
+  function emptyWebglPinsSource() {
+    if (!map || typeof map.getSource !== "function") return;
+    try {
+      var src = map.getSource(WEBGL_PINS_SOURCE_ID);
+      if (src && typeof src.setData === "function") {
+        src.setData({ type: "FeatureCollection", features: [] });
+      }
+    } catch (_) {}
+  }
+
+  function ensureWebglPinLayers() {
+    if (!map || typeof map.getSource !== "function" || typeof map.addSource !== "function") return null;
+    try {
+      var existing = map.getSource(WEBGL_PINS_SOURCE_ID);
+      if (!existing) {
+        map.addSource(WEBGL_PINS_SOURCE_ID, {
+          type: "geojson",
+          data: { type: "FeatureCollection", features: [] },
+          cluster: true,
+          clusterMaxZoom: 12,
+          clusterRadius: 46
+        });
+      }
+      var isLight = appState.theme === "light";
+      var strokeColor = isLight ? "#0f172a" : "#ffffff";
+      if (typeof map.getLayer !== "function" || !map.getLayer(WEBGL_CLUSTERS_LAYER_ID)) {
+        map.addLayer({
+          id: WEBGL_CLUSTERS_LAYER_ID,
+          type: "circle",
+          source: WEBGL_PINS_SOURCE_ID,
+          filter: ["has", "point_count"],
+          paint: {
+            "circle-color": [
+              "step",
+              ["get", "point_count"],
+              "#0a84ff",
+              25,
+              "#2563eb",
+              100,
+              "#1d4ed8"
+            ],
+            "circle-radius": [
+              "step",
+              ["get", "point_count"],
+              18,
+              25,
+              22,
+              100,
+              26
+            ],
+            "circle-stroke-width": 2,
+            "circle-stroke-color": strokeColor
+          }
+        });
+      }
+      if (typeof map.getLayer !== "function" || !map.getLayer(WEBGL_CLUSTER_COUNT_LAYER_ID)) {
+        map.addLayer({
+          id: WEBGL_CLUSTER_COUNT_LAYER_ID,
+          type: "symbol",
+          source: WEBGL_PINS_SOURCE_ID,
+          filter: ["has", "point_count"],
+          layout: {
+            "icon-image": ["concat", "sm-cluster-count-", ["get", "point_count_abbreviated"]],
+            "icon-allow-overlap": true,
+            "icon-ignore-placement": true
+          }
+        });
+      }
+      if (typeof map.getLayer !== "function" || !map.getLayer(WEBGL_UNCLUSTERED_LAYER_ID)) {
+        map.addLayer({
+          id: WEBGL_UNCLUSTERED_LAYER_ID,
+          type: "circle",
+          source: WEBGL_PINS_SOURCE_ID,
+          filter: ["!", ["has", "point_count"]],
+          paint: {
+            "circle-color": ["coalesce", ["get", "color"], "#0a84ff"],
+            "circle-radius": ["case", ["==", ["get", "selected"], 1], 9, 7],
+            "circle-stroke-width": 2,
+            "circle-stroke-color": strokeColor
+          }
+        });
+      }
+      return map.getSource(WEBGL_PINS_SOURCE_ID);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /* Smart Screen-Space Decluttering & Hybrid WebGL / Polaroid Clustering */
   function renderMapMarkers() {
     if (!map || typeof maplibregl === "undefined") return;
     clearMarkers();
@@ -1030,7 +1468,42 @@
     var layer = getActiveLayer();
     var pinColor = layer.color || "#38bdf8";
     var records = getFilteredRecords().filter(isPlaced);
-    if (records.length === 0) return;
+    if (records.length === 0) {
+      isWebglPinMode = false;
+      emptyWebglPinsSource();
+      return;
+    }
+
+    if (records.length > WEBGL_PIN_THRESHOLD) {
+      isWebglPinMode = true;
+      var selectedRec = null;
+      var features = records.map(function (rec) {
+        var st = statusMeta(rec);
+        var isSelected = rec.entryId === appState.selectedEntryId;
+        if (isSelected) selectedRec = rec;
+        return {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [rec.lon, rec.lat] },
+          properties: {
+            entryId: rec.entryId,
+            title: rec.title || "",
+            color: st.key === "wishlist" ? "#fbbf24" : pinColor,
+            selected: isSelected ? 1 : 0
+          }
+        };
+      });
+      var src = ensureWebglPinLayers();
+      if (src && typeof src.setData === "function") {
+        src.setData({ type: "FeatureCollection", features: features });
+      }
+      if (selectedRec) {
+        renderSinglePinMarker(selectedRec, pinColor, true, false);
+      }
+      return;
+    }
+
+    isWebglPinMode = false;
+    emptyWebglPinsSource();
 
     var zoom = map.getZoom();
     var clusterThresholdPx = zoom < 5.2 ? 96 : (zoom < 6.4 ? 68 : 0);
@@ -1750,10 +2223,11 @@
     reader.readAsDataURL(file);
   }
 
-  function compressDataUrl(rawUrl, maxW, quality, done) {
+  function compressDataUrl(rawUrl, maxDim, quality, done) {
     var img = new Image();
     img.onload = function () {
-      var scale = img.width > maxW ? (maxW / img.width) : 1;
+      var maxSide = Math.max(img.width || 0, img.height || 0);
+      var scale = maxSide > maxDim && maxDim > 0 ? (maxDim / maxSide) : 1;
       var w = Math.max(1, Math.round(img.width * scale));
       var h = Math.max(1, Math.round(img.height * scale));
       var canvas = document.createElement("canvas");
@@ -1783,9 +2257,11 @@
     }
     var entryId = targetKey || appState.selectedEntryId;
     if (!entryId) return;
-    saveLocalPhoto(entryId, dataUrl);
+    var persisted = saveLocalPhoto(entryId, dataUrl);
     renderAll();
-    showToast("已更新实拍封面照片");
+    if (persisted !== false) {
+      showToast("已更新实拍封面照片");
+    }
   }
 
   function openPosterModal(rec) {
@@ -1941,9 +2417,19 @@
     var rec = getRecordById(appState.selectedEntryId);
     if (!canvas) return;
     try {
+      var fileName = "StarMap-" + ((rec && rec.title) ? rec.title : "poster") + ".png";
+      var dataUrl = canvas.toDataURL("image/png");
+      if (window.StarMapAndroidBridge && typeof window.StarMapAndroidBridge.postMessage === "function") {
+        postToHost({
+          type: "export_poster",
+          fileName: fileName,
+          dataUrl: dataUrl
+        });
+        return;
+      }
       var link = document.createElement("a");
-      link.download = "StarMap-" + ((rec && rec.title) ? rec.title : "poster") + ".png";
-      link.href = canvas.toDataURL("image/png");
+      link.download = fileName;
+      link.href = dataUrl;
       link.click();
       showToast("已导出高清拍立得打卡海报 PNG");
     } catch (_) {
@@ -2411,7 +2897,6 @@
     }
 
     var notesDirty = false;
-    var photosDirty = false;
 
     function normalizeHydratedEntry(e, fallbackLayerId) {
       var enriched = STORY_ENRICHMENT[e.title] || {};
@@ -2486,8 +2971,9 @@
           notesDirty = true;
         }
         if (Object.prototype.hasOwnProperty.call(localPhotos, id)) {
+          sessionPhotoOverrides[id] = true;
           delete localPhotos[id];
-          photosDirty = true;
+          persistPhotoRecord(id, null);
         }
       });
       if (appState.selectedEntryId && deletedMap[appState.selectedEntryId]) {
@@ -2498,7 +2984,6 @@
     }
 
     if (notesDirty) saveJsonStorage(STORAGE_NOTES_KEY, localNotes);
-    if (photosDirty) saveJsonStorage(STORAGE_PHOTOS_KEY, localPhotos);
 
     if (data.selectedEntryId !== undefined) {
       appState.selectedEntryId = data.selectedEntryId;
@@ -2561,8 +3046,13 @@
     });
 
     document.getElementById("search-input").addEventListener("input", function (ev) {
-      appState.search = ev.target.value || "";
-      renderAll();
+      var nextSearch = ev.target.value || "";
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(function () {
+        searchDebounceTimer = null;
+        appState.search = nextSearch;
+        renderAll();
+      }, 150);
     });
 
     document.getElementById("btn-toggle-rail").addEventListener("click", function () {
@@ -2781,7 +3271,8 @@
     openCheckinModal: openCheckinModal,
     openNewLayerModal: openNewLayerModal,
     setPickLocationMode: setPickLocationMode,
-    fitAll: function () { fitGlobeToPlaced(true); }
+    fitAll: function () { fitGlobeToPlaced(true); },
+    showToast: showToast
   };
 
   window.StarMapCanvas = {
@@ -2801,6 +3292,7 @@
     bindEvents();
     renderAll();
     initMap();
+    hydratePhotosFromIndexedDb();
   }
 
   if (document.readyState === "loading") {
