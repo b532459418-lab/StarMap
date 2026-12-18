@@ -1,9 +1,15 @@
 package app.starmap.android
 
+import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -11,6 +17,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
@@ -46,6 +53,7 @@ class MainActivity : ComponentActivity() {
     private var activeLayerId: String = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID
     private var selectedEntryId: String? = null
     private var pendingPhotoTargetKey: String? = null
+    private var nextScriptNonce: Long = 0L
 
     private var mapUiState by mutableStateOf(
         MapCanvasUiState(projection = StarMapMobileBridge.PROJECTION_GLOBE_3D),
@@ -59,9 +67,17 @@ class MainActivity : ComponentActivity() {
             runCatching { loadScaledPhotoDataUri(uri) }.getOrNull()?.let { dataUri ->
                 val script = "window.StarMapApp && window.StarMapApp.setPhotoDataUrl(" +
                     "${JSONObject.quote(target)}, ${JSONObject.quote(dataUri)});"
-                mapUiState = mapUiState.copy(pendingPhotoScript = script)
+                enqueueWebScript(script)
             }
         }
+    }
+
+    private fun enqueueWebScript(script: String) {
+        val nonce = ++nextScriptNonce
+        mapUiState = mapUiState.copy(
+            pendingPhotoScript = script,
+            pendingPhotoScriptNonce = nonce,
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,6 +93,9 @@ class MainActivity : ComponentActivity() {
                         refreshHydratedState()
                     },
                     onAppMessage = { msg -> handleWebAppMessage(msg) },
+                    onPhotoScriptConsumed = {
+                        mapUiState = mapUiState.copy(pendingPhotoScript = null)
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -213,6 +232,42 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleWebAppMessage(msg: JSONObject) {
+        when (msg.optString("type")) {
+            "theme_changed" -> {
+                val isLight = msg.optString("theme", "dark").equals("light", ignoreCase = true)
+                mapUiState = mapUiState.copy(isLightTheme = isLight)
+                return
+            }
+
+            "pick_photo" -> {
+                pendingPhotoTargetKey = msg.optString("targetKey").ifBlank { selectedEntryId }
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+                return
+            }
+
+            "export_poster" -> {
+                val fileName = msg.optString("fileName", "StarMap-poster.png")
+                val dataUrl = msg.optString("dataUrl", "")
+                if (dataUrl.isBlank()) {
+                    notifyWebToast("海报导出失败：缺少图像数据")
+                    return
+                }
+                Thread {
+                    val saved = runCatching { savePosterPng(fileName, dataUrl) }.getOrDefault(false)
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            notifyWebToast(
+                                if (saved) "已保存拍立得海报至相册 Pictures/StarMap" else "海报保存失败，请重试",
+                            )
+                        }
+                    }
+                }.start()
+                return
+            }
+        }
+
         val activeBridge = bridge ?: return
         val activeController = controller ?: return
         val handle = activeController.sessionHandle
@@ -400,32 +455,131 @@ class MainActivity : ComponentActivity() {
                 val proj = msg.optString("projection", StarMapMobileBridge.PROJECTION_GLOBE_3D)
                 currentViewport = currentViewport.copy(projection = proj)
             }
-
-            "pick_photo" -> {
-                pendingPhotoTargetKey = msg.optString("targetKey").ifBlank { selectedEntryId }
-                photoPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                )
-            }
         }
     }
 
-    private fun loadScaledPhotoDataUri(uri: Uri): String? {
-        val raw = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return null
-        val maxSide = 960
-        val scale = if (raw.width > maxSide) maxSide.toFloat() / raw.width.toFloat() else 1f
-        val scaled = if (scale < 1f) {
-            Bitmap.createScaledBitmap(
-                raw,
-                (raw.width * scale).toInt().coerceAtLeast(1),
-                (raw.height * scale).toInt().coerceAtLeast(1),
-                true,
-            )
+    private fun notifyWebToast(message: String) {
+        val script = "window.StarMapApp && window.StarMapApp.showToast(${JSONObject.quote(message)});"
+        enqueueWebScript(script)
+    }
+
+    private fun savePosterPng(rawFileName: String, dataUrl: String): Boolean {
+        val base64Part = dataUrl.substringAfter("base64,", "").trim()
+        if (base64Part.isEmpty()) return false
+        val pngBytes = Base64.decode(base64Part, Base64.DEFAULT)
+        if (pngBytes.isEmpty()) return false
+
+        val sanitizedBase = rawFileName
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .trim()
+            .ifEmpty { "StarMap-poster.png" }
+        val safeFileName = if (sanitizedBase.lowercase(Locale.US).endsWith(".png")) {
+            sanitizedBase
         } else {
-            raw
+            "$sanitizedBase.png"
         }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, safeFileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/StarMap")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val itemUri = contentResolver.insert(collection, values) ?: return false
+            try {
+                contentResolver.openOutputStream(itemUri)?.use { out ->
+                    out.write(pngBytes)
+                    out.flush()
+                } ?: throw IOException("Unable to open MediaStore output stream")
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                contentResolver.update(itemUri, values, null, null)
+                return true
+            } catch (t: Throwable) {
+                runCatching { contentResolver.delete(itemUri, null, null) }
+                throw t
+            }
+        }
+
+        val targetDir = File(getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir, "StarMap")
+        if (!targetDir.exists()) {
+            targetDir.mkdirs()
+        }
+        File(targetDir, safeFileName).writeBytes(pngBytes)
+        return true
+    }
+
+    private fun loadScaledPhotoDataUri(uri: Uri): String? {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, boundsOpts)
+        }
+        val rawW = boundsOpts.outWidth
+        val rawH = boundsOpts.outHeight
+        if (rawW <= 0 || rawH <= 0) return null
+
+        var sampleSize = 1
+        val maxRaw = maxOf(rawW, rawH)
+        while (maxRaw / sampleSize > 1920) {
+            sampleSize *= 2
+        }
+
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        var bitmap = contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, decodeOpts)
+        } ?: return null
+
+        val orientation = runCatching {
+            contentResolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL,
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+        }
+        if (!matrix.isIdentity) {
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (rotated !== bitmap) {
+                bitmap.recycle()
+                bitmap = rotated
+            }
+        }
+
+        val maxSide = 960
+        val currentMax = maxOf(bitmap.width, bitmap.height)
+        val scaled = if (currentMax > maxSide) {
+            val scale = maxSide.toFloat() / currentMax.toFloat()
+            val targetW = (bitmap.width * scale).toInt().coerceAtLeast(1)
+            val targetH = (bitmap.height * scale).toInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(bitmap, targetW, targetH, true).also {
+                if (it !== bitmap) bitmap.recycle()
+            }
+        } else {
+            bitmap
+        }
+
         val out = ByteArrayOutputStream()
         scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        scaled.recycle()
         val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         return "data:image/jpeg;base64,$b64"
     }

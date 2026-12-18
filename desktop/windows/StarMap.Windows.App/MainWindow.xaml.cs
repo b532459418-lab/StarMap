@@ -67,6 +67,8 @@ public sealed partial class MainWindow : Window
                 if (MapWebView.CoreWebView2 is not null)
                 {
                     MapWebView.CoreWebView2.WebMessageReceived -= OnMapWebMessageReceived;
+                    MapWebView.CoreWebView2.ProcessFailed -= OnMapProcessFailed;
+                    MapWebView.CoreWebView2.NavigationCompleted -= OnMapNavigationCompleted;
                 }
             }
             catch (Exception)
@@ -123,6 +125,8 @@ public sealed partial class MainWindow : Window
                 assetsDir,
                 CoreWebView2HostResourceAccessKind.Allow);
             core.WebMessageReceived += OnMapWebMessageReceived;
+            core.ProcessFailed += OnMapProcessFailed;
+            core.NavigationCompleted += OnMapNavigationCompleted;
 
             _webViewReady = true;
             MapWebView.Source = new Uri(HostUrl);
@@ -130,6 +134,21 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             ShowFallback($"WebView2 启动失败：{ex.Message}");
+        }
+    }
+
+    private void OnMapProcessFailed(CoreWebView2 sender, CoreWebView2ProcessFailedEventArgs args)
+    {
+        _hostReady = false;
+        ShowFallback($"WebView2 渲染进程异常中止（{args.ProcessFailedKind}），本地 SQLite 数据库引擎仍保持安全。请重新启动应用以恢复地图画布。");
+    }
+
+    private void OnMapNavigationCompleted(CoreWebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
+    {
+        if (!args.IsSuccess && args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+        {
+            _hostReady = false;
+            ShowFallback($"地图画布加载失败（{args.WebErrorStatus}），本地 SQLite 数据库引擎已就绪。");
         }
     }
 
@@ -344,44 +363,67 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        try
+        var patch = new Dictionary<string, object?>();
+        if (TryReadString(root, "title", out var title) && !string.IsNullOrWhiteSpace(title))
         {
-            if (TryReadString(root, "title", out var title) && !string.IsNullOrWhiteSpace(title))
-            {
-                _viewModel.EditField(entryId, "f_title", title.Trim());
-            }
-            if (TryReadString(root, "material", out var material))
-            {
-                _viewModel.EditField(entryId, "f_material", material.Trim());
-            }
-            if (TryReadInt(root, "year", out var year))
-            {
-                _viewModel.EditField(entryId, "f_year", year);
-            }
-            if (TryReadString(root, "status", out var status) && !string.IsNullOrWhiteSpace(status))
-            {
-                _viewModel.EditField(entryId, "f_status", status.Trim());
-            }
-            if (TryReadDouble(root, "lat", out var lat) && TryReadDouble(root, "lon", out var lon))
-            {
-                _viewModel.PlaceEntry(entryId, lat, lon, "exact");
-            }
-            if (TryReadString(root, "note", out var note))
-            {
-                try
-                {
-                    _viewModel.EditField(entryId, "f_note", note.Trim());
-                }
-                catch (StarMapBridgeException)
-                {
-                    // Legacy layer schema without f_note falls back to local UI cache.
-                }
-            }
-            _viewModel.SelectEntry(entryId);
+            patch["f_title"] = title.Trim();
         }
-        catch (StarMapBridgeException)
+        if (TryReadString(root, "material", out var material))
         {
-            // Captured on _viewModel.LastErrorMessage
+            patch["f_material"] = material.Trim();
+        }
+        if (TryReadInt(root, "year", out var year))
+        {
+            patch["f_year"] = year;
+        }
+        if (TryReadString(root, "status", out var status) && !string.IsNullOrWhiteSpace(status))
+        {
+            patch["f_status"] = status.Trim();
+        }
+        if (TryReadDouble(root, "lat", out var lat) && TryReadDouble(root, "lon", out var lon))
+        {
+            patch["f_point"] = new GeoPoint
+            {
+                Lat = lat,
+                Lon = lon,
+                Precision = "exact",
+            };
+        }
+        if (TryReadString(root, "note", out var note))
+        {
+            patch["f_note"] = note.Trim();
+        }
+
+        if (patch.Count > 0)
+        {
+            try
+            {
+                _viewModel.UpdateRecordFields(entryId, patch);
+            }
+            catch (StarMapBridgeException) when (patch.ContainsKey("f_note"))
+            {
+                // Legacy layer schema without f_note falls back to local UI cache.
+                patch.Remove("f_note");
+                if (patch.Count > 0)
+                {
+                    try
+                    {
+                        _viewModel.UpdateRecordFields(entryId, patch);
+                    }
+                    catch (StarMapBridgeException)
+                    {
+                        // Captured on _viewModel.LastErrorMessage
+                    }
+                }
+            }
+            catch (StarMapBridgeException)
+            {
+                // Captured on _viewModel.LastErrorMessage
+            }
+        }
+        else
+        {
+            _viewModel.SelectEntry(entryId);
         }
 
         _ = PushHydratedStateAsync();

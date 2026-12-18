@@ -71,6 +71,43 @@ try
         var riverbendAfterEdit = vm.Entries.Single(r => r.EntryId == WorkspaceViewModel.RiverbendEntryId);
         Assert(riverbendAfterEdit.BuiltYear == 2019, $"Expected Riverbend f_year=2019, got {riverbendAfterEdit.BuiltYear}");
 
+        // 3b. Wave 3 atomic multi-field UpdateRecordFields (single SaveEntry + single Undo step)
+        var atomicReceipt = vm.UpdateRecordFields(
+            WorkspaceViewModel.RiverbendEntryId,
+            new Dictionary<string, object?>
+            {
+                ["f_title"] = "河湾图书馆（翻新）",
+                ["f_material"] = "stone",
+                ["f_year"] = 2024,
+                ["f_status"] = "visited",
+                ["f_note"] = "单步原子更新测试手记",
+                ["f_point"] = new GeoPoint { Lat = 35.6900, Lon = 139.7700, Precision = "exact" },
+            });
+        Assert(
+            atomicReceipt.EntryRevision == 3,
+            $"UpdateRecordFields must bump Riverbend revision by 1 (expected 3, got {atomicReceipt.EntryRevision})");
+        var riverbendAtomic = vm.Entries.Single(r => r.EntryId == WorkspaceViewModel.RiverbendEntryId);
+        Assert(riverbendAtomic.Title == "河湾图书馆（翻新）", "Atomic update must update f_title");
+        Assert(riverbendAtomic.Material == "stone", "Atomic update must update f_material");
+        Assert(riverbendAtomic.BuiltYear == 2024, "Atomic update must update f_year");
+        Assert(riverbendAtomic.Status == "visited", "Atomic update must update f_status");
+        Assert(riverbendAtomic.Note == "单步原子更新测试手记", "Atomic update must update f_note");
+        Assert(
+            riverbendAtomic.Latitude.HasValue && Math.Abs(riverbendAtomic.Latitude.Value - 35.6900) < 0.0001,
+            "Atomic update must update f_point latitude");
+
+        var undoAtomic = vm.KeyboardUndo();
+        Assert(undoAtomic.Undone, "Single KeyboardUndo() must revert atomic UpdateRecordFields");
+        var riverbendReverted = vm.Entries.Single(r => r.EntryId == WorkspaceViewModel.RiverbendEntryId);
+        Assert(riverbendReverted.Title == "河湾图书馆", $"Single undo must restore f_title, got '{riverbendReverted.Title}'");
+        Assert(riverbendReverted.Material == "concrete", $"Single undo must restore f_material, got '{riverbendReverted.Material}'");
+        Assert(riverbendReverted.BuiltYear == 2019, $"Single undo must restore f_year=2019, got {riverbendReverted.BuiltYear}");
+        Assert(riverbendReverted.Status == "revisit", $"Single undo must restore f_status='revisit', got '{riverbendReverted.Status}'");
+        Assert(string.IsNullOrEmpty(riverbendReverted.Note), $"Single undo must restore f_note='', got '{riverbendReverted.Note}'");
+        Assert(
+            riverbendReverted.Latitude.HasValue && Math.Abs(riverbendReverted.Latitude.Value - 35.681236) < 0.0001,
+            "Single undo must restore f_point latitude");
+
         // 4. Valid batch patch on Riverbend Library + Timber Pavilion
         var batchTargets = new[]
         {
