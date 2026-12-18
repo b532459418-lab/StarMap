@@ -29,12 +29,6 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 
-private data class FreeLayerMeta(
-    val layerId: String,
-    val displayName: String,
-    val templateKey: String,
-)
-
 /**
  * StarMap Community Android entry point (2026 Full-Bleed Spatial Glass Atlas).
  *
@@ -48,7 +42,6 @@ class MainActivity : ComponentActivity() {
     private var currentViewport: MapViewportState = MapViewportState(
         projection = StarMapMobileBridge.PROJECTION_GLOBE_3D,
     )
-    private val customLayers = mutableListOf<FreeLayerMeta>()
     private var sqliteVersionLabel: String = "离线"
     private var activeLayerId: String = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID
     private var selectedEntryId: String? = null
@@ -118,7 +111,10 @@ class MainActivity : ComponentActivity() {
             )
 
             ensureStarterWorkspaceSeeded(nativeBridge, captureController)
-            captureController.ensureDefaultMapDocument(includeObservationLayer = false)
+            captureController.ensureDefaultMapDocument(
+                layerId = activeLayerId,
+                includeObservationLayer = false,
+            )
             refreshHydratedState()
         } catch (t: Throwable) {
             Log.w(TAG, "Native starmap_bridge unavailable; starting in standalone fallback mode", t)
@@ -132,41 +128,42 @@ class MainActivity : ComponentActivity() {
         nativeBridge: StarMapMobileBridge,
         captureController: OfflineCaptureController,
     ) {
-        val existingArch = runCatching {
-            captureController.queryLayer(OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID)
-        }.getOrNull()
-        if (existingArch != null && existingArch.totalCount >= 2) {
+        val persistedLayers = runCatching { captureController.listLayers() }.getOrDefault(emptyList())
+        if (persistedLayers.isNotEmpty()) {
+            activeLayerId = persistedLayers
+                .firstOrNull { it.layerId == OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID }
+                ?.layerId
+                ?: persistedLayers.first().layerId
             return
         }
 
         val handle = captureController.sessionHandle
-        if (existingArch == null) {
-            val archLayer = JSONObject().apply {
-                put("layerId", OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID)
-                put("name", JSONObject().put("zh-Hans", DEFAULT_ARCH_LAYER_DISPLAY_NAME).put("en", "Architecture Notes"))
-                put("definitionRevision", 1)
-                put(
-                    "spatialMapping",
-                    JSONObject().apply {
-                        put("mode", "direct_or_binding")
-                        put("primaryGeometryField", "f_point")
-                        put("fallbackRelation", JSONObject.NULL)
-                        put("allowUnplaced", true)
-                    },
-                )
-                put(
-                    "fields",
-                    JSONArray()
-                        .put(fieldDef("f_title", "名称", "Title", "text", required = true))
-                        .put(fieldDef("f_material", "立面材料", "Material", "single_select", required = false))
-                        .put(fieldDef("f_year", "年份", "Year", "number", required = false))
-                        .put(fieldDef("f_status", "状态", "Status", "single_select", required = false))
-                        .put(fieldDef("f_point", "主位置", "Location", "point", required = false))
-                        .put(fieldDef("f_note", "打卡手记", "Note", "text", required = false)),
-                )
-            }
-            nativeBridge.createLayer(handle, archLayer)
+        val archLayer = JSONObject().apply {
+            put("layerId", OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID)
+            put("name", JSONObject().put("zh-Hans", DEFAULT_ARCH_LAYER_DISPLAY_NAME).put("en", "Architecture Notes"))
+            put("definitionRevision", 1)
+            put(
+                "spatialMapping",
+                JSONObject().apply {
+                    put("mode", "direct_or_binding")
+                    put("primaryGeometryField", "f_point")
+                    put("fallbackRelation", JSONObject.NULL)
+                    put("allowUnplaced", true)
+                },
+            )
+            put(
+                "fields",
+                JSONArray()
+                    .put(fieldDef("f_title", "名称", "Title", "text", required = true))
+                    .put(fieldDef("f_material", "立面材料", "Material", "single_select", required = false))
+                    .put(fieldDef("f_year", "年份", "Year", "number", required = false))
+                    .put(fieldDef("f_status", "状态", "Status", "single_select", required = false))
+                    .put(fieldDef("f_point", "主位置", "Location", "point", required = false))
+                    .put(fieldDef("f_note", "打卡手记", "Note", "text", required = false)),
+            )
         }
+        nativeBridge.createLayer(handle, archLayer)
+        activeLayerId = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID
 
         seedBuilding(nativeBridge, handle, RIVERBEND_ENTITY_ID, "河湾图书馆", "concrete", 2018, "revisit", "rec-android-riverbend", 35.6812, 139.7671)
         seedBuilding(nativeBridge, handle, TIMBER_ENTITY_ID, "木屋展亭", "timber", 2021, "visited", "rec-android-timber", 47.3769, 8.5417)
@@ -242,9 +239,6 @@ class MainActivity : ComponentActivity() {
                 runCatching {
                     activeController.createFreeLayer(layerId, displayName, templateKey)
                 }.onSuccess { createdId ->
-                    if (customLayers.none { it.layerId == createdId }) {
-                        customLayers.add(FreeLayerMeta(createdId, displayName, templateKey))
-                    }
                     activeLayerId = createdId
                     selectedEntryId = null
                     refreshHydratedState("已创建图层「$displayName」")
@@ -253,7 +247,8 @@ class MainActivity : ComponentActivity() {
 
             "create_record" -> {
                 val title = msg.optString("title", "未命名地点").trim().ifEmpty { "未命名地点" }
-                val entryId = "rec-${UUID.randomUUID().toString().take(12)}"
+                val incomingEntryId = msg.optString("entryId").trim()
+                val entryId = incomingEntryId.ifEmpty { UUID.randomUUID().toString() }
                 val patch = buildRecordPatch(msg, title)
                 runCatching {
                     activeBridge.saveEntry(
@@ -291,6 +286,45 @@ class MainActivity : ComponentActivity() {
                 }.onSuccess {
                     selectedEntryId = entryId
                     refreshHydratedState()
+                }
+            }
+
+            "delete_record" -> {
+                val entryId = msg.optString("entryId").trim()
+                if (entryId.isEmpty()) return
+                runCatching {
+                    activeBridge.deleteEntry(handle, entryId)
+                }.onSuccess {
+                    if (selectedEntryId == entryId) {
+                        selectedEntryId = null
+                    }
+                    refreshHydratedState("已移除记录（可撤销）")
+                }
+            }
+
+            "undo" -> {
+                runCatching {
+                    activeBridge.undo(handle)
+                }.onSuccess { receipt ->
+                    refreshHydratedState(if (receipt.undone) "已撤销上一步操作" else "暂无可撤销操作")
+                }
+            }
+
+            "batch_status" -> {
+                val status = msg.optString("status", "visited").trim().ifEmpty { "visited" }
+                runCatching {
+                    val view = activeController.queryLayer(activeLayerId)
+                    val entryIds = view.entries.map { it.entryId }
+                    if (entryIds.isNotEmpty()) {
+                        activeController.applyBatchPatch(
+                            layerId = activeLayerId,
+                            entryIds = entryIds,
+                            fieldKey = "f_status",
+                            newValue = status,
+                        )
+                    }
+                }.onSuccess {
+                    refreshHydratedState("批量状态更新已保存")
                 }
             }
 
@@ -337,15 +371,13 @@ class MainActivity : ComponentActivity() {
                     .ifEmpty { "custom:${templateKey}_${UUID.randomUUID().toString().take(8)}" }
                 runCatching {
                     val createdId = activeController.createFreeLayer(layerId, displayName, templateKey)
-                    if (customLayers.none { it.layerId == createdId }) {
-                        customLayers.add(FreeLayerMeta(createdId, displayName, templateKey))
-                    }
                     activeLayerId = createdId
                     val pins = msg.optJSONArray("pins")
                     if (pins != null) {
                         for (i in 0 until pins.length()) {
                             val pin = pins.optJSONObject(i) ?: continue
-                            val eid = "rec-pack-${UUID.randomUUID().toString().take(10)}"
+                            val incomingPinId = pin.optString("entryId").trim()
+                            val eid = incomingPinId.ifEmpty { UUID.randomUUID().toString() }
                             val pTitle = pin.optString("title", "打卡点")
                             activeBridge.saveEntry(
                                 handle = handle,
@@ -414,18 +446,17 @@ class MainActivity : ComponentActivity() {
     private fun refreshHydratedState(toast: String? = null) {
         val activeController = controller ?: return
         runCatching {
+            val persistedLayers = activeController.listLayers()
+            if (persistedLayers.isNotEmpty() && persistedLayers.none { it.layerId == activeLayerId }) {
+                activeLayerId = persistedLayers.first().layerId
+            }
             val view = activeController.queryLayer(activeLayerId)
             val layersArr = JSONArray().apply {
-                put(
-                    JSONObject()
-                        .put("layerId", OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID)
-                        .put("displayName", DEFAULT_ARCH_LAYER_DISPLAY_NAME),
-                )
-                customLayers.forEach { layer ->
+                persistedLayers.forEach { layer ->
                     put(
                         JSONObject()
                             .put("layerId", layer.layerId)
-                            .put("displayName", layer.displayName),
+                            .put("displayName", layer.resolveDisplayName()),
                     )
                 }
             }

@@ -270,7 +270,72 @@ try
         Assert(persistedTimber.Status == "reviewed", $"Persisted Timber Pavilion f_status must be 'reviewed', got '{persistedTimber.Status}'");
         Assert(!persistedNorthbank.IsPlaced, "Persisted Northbank Warehouse must remain unplaced after durable undo");
 
+        // 12. P0-4 Multi-layer reload check: both architecture and custom:birding_demo must be hydrated on reopen
+        Assert(
+            reopened.LayerIds.Contains(WorkspaceViewModel.ArchitectureLayerId) &&
+            reopened.LayerIds.Contains("custom:birding_demo"),
+            $"Reopened workspace must hydrate ALL persisted SQLite layers, got: {string.Join(", ", reopened.LayerIds)}");
+        Assert(
+            reopened.GetLayerDisplayName("custom:birding_demo") == "湿地观鸟",
+            $"Expected reopened birding layer display name '湿地观鸟', got '{reopened.GetLayerDisplayName("custom:birding_demo")}'");
+
+        // 13. P0-5 Honor caller-supplied RFC-4122 UUID entryId + P0-4 DeleteEntry & Undo + durable delete
+        var explicitUuid = Guid.NewGuid().ToString("D");
+        var customEntry = reopened.CreateRecord("测试咖啡馆", "roastery", 2026, "visited", 31.2100, 121.4500, "手冲很棒", explicitUuid);
+        Assert(
+            string.Equals(customEntry.EntryId, explicitUuid, StringComparison.Ordinal),
+            $"CreateRecord must honor caller entryId '{explicitUuid}', got '{customEntry.EntryId}'");
+        Assert(reopened.TotalCount == 4, $"Expected 4 entries after CreateRecord, got {reopened.TotalCount}");
+
+        var del1 = reopened.DeleteEntry(explicitUuid);
+        Assert(del1.Deleted && del1.EntryId == explicitUuid, "DeleteEntry must report deleted=true for target entryId");
+        Assert(reopened.TotalCount == 3, $"Expected 3 entries after DeleteEntry, got {reopened.TotalCount}");
+
+        var undoDelete = reopened.KeyboardUndo();
+        Assert(undoDelete.Undone, "KeyboardUndo after DeleteEntry must restore deleted record");
+        Assert(reopened.TotalCount == 4 && reopened.Entries.Any(r => r.EntryId == explicitUuid),
+            "Deleted record must be restored cleanly after KeyboardUndo()");
+
+        var del2 = reopened.DeleteEntry(explicitUuid);
+        Assert(del2.Deleted, "Second DeleteEntry must succeed");
+        Assert(reopened.TotalCount == 3, $"Expected 3 entries after final DeleteEntry, got {reopened.TotalCount}");
+
         reopened.Close();
+    }
+
+    // 14. Reopen again to confirm DeleteEntry persisted durably to SQLite
+    using (var reopenedAfterDelete = WorkspaceViewModel.Open(dbPath))
+    {
+        Assert(reopenedAfterDelete.TotalCount == 3,
+            $"Reopened DB after DeleteEntry must retain 3 entries, got {reopenedAfterDelete.TotalCount}");
+        Assert(reopenedAfterDelete.LayerIds.Count == 2,
+            $"Reopened DB must still list all 2 persisted layers, got {reopenedAfterDelete.LayerIds.Count}");
+        reopenedAfterDelete.Close();
+    }
+
+    // 15. Non-architecture-only DB reopen: opening a DB with only a custom layer loads it without seeding architecture
+    var customOnlyDbPath = Path.Combine(Path.GetTempPath(), $"starmap_w1_custom_only_{runId}.db");
+    try
+    {
+        using (var customVm = WorkspaceViewModel.Open(customOnlyDbPath))
+        {
+            Assert(customVm.LayerIds.Count == 0, $"Empty DB must start with 0 layers, got {customVm.LayerIds.Count}");
+            customVm.CreateFreeLayer("custom:plaza_coffee", "咖啡漫游", "travel");
+            customVm.CreateRecord("永康路手冲", "roastery", 2026, "visited", 31.2094, 121.4547);
+            customVm.Close();
+        }
+        using (var customReopened = WorkspaceViewModel.Open(customOnlyDbPath))
+        {
+            Assert(customReopened.LayerIds.Count == 1, $"Expected 1 persisted custom layer, got {customReopened.LayerIds.Count}");
+            Assert(customReopened.ActiveLayerId == "custom:plaza_coffee",
+                $"Expected ActiveLayerId='custom:plaza_coffee', got '{customReopened.ActiveLayerId}'");
+            Assert(customReopened.TotalCount == 1, $"Expected 1 persisted entry in custom layer, got {customReopened.TotalCount}");
+            customReopened.Close();
+        }
+    }
+    finally
+    {
+        TryDeleteSqliteFiles(customOnlyDbPath);
     }
 
     Console.WriteLine("StarMap Windows Core W1 E2E acceptance suite PASSED.");

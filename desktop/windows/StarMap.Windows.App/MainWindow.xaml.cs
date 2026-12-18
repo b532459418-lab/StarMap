@@ -36,7 +36,7 @@ public sealed partial class MainWindow : Window
         var dbPath = Path.Combine(localDir, "workspace-v5.db");
 
         _viewModel = WorkspaceViewModel.Open(dbPath);
-        if (_viewModel.TotalCount == 0 && !_viewModel.LayerIds.Contains(WorkspaceViewModel.ArchitectureLayerId))
+        if (_viewModel.LayerIds.Count == 0)
         {
             _viewModel.SeedArchitectureFixture();
         }
@@ -207,6 +207,10 @@ public sealed partial class MainWindow : Window
                     HandleUpdateRecord(root);
                     break;
 
+                case "delete_record":
+                    HandleDeleteRecord(root);
+                    break;
+
                 case "place_coordinate":
                     HandlePlaceCoordinate(root);
                     break;
@@ -292,17 +296,18 @@ public sealed partial class MainWindow : Window
         double? lat = TryReadDouble(root, "lat", out var parsedLat) ? parsedLat : null;
         double? lon = TryReadDouble(root, "lon", out var parsedLon) ? parsedLon : null;
         string? note = TryReadString(root, "note", out var n) && !string.IsNullOrWhiteSpace(n) ? n.Trim() : null;
+        string? entryId = TryReadString(root, "entryId", out var eid) && !string.IsNullOrWhiteSpace(eid) ? eid.Trim() : null;
 
         try
         {
-            _viewModel.CreateRecord(title, material, year, status, lat, lon, note);
+            _viewModel.CreateRecord(title, material, year, status, lat, lon, note, entryId);
         }
         catch (StarMapBridgeException)
         {
             // Fallback for pre-existing layers created before optional f_note was added.
             try
             {
-                _viewModel.CreateRecord(title, material, year, status, lat, lon);
+                _viewModel.CreateRecord(title, material, year, status, lat, lon, note: null, entryId: entryId);
             }
             catch (StarMapBridgeException)
             {
@@ -311,6 +316,25 @@ public sealed partial class MainWindow : Window
         }
 
         _ = PushHydratedStateAsync($"已保存打卡「{title}」");
+    }
+
+    private void HandleDeleteRecord(JsonElement root)
+    {
+        if (!TryReadString(root, "entryId", out var entryId) || string.IsNullOrWhiteSpace(entryId))
+        {
+            return;
+        }
+
+        try
+        {
+            _viewModel.DeleteEntry(entryId.Trim());
+        }
+        catch (StarMapBridgeException)
+        {
+            // Captured on _viewModel.LastErrorMessage
+        }
+
+        _ = PushHydratedStateAsync("已移除记录（按 Ctrl+Z 可撤销）");
     }
 
     private void HandleUpdateRecord(JsonElement root)
@@ -441,7 +465,10 @@ public sealed partial class MainWindow : Window
                     double? lat = TryReadDouble(pin, "lat", out var plat) ? plat : null;
                     double? lon = TryReadDouble(pin, "lon", out var plon) ? plon : null;
                     string? note = TryReadString(pin, "note", out var pnote) ? pnote : null;
-                    _viewModel.CreateRecord(title, material, year, status, lat, lon, note);
+                    string? pinEntryId = TryReadString(pin, "entryId", out var peid) && !string.IsNullOrWhiteSpace(peid)
+                        ? peid.Trim()
+                        : null;
+                    _viewModel.CreateRecord(title, material, year, status, lat, lon, note, pinEntryId);
                 }
             }
         }

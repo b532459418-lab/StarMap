@@ -468,6 +468,38 @@
      ======================================================================== */
   function cloneDeep(obj) { return JSON.parse(JSON.stringify(obj)); }
 
+  function generateUuidV4() {
+    try {
+      if (window.crypto && typeof window.crypto.randomUUID === "function") {
+        return window.crypto.randomUUID();
+      }
+    } catch (_) {}
+    try {
+      if (window.crypto && typeof window.crypto.getRandomValues === "function") {
+        var bytes = new Uint8Array(16);
+        window.crypto.getRandomValues(bytes);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        var hex = [];
+        for (var i = 0; i < 16; i++) {
+          hex.push((bytes[i] + 0x100).toString(16).slice(1));
+        }
+        return (
+          hex.slice(0, 4).join("") + "-" +
+          hex.slice(4, 6).join("") + "-" +
+          hex.slice(6, 8).join("") + "-" +
+          hex.slice(8, 10).join("") + "-" +
+          hex.slice(10, 16).join("")
+        );
+      }
+    } catch (_) {}
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+      var r = (Math.random() * 16) | 0;
+      var v = c === "x" ? r : ((r & 0x3) | 0x8);
+      return v.toString(16);
+    });
+  }
+
   function loadJsonStorage(key, fallback) {
     try {
       var raw = window.localStorage.getItem(key);
@@ -1972,7 +2004,7 @@
     var note = document.getElementById("new-rec-note").value.trim();
 
     pushUndoSnapshot();
-    var entryId = "rec-local-" + Date.now();
+    var entryId = generateUuidV4();
     var newRec = {
       entryId: entryId,
       layerId: appState.activeLayerId,
@@ -1986,6 +2018,7 @@
     };
     if (note) saveLocalNote(entryId, note);
     if (draftNewRecordPhoto) saveLocalPhoto(entryId, draftNewRecordPhoto);
+    draftNewRecordPhoto = null;
 
     if (!appState.recordsByLayer[appState.activeLayerId]) {
       appState.recordsByLayer[appState.activeLayerId] = [];
@@ -1997,6 +2030,7 @@
     document.getElementById("modal-checkin").classList.remove("open");
     postToHost({
       type: "create_record",
+      entryId: entryId,
       title: title,
       material: material,
       year: year,
@@ -2073,8 +2107,8 @@
 
     var layerId = "custom:" + pack.templateKey + "_" + Math.random().toString(16).slice(2, 10);
     var color = LAYER_COLORS[appState.layers.length % LAYER_COLORS.length];
-    var clonedRecords = pack.pins.map(function (p, idx) {
-      var id = "rec-pack-" + Date.now() + "-" + idx;
+    var clonedRecords = pack.pins.map(function (p) {
+      var id = generateUuidV4();
       if (p.note) saveLocalNote(id, p.note);
       return {
         entryId: id,
@@ -2090,8 +2124,21 @@
         note: p.note
       };
     });
+    var hostPins = clonedRecords.map(function (rec) {
+      return {
+        entryId: rec.entryId,
+        title: rec.title,
+        material: rec.material,
+        year: rec.year,
+        status: rec.status,
+        lat: rec.lat,
+        lon: rec.lon,
+        city: rec.city,
+        note: rec.note
+      };
+    });
 
-    appState.layers.push({ layerId: layerId, displayName: pack.title.slice(0, 10), color: color });
+    appState.layers.push({ layerId: layerId, displayName: pack.title.slice(0, 14), color: color });
     appState.recordsByLayer[layerId] = clonedRecords;
     appState.activeLayerId = layerId;
     appState.selectedEntryId = clonedRecords[0] ? clonedRecords[0].entryId : null;
@@ -2102,7 +2149,7 @@
       layerId: layerId,
       displayName: pack.title.slice(0, 14),
       templateKey: pack.templateKey,
-      pins: pack.pins
+      pins: hostPins
     });
 
     setView("map");
@@ -2157,6 +2204,12 @@
   function hydrateFromNative(payload) {
     var data = typeof payload === "string" ? JSON.parse(payload) : payload;
     if (!data) return;
+    if (!appState.nativeHydrated) {
+      appState.recordsByLayer = {};
+      if (Array.isArray(data.layers)) {
+        appState.layers = [];
+      }
+    }
     appState.nativeHydrated = true;
 
     if (data.runtimeLabel) appState.runtimeLabel = data.runtimeLabel;

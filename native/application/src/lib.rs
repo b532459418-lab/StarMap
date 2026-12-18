@@ -85,6 +85,14 @@ pub struct UndoReceipt {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DeleteEntryReceipt {
+    pub entry_id: String,
+    pub deleted: bool,
+    pub library_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BatchPatchRequest {
     pub layer_id: String,
     pub entry_ids: Vec<String>,
@@ -363,6 +371,36 @@ impl LibrarySession {
             .ok_or_else(|| DomainError::NotFound {
                 id: layer_id.to_string(),
             })
+    }
+
+    pub fn list_layers(&self) -> Vec<LayerDef> {
+        self.layers.values().cloned().collect()
+    }
+
+    pub fn delete_entry(&mut self, entry_id: &str) -> Result<DeleteEntryReceipt, DomainError> {
+        let prev = self
+            .entries
+            .get(entry_id)
+            .cloned()
+            .ok_or_else(|| DomainError::NotFound {
+                id: entry_id.to_string(),
+            })?;
+        if let Some(store) = self.store.as_mut() {
+            let rev = store.delete_entry(entry_id)?;
+            self.library_revision = rev;
+        } else {
+            self.library_revision += 1;
+        }
+        self.entries.remove(entry_id);
+        self.undo_stack.push(UndoAction::RestoreEntry {
+            entry_id: entry_id.to_string(),
+            previous: Some(prev),
+        });
+        Ok(DeleteEntryReceipt {
+            entry_id: entry_id.to_string(),
+            deleted: true,
+            library_revision: self.library_revision,
+        })
     }
 
     pub fn upsert_entity(&mut self, entity: EntityRecord) -> u64 {
@@ -1658,6 +1696,191 @@ mod tests {
             })
             .unwrap();
             assert_eq!(reopened.query_view("legacy:travel_city").unwrap().total_count, 2);
+        }
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn list_layers_persists_all_created_layers_across_reopen() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let db_path = std::env::temp_dir().join(format!("starmap_app_layers_{ts}.db"));
+        let db_str = db_path.to_string_lossy().to_string();
+
+        let make_layer = |id: &str, name: &str| LayerDef {
+            layer_id: id.into(),
+            name: BTreeMap::from([("en".into(), name.into())]),
+            definition_revision: 1,
+            spatial_mapping: SpatialMapping {
+                mode: SpatialMode::DirectOrBinding,
+                primary_geometry_field: Some("f_point".into()),
+                fallback_relation: None,
+                allow_unplaced: true,
+            },
+            fields: vec![],
+        };
+
+        {
+            let mut sess = LibrarySession::open(OpenLibraryRequest {
+                library_id: "lib-layers-persist".into(),
+                host_bridge_version: BRIDGE_CONTRACT_VERSION,
+                distribution: Distribution::Community,
+                db_path: Some(db_str.clone()),
+            })
+            .unwrap();
+
+            assert!(sess.list_layers().is_empty());
+            sess.create_layer(make_layer("custom:wetland_birds", "Wetland Birds"))
+                .unwrap();
+            sess.create_layer(make_layer("custom:architecture", "Architecture"))
+                .unwrap();
+            sess.create_layer(make_layer("custom:coffee_walk", "Coffee Walk"))
+                .unwrap();
+
+            let ids: Vec<String> = sess.list_layers().into_iter().map(|l| l.layer_id).collect();
+            assert_eq!(
+                ids,
+                vec![
+                    "custom:architecture",
+                    "custom:coffee_walk",
+                    "custom:wetland_birds",
+                ]
+            );
+        }
+
+        {
+            let reopened = LibrarySession::open(OpenLibraryRequest {
+                library_id: "lib-layers-persist".into(),
+                host_bridge_version: BRIDGE_CONTRACT_VERSION,
+                distribution: Distribution::Community,
+                db_path: Some(db_str.clone()),
+            })
+            .unwrap();
+
+            let layers = reopened.list_layers();
+            let ids: Vec<String> = layers.iter().map(|l| l.layer_id.clone()).collect();
+            assert_eq!(
+                ids,
+                vec![
+                    "custom:architecture",
+                    "custom:coffee_walk",
+                    "custom:wetland_birds",
+                ]
+            );
+            assert_eq!(layers[1].name.get("en").map(String::as_str), Some("Coffee Walk"));
+        }
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn delete_entry_persists_across_reopen_and_undo_restores_cleanly() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let db_path = std::env::temp_dir().join(format!("starmap_app_delete_{ts}.db"));
+        let db_str = db_path.to_string_lossy().to_string();
+
+        // 1. Create entry, delete it, then undo -> verify restored both in memory & after reopen.
+        {
+            let mut sess = LibrarySession::open(OpenLibraryRequest {
+                library_id: "lib-delete-persist".into(),
+                host_bridge_version: BRIDGE_CONTRACT_VERSION,
+                distribution: Distribution::Community,
+                db_path: Some(db_str.clone()),
+            })
+            .unwrap();
+
+            sess.create_layer(LayerDef {
+                layer_id: "custom:architecture".into(),
+                name: BTreeMap::from([("en".into(), "Architecture".into())]),
+                definition_revision: 1,
+                spatial_mapping: SpatialMapping {
+                    mode: SpatialMode::DirectOrBinding,
+                    primary_geometry_field: Some("f_point".into()),
+                    fallback_relation: None,
+                    allow_unplaced: true,
+                },
+                fields: vec![],
+            })
+            .unwrap();
+
+            for (id, title) in [("rec-keep", "Keep Me"), ("rec-del", "Delete Me")] {
+                sess.save_entry(SaveEntryRequest {
+                    request_id: format!("req-{id}"),
+                    layer_id: "custom:architecture".into(),
+                    entry_id: id.into(),
+                    entity_id: None,
+                    expected_revision: None,
+                    patch: BTreeMap::from([("f_title".into(), serde_json::json!(title))]),
+                    task_id: None,
+                })
+                .unwrap();
+            }
+
+            // Missing entry returns NotFound
+            assert!(matches!(
+                sess.delete_entry("rec-missing"),
+                Err(DomainError::NotFound { .. })
+            ));
+
+            // Delete rec-del then undo -> must restore rec-del with its original values
+            let del_receipt = sess.delete_entry("rec-del").unwrap();
+            assert!(del_receipt.deleted);
+            assert_eq!(del_receipt.entry_id, "rec-del");
+            assert_eq!(sess.query_view("custom:architecture").unwrap().total_count, 1);
+
+            let undo_receipt = sess.undo();
+            assert!(undo_receipt.undone);
+            assert_eq!(sess.query_view("custom:architecture").unwrap().total_count, 2);
+            assert_eq!(
+                sess.entries["rec-del"].values.get("f_title"),
+                Some(&serde_json::json!("Delete Me"))
+            );
+        }
+
+        // 2. Reopen: verify undo restoration persisted, then delete rec-del permanently (without undo)
+        {
+            let mut reopened = LibrarySession::open(OpenLibraryRequest {
+                library_id: "lib-delete-persist".into(),
+                host_bridge_version: BRIDGE_CONTRACT_VERSION,
+                distribution: Distribution::Community,
+                db_path: Some(db_str.clone()),
+            })
+            .unwrap();
+            assert_eq!(reopened.query_view("custom:architecture").unwrap().total_count, 2);
+            assert!(reopened.entries.contains_key("rec-del"));
+
+            let del2 = reopened.delete_entry("rec-del").unwrap();
+            assert!(del2.deleted);
+            assert_eq!(reopened.query_view("custom:architecture").unwrap().total_count, 1);
+        }
+
+        // 3. Reopen again: verify deletion persisted across restart
+        {
+            let reopened2 = LibrarySession::open(OpenLibraryRequest {
+                library_id: "lib-delete-persist".into(),
+                host_bridge_version: BRIDGE_CONTRACT_VERSION,
+                distribution: Distribution::Community,
+                db_path: Some(db_str.clone()),
+            })
+            .unwrap();
+            let view = reopened2.query_view("custom:architecture").unwrap();
+            assert_eq!(view.total_count, 1);
+            assert_eq!(view.entries[0].entry_id, "rec-keep");
+            assert!(!reopened2.entries.contains_key("rec-del"));
         }
 
         let _ = std::fs::remove_file(&db_path);

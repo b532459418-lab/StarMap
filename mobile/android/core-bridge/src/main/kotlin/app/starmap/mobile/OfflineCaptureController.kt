@@ -100,7 +100,36 @@ class OfflineCaptureController(
 
     fun runtimeAudit(): SqliteRuntimeAudit? = bridge.runtimeAudit(sessionHandle)
 
+    fun listLayers(): List<LayerSummary> = bridge.listLayers(sessionHandle)
+
     fun queryLayer(layerId: String): QueryViewResult = bridge.queryView(sessionHandle, layerId)
+
+    fun deleteEntry(entryId: String): DeleteEntryReceipt = bridge.deleteEntry(sessionHandle, entryId)
+
+    fun undo(): UndoReceipt = bridge.undo(sessionHandle)
+
+    fun applyBatchPatch(
+        layerId: String,
+        entryIds: List<String>,
+        fieldKey: String,
+        newValue: Any?,
+    ): BatchPatchReceipt {
+        val preview = bridge.previewBatchPatch(
+            handle = sessionHandle,
+            layerId = layerId,
+            entryIds = entryIds,
+            fieldKey = fieldKey,
+            newValue = newValue,
+        )
+        return bridge.applyBatchPatch(
+            handle = sessionHandle,
+            layerId = layerId,
+            entryIds = entryIds,
+            fieldKey = fieldKey,
+            newValue = newValue,
+            expectedPreviewDigest = preview.previewDigest,
+        )
+    }
 
     fun queryObservations(layerId: String = DEFAULT_OBSERVATION_LAYER_ID): QueryViewResult =
         bridge.queryView(sessionHandle, layerId)
