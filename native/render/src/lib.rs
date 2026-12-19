@@ -162,27 +162,27 @@ pub fn resolve_map_scene(
             });
         }
         let (shape, color_role) = preset_visual_tokens(&style_res.effective_preset_id);
+        let Some(layer) = session.layers.get(&lref.layer_id) else {
+            continue;
+        };
+        let label_key = lref.label_field_override.as_deref().unwrap_or("f_title");
 
         for entry in session.entries.values() {
             if entry.layer_id != lref.layer_id {
                 continue;
             }
-            let pos = match session.resolve_entry_position(&entry.entry_id) {
-                Ok(p) if p.status == ResolvedPositionStatus::Placed => p,
-                _ => continue,
+            let direct = LibrarySession::direct_point(layer, entry);
+            let resolved;
+            let points = if let Some(ref point) = direct {
+                std::slice::from_ref(point)
+            } else {
+                resolved = match session.resolve_entry_position(&entry.entry_id) {
+                    Ok(p) if p.status == ResolvedPositionStatus::Placed => p,
+                    _ => continue,
+                };
+                resolved.points.as_slice()
             };
-            let label_key = lref
-                .label_field_override
-                .as_deref()
-                .unwrap_or("f_title");
-            let label = entry
-                .values
-                .get(label_key)
-                .and_then(|v| v.as_str())
-                .unwrap_or(&entry.entry_id)
-                .to_string();
-
-            for (pt_idx, pt) in pos.points.iter().enumerate() {
+            for (pt_idx, pt) in points.iter().enumerate() {
                 if !req.viewport.contains(pt.lat, pt.lon) {
                     continue;
                 }
@@ -199,7 +199,12 @@ pub fn resolve_map_scene(
                     fallback_applied: style_res.fallback_applied,
                     shape: shape.to_string(),
                     color_role: color_role.to_string(),
-                    label: label.clone(),
+                    label: entry
+                        .values
+                        .get(label_key)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&entry.entry_id)
+                        .to_owned(),
                 });
             }
         }

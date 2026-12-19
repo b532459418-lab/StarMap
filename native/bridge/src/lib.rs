@@ -93,6 +93,7 @@ fn default_chunk_size() -> usize {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum BridgeCommand {
+    Workspace { scope: String, change: Option<serde_json::Value> },
     CreateLayer { layer: LayerDef },
     DescribeLayer {
         #[serde(alias = "layerId")]
@@ -236,6 +237,7 @@ pub unsafe extern "C" fn starmap_invoke(handle: u64, cmd_json: *const c_char) ->
         };
 
         let result: Result<serde_json::Value, DomainError> = match cmd {
+            BridgeCommand::Workspace { scope, change } => session.workspace(&scope,change),
             BridgeCommand::CreateLayer { layer } => session
                 .create_layer(layer)
                 .map(|rev| serde_json::json!({ "libraryRevision": rev })),
@@ -247,8 +249,7 @@ pub unsafe extern "C" fn starmap_invoke(handle: u64, cmd_json: *const c_char) ->
                 "layers": session.list_layers(),
             })),
             BridgeCommand::UpsertEntity { entity } => {
-                let rev = session.upsert_entity(entity);
-                Ok(serde_json::json!({ "libraryRevision": rev }))
+                session.upsert_entity(entity).map(|rev| serde_json::json!({ "libraryRevision": rev }))
             }
             BridgeCommand::SaveEntry { req } => session
                 .save_entry(req)
@@ -260,12 +261,10 @@ pub unsafe extern "C" fn starmap_invoke(handle: u64, cmd_json: *const c_char) ->
                 .bind_place(binding)
                 .map(|rev| serde_json::json!({ "libraryRevision": rev })),
             BridgeCommand::PutBoundSnapshot { snapshot, portable } => {
-                session.put_bound_snapshot_with_portability(snapshot, portable);
-                Ok(serde_json::json!({ "saved": true }))
+                session.put_bound_snapshot_with_portability(snapshot, portable).map(|_|serde_json::json!({ "saved": true }))
             }
             BridgeCommand::BumpRestrictionEpoch { epoch } => {
-                session.bump_restriction_epoch(epoch);
-                Ok(serde_json::json!({ "restrictionEpoch": session.restriction_epoch }))
+                session.bump_restriction_epoch(epoch).map(|_|serde_json::json!({ "restrictionEpoch": session.restriction_epoch }))
             }
             BridgeCommand::ReadBoundPlace {
                 public_place_id,
@@ -279,7 +278,7 @@ pub unsafe extern "C" fn starmap_invoke(handle: u64, cmd_json: *const c_char) ->
             BridgeCommand::QueryView { layer_id } => session
                 .query_view(&layer_id)
                 .and_then(serialize_bridge_data),
-            BridgeCommand::Undo => serialize_bridge_data(session.undo()),
+            BridgeCommand::Undo => session.undo().and_then(serialize_bridge_data),
             BridgeCommand::CancelTask { task_id } => {
                 session.cancel_task(task_id);
                 Ok(serde_json::json!({ "cancelled": true }))

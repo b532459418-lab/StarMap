@@ -69,7 +69,6 @@ data class PickedFeatureUi(
 )
 
 data class MapCanvasUiState(
-    val hydratedStateJson: String? = null,
     val pendingPhotoScript: String? = null,
     val pendingPhotoScriptNonce: Long = 0L,
     val isLightTheme: Boolean = false,
@@ -99,17 +98,18 @@ fun MapCanvasScreen(
     uiState: MapCanvasUiState,
     onHostReady: (MapViewportState) -> Unit,
     onAppMessage: (JSONObject) -> Unit,
+    onWorkspace: (JSONObject, (String) -> Unit) -> Unit,
+    onChooseMedia: (android.webkit.ValueCallback<Array<android.net.Uri>>) -> Unit,
     onPhotoScriptConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val latestHydratedJson by rememberUpdatedState(uiState.hydratedStateJson)
+    val latestOnWorkspace by rememberUpdatedState(onWorkspace)
     val latestOnHostReady by rememberUpdatedState(onHostReady)
     val latestOnAppMessage by rememberUpdatedState(onAppMessage)
     val latestOnPhotoScriptConsumed by rememberUpdatedState(onPhotoScriptConsumed)
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var hostReady by remember { mutableStateOf(false) }
-    var lastPushedHydratedJson by remember { mutableStateOf<String?>(null) }
     var lastConsumedScriptNonce by remember { mutableStateOf(0L) }
     var webViewErrorMessage by remember { mutableStateOf<String?>(null) }
     var webViewRetryNonce by remember { mutableStateOf(0) }
@@ -122,20 +122,6 @@ fun MapCanvasScreen(
     }
     val fgTitleColor = if (uiState.isLightTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC)
     val fgBodyColor = if (uiState.isLightTheme) Color(0xFF475569) else Color(0xFF94A3B8)
-
-    fun pushHydratedToWebView(view: WebView?, json: String?) {
-        if (view == null || json.isNullOrBlank()) return
-        lastPushedHydratedJson = json
-        val script = "window.StarMapApp && window.StarMapApp.hydrateState(${JSONObject.quote(json)})"
-        view.evaluateJavascript(script, null)
-    }
-
-    LaunchedEffect(uiState.hydratedStateJson, hostReady) {
-        val json = uiState.hydratedStateJson
-        if (hostReady && !json.isNullOrBlank() && json != lastPushedHydratedJson) {
-            pushHydratedToWebView(webViewRef, json)
-        }
-    }
 
     LaunchedEffect(uiState.pendingPhotoScriptNonce, uiState.pendingPhotoScript, hostReady) {
         val script = uiState.pendingPhotoScript
@@ -189,7 +175,19 @@ fun MapCanvasScreen(
                             settings.useWideViewPort = true
                             settings.loadWithOverviewMode = true
 
+                            webChromeClient = object : android.webkit.WebChromeClient() {
+                                override fun onShowFileChooser(
+                                    view: WebView, callback: android.webkit.ValueCallback<Array<android.net.Uri>>,
+                                    params: FileChooserParams,
+                                ): Boolean {
+                                    if (view.url != MAP_HOST_ASSET_URL) return false
+                                    onChooseMedia(callback)
+                                    return true
+                                }
+                            }
                             webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                                    request.url.toString() != MAP_HOST_ASSET_URL
                                 override fun shouldInterceptRequest(
                                     view: WebView,
                                     request: WebResourceRequest,
@@ -217,11 +215,6 @@ fun MapCanvasScreen(
                                     } catch (_: IOException) {
                                         notFoundResponse()
                                     }
-                                }
-
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    super.onPageFinished(view, url)
-                                    pushHydratedToWebView(view, latestHydratedJson)
                                 }
 
                                 override fun onReceivedError(
@@ -269,12 +262,20 @@ fun MapCanvasScreen(
                                             hostReady = true
                                             val vp = parseViewport(msg.optJSONObject("viewport"))
                                             latestOnHostReady(vp)
-                                            pushHydratedToWebView(this, latestHydratedJson)
+                                        } else if (msg.optString("type") == "workspace") {
+                                            val sender = this
+                                            val id = JSONObject.quote(msg.getString("requestId"))
+                                            if (sender.url == MAP_HOST_ASSET_URL) latestOnWorkspace(msg) { result ->
+                                                if (webViewRef === sender && sender.url == MAP_HOST_ASSET_URL) {
+                                                    val data = JSONObject.quote(result)
+                                                    sender.evaluateJavascript("window.StarMapApp?.receiveStorage($id,JSON.parse($data))", null)
+                                                }
+                                            }
                                         } else {
                                             latestOnAppMessage(msg)
                                         }
                                     }.onFailure { err ->
-                                        Log.w(MAP_CANVAS_TAG, "Failed to handle WebView message: $rawPayload", err)
+                                        Log.w(MAP_CANVAS_TAG, "Failed to handle WebView message", err)
                                     }
                                 },
                                 "StarMapAndroidBridge",
@@ -316,7 +317,6 @@ fun MapCanvasScreen(
                 Button(
                     onClick = {
                         hostReady = false
-                        lastPushedHydratedJson = null
                         webViewErrorMessage = null
                         webViewRetryNonce += 1
                     },

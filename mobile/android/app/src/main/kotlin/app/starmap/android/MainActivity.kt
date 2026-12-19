@@ -1,10 +1,6 @@
 package app.starmap.android
 
 import android.content.ContentValues
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,7 +12,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -34,7 +29,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
-import java.util.UUID
 
 /**
  * StarMap Community Android entry point (2026 Full-Bleed Spatial Glass Atlas).
@@ -51,8 +45,8 @@ class MainActivity : ComponentActivity() {
     )
     private var sqliteVersionLabel: String = "离线"
     private var activeLayerId: String = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID
-    private var selectedEntryId: String? = null
-    private var pendingPhotoTargetKey: String? = null
+    private var mediaCallback: android.webkit.ValueCallback<Array<Uri>>? = null
+    private val disk = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var nextScriptNonce: Long = 0L
 
     private var mapUiState by mutableStateOf(
@@ -62,14 +56,9 @@ class MainActivity : ComponentActivity() {
     private val photoPickerLauncher = registerForActivityResult(
         ActivityResultContracts.PickVisualMedia(),
     ) { uri: Uri? ->
-        val target = pendingPhotoTargetKey ?: selectedEntryId
-        if (uri != null && !target.isNullOrBlank()) {
-            runCatching { loadScaledPhotoDataUri(uri) }.getOrNull()?.let { dataUri ->
-                val script = "window.StarMapApp && window.StarMapApp.setPhotoDataUrl(" +
-                    "${JSONObject.quote(target)}, ${JSONObject.quote(dataUri)});"
-                enqueueWebScript(script)
-            }
-        }
+        val callback = mediaCallback
+        mediaCallback = null
+        callback?.onReceiveValue(uri?.let { arrayOf(it) })
     }
 
     private fun enqueueWebScript(script: String) {
@@ -90,9 +79,14 @@ class MainActivity : ComponentActivity() {
                     uiState = mapUiState,
                     onHostReady = { viewport ->
                         currentViewport = viewport.copy(projection = currentViewport.projection)
-                        refreshHydratedState()
+                    },
+                    onChooseMedia = { callback ->
+                        mediaCallback?.onReceiveValue(null)
+                        mediaCallback = callback
+                        photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                     },
                     onAppMessage = { msg -> handleWebAppMessage(msg) },
+                    onWorkspace = ::persistWorkspace,
                     onPhotoScriptConsumed = {
                         mapUiState = mapUiState.copy(pendingPhotoScript = null)
                     },
@@ -103,8 +97,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        runCatching { controller?.close() }
-            .onFailure { err -> Log.w(TAG, "Error closing StarMap library handle", err) }
+        val session = controller
+        disk.execute { runCatching { session?.close() } }
+        disk.shutdown()
         controller = null
         bridge = null
         super.onDestroy()
@@ -134,9 +129,8 @@ class MainActivity : ComponentActivity() {
                 layerId = activeLayerId,
                 includeObservationLayer = false,
             )
-            refreshHydratedState()
         } catch (t: Throwable) {
-            Log.w(TAG, "Native starmap_bridge unavailable; starting in standalone fallback mode", t)
+            Log.w(TAG, "Native storage unavailable; refusing unconfirmed edits", t)
             bridge = null
             controller = null
             sqliteVersionLabel = "预览"
@@ -239,14 +233,6 @@ class MainActivity : ComponentActivity() {
                 return
             }
 
-            "pick_photo" -> {
-                pendingPhotoTargetKey = msg.optString("targetKey").ifBlank { selectedEntryId }
-                photoPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                )
-                return
-            }
-
             "export_poster" -> {
                 val fileName = msg.optString("fileName", "StarMap-poster.png")
                 val dataUrl = msg.optString("dataUrl", "")
@@ -266,194 +252,29 @@ class MainActivity : ComponentActivity() {
                 }.start()
                 return
             }
-        }
-
-        val activeBridge = bridge ?: return
-        val activeController = controller ?: return
-        val handle = activeController.sessionHandle
-
-        when (msg.optString("type")) {
-            "select_layer" -> {
-                val layerId = msg.optString("layerId").trim()
-                if (layerId.isNotEmpty()) {
-                    activeLayerId = layerId
-                    selectedEntryId = null
-                    refreshHydratedState()
-                }
-            }
-
-            "select_entry" -> {
-                selectedEntryId = msg.optString("entryId").ifBlank { null }
-            }
-
-            "create_layer" -> {
-                val displayName = msg.optString("displayName", "新爱好图层").trim().ifEmpty { "新爱好图层" }
-                val templateKey = msg.optString("templateKey", "architecture").trim().ifEmpty { "architecture" }
-                val rawId = msg.optString("layerId").trim()
-                val layerId = rawId.ifEmpty { "custom:${templateKey}_${UUID.randomUUID().toString().take(8)}" }
-                runCatching {
-                    activeController.createFreeLayer(layerId, displayName, templateKey)
-                }.onSuccess { createdId ->
-                    activeLayerId = createdId
-                    selectedEntryId = null
-                    refreshHydratedState("已创建图层「$displayName」")
-                }
-            }
-
-            "create_record" -> {
-                val title = msg.optString("title", "未命名地点").trim().ifEmpty { "未命名地点" }
-                val incomingEntryId = msg.optString("entryId").trim()
-                val entryId = incomingEntryId.ifEmpty { UUID.randomUUID().toString() }
-                val patch = buildRecordPatch(msg, title)
-                runCatching {
-                    activeBridge.saveEntry(
-                        handle = handle,
-                        requestId = "create-$entryId",
-                        layerId = activeLayerId,
-                        entryId = entryId,
-                        entityId = null,
-                        expectedRevision = null,
-                        patch = patch,
-                        taskId = null,
-                    )
-                }.onSuccess {
-                    selectedEntryId = entryId
-                    refreshHydratedState("已记录「$title」✦")
-                }
-            }
-
-            "update_record" -> {
-                val entryId = msg.optString("entryId").trim()
-                if (entryId.isEmpty()) return
-                val title = msg.optString("title", "").trim()
-                val patch = buildRecordPatch(msg, title.ifEmpty { null })
-                runCatching {
-                    activeBridge.saveEntry(
-                        handle = handle,
-                        requestId = "upd-$entryId-${System.currentTimeMillis()}",
-                        layerId = activeLayerId,
-                        entryId = entryId,
-                        entityId = null,
-                        expectedRevision = null,
-                        patch = patch,
-                        taskId = null,
-                    )
-                }.onSuccess {
-                    selectedEntryId = entryId
-                    refreshHydratedState()
-                }
-            }
-
-            "delete_record" -> {
-                val entryId = msg.optString("entryId").trim()
-                if (entryId.isEmpty()) return
-                runCatching {
-                    activeBridge.deleteEntry(handle, entryId)
-                }.onSuccess {
-                    if (selectedEntryId == entryId) {
-                        selectedEntryId = null
-                    }
-                    refreshHydratedState("已移除记录（可撤销）")
-                }
-            }
-
-            "undo" -> {
-                runCatching {
-                    activeBridge.undo(handle)
-                }.onSuccess { receipt ->
-                    refreshHydratedState(if (receipt.undone) "已撤销上一步操作" else "暂无可撤销操作")
-                }
-            }
-
-            "batch_status" -> {
-                val status = msg.optString("status", "visited").trim().ifEmpty { "visited" }
-                runCatching {
-                    val view = activeController.queryLayer(activeLayerId)
-                    val entryIds = view.entries.map { it.entryId }
-                    if (entryIds.isNotEmpty()) {
-                        activeController.applyBatchPatch(
-                            layerId = activeLayerId,
-                            entryIds = entryIds,
-                            fieldKey = "f_status",
-                            newValue = status,
-                        )
-                    }
-                }.onSuccess {
-                    refreshHydratedState("批量状态更新已保存")
-                }
-            }
-
-            "place_coordinate" -> {
-                val lat = msg.optDouble("lat", Double.NaN)
-                val lon = msg.optDouble("lon", Double.NaN)
-                if (lat.isNaN() || lon.isNaN()) return
-                val targetId = msg.optString("entryId").ifBlank { selectedEntryId }
-                if (!targetId.isNullOrBlank()) {
-                    val patch = JSONObject().put(
-                        "f_point",
-                        JSONObject().put("lat", lat).put("lon", lon).put("precision", "exact"),
-                    )
-                    runCatching {
-                        activeBridge.saveEntry(
-                            handle = handle,
-                            requestId = "place-$targetId-${System.currentTimeMillis()}",
-                            layerId = activeLayerId,
-                            entryId = targetId,
-                            entityId = null,
-                            expectedRevision = null,
-                            patch = patch,
-                            taskId = null,
-                        )
-                    }.onSuccess {
-                        refreshHydratedState("空间坐标已落点保存")
-                    }
-                } else {
-                    val entryId = "rec-pin-${UUID.randomUUID().toString().take(8)}"
-                    val title = String.format(Locale.US, "新打卡点 (%.3f, %.3f)", lat, lon)
-                    runCatching {
-                        activeController.saveObservationCoordinate(activeLayerId, entryId, title, lat, lon)
-                    }.onSuccess {
-                        selectedEntryId = entryId
-                        refreshHydratedState("已创建新打卡点")
-                    }
-                }
-            }
-
-            "clone_plaza_pack" -> {
-                val displayName = msg.optString("displayName", "精选地图").trim().ifEmpty { "精选地图" }
-                val templateKey = msg.optString("templateKey", "architecture").trim().ifEmpty { "architecture" }
-                val layerId = msg.optString("layerId").trim()
-                    .ifEmpty { "custom:${templateKey}_${UUID.randomUUID().toString().take(8)}" }
-                runCatching {
-                    val createdId = activeController.createFreeLayer(layerId, displayName, templateKey)
-                    activeLayerId = createdId
-                    val pins = msg.optJSONArray("pins")
-                    if (pins != null) {
-                        for (i in 0 until pins.length()) {
-                            val pin = pins.optJSONObject(i) ?: continue
-                            val incomingPinId = pin.optString("entryId").trim()
-                            val eid = incomingPinId.ifEmpty { UUID.randomUUID().toString() }
-                            val pTitle = pin.optString("title", "打卡点")
-                            activeBridge.saveEntry(
-                                handle = handle,
-                                requestId = "clone-$eid",
-                                layerId = createdId,
-                                entryId = eid,
-                                entityId = null,
-                                expectedRevision = null,
-                                patch = buildRecordPatch(pin, pTitle),
-                                taskId = null,
-                            )
-                        }
-                    }
-                }.onSuccess {
-                    refreshHydratedState("已将「$displayName」复刻到本地 SQLite 图层")
-                }
-            }
-
             "projection_changed" -> {
                 val proj = msg.optString("projection", StarMapMobileBridge.PROJECTION_GLOBE_3D)
                 currentViewport = currentViewport.copy(projection = proj)
+            }
+        }
+    }
+
+    // Storage replies cannot share the one-shot toast slot. Each write has its
+    // own completion, delivered back to the same WebView that requested it.
+    private fun persistWorkspace(msg: JSONObject, reply: (String) -> Unit) {
+        val handle = controller?.sessionHandle
+        val live = bridge
+        disk.execute {
+            val result = runCatching {
+                check(handle != null && live != null)
+                val command = JSONObject()
+                    .put("op", "workspace")
+                    .put("scope", msg.getString("scope"))
+                    .put("change", msg.optJSONObject("change"))
+                live.invokeRaw(handle, command.toString())
+            }.getOrElse { """{"ok":false}""" }
+            runOnUiThread {
+                if (!isDestroyed) reply(result)
             }
         }
     }
@@ -511,154 +332,6 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
-    private fun loadScaledPhotoDataUri(uri: Uri): String? {
-        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, boundsOpts)
-        }
-        val rawW = boundsOpts.outWidth
-        val rawH = boundsOpts.outHeight
-        if (rawW <= 0 || rawH <= 0) return null
-
-        var sampleSize = 1
-        val maxRaw = maxOf(rawW, rawH)
-        while (maxRaw / sampleSize > 1920) {
-            sampleSize *= 2
-        }
-
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        var bitmap = contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, decodeOpts)
-        } ?: return null
-
-        val orientation = runCatching {
-            contentResolver.openInputStream(uri)?.use { stream ->
-                ExifInterface(stream).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL,
-                )
-            } ?: ExifInterface.ORIENTATION_NORMAL
-        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-
-        val matrix = Matrix()
-        when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
-            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
-            ExifInterface.ORIENTATION_TRANSPOSE -> {
-                matrix.postRotate(90f)
-                matrix.postScale(-1f, 1f)
-            }
-            ExifInterface.ORIENTATION_TRANSVERSE -> {
-                matrix.postRotate(270f)
-                matrix.postScale(-1f, 1f)
-            }
-        }
-        if (!matrix.isIdentity) {
-            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-            if (rotated !== bitmap) {
-                bitmap.recycle()
-                bitmap = rotated
-            }
-        }
-
-        val maxSide = 960
-        val currentMax = maxOf(bitmap.width, bitmap.height)
-        val scaled = if (currentMax > maxSide) {
-            val scale = maxSide.toFloat() / currentMax.toFloat()
-            val targetW = (bitmap.width * scale).toInt().coerceAtLeast(1)
-            val targetH = (bitmap.height * scale).toInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(bitmap, targetW, targetH, true).also {
-                if (it !== bitmap) bitmap.recycle()
-            }
-        } else {
-            bitmap
-        }
-
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-        scaled.recycle()
-        val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-        return "data:image/jpeg;base64,$b64"
-    }
-
-    private fun buildRecordPatch(obj: JSONObject, title: String?): JSONObject = JSONObject().apply {
-        if (!title.isNullOrBlank()) put("f_title", title)
-        if (obj.has("material")) put("f_material", obj.optString("material", ""))
-        if (obj.has("year") && !obj.isNull("year")) put("f_year", obj.optInt("year"))
-        if (obj.has("status") && !obj.isNull("status")) put("f_status", obj.optString("status", "visited"))
-        if (obj.has("note") && !obj.isNull("note")) put("f_note", obj.optString("note", ""))
-        val lat = obj.optDouble("lat", Double.NaN)
-        val lon = obj.optDouble("lon", Double.NaN)
-        if (!lat.isNaN() && !lon.isNaN()) {
-            put("f_point", JSONObject().put("lat", lat).put("lon", lon).put("precision", "exact"))
-        }
-    }
-
-    private fun refreshHydratedState(toast: String? = null) {
-        val activeController = controller ?: return
-        runCatching {
-            val persistedLayers = activeController.listLayers()
-            if (persistedLayers.isNotEmpty() && persistedLayers.none { it.layerId == activeLayerId }) {
-                activeLayerId = persistedLayers.first().layerId
-            }
-            val view = activeController.queryLayer(activeLayerId)
-            val layersArr = JSONArray().apply {
-                persistedLayers.forEach { layer ->
-                    put(
-                        JSONObject()
-                            .put("layerId", layer.layerId)
-                            .put("displayName", layer.resolveDisplayName()),
-                    )
-                }
-            }
-
-            val entriesArr = JSONArray()
-            view.entries.forEach { entry ->
-                val point = entry.values.optJSONObject("f_point")
-                val lat = point?.optDouble("lat", Double.NaN)
-                val lon = point?.optDouble("lon", Double.NaN)
-                entriesArr.put(
-                    JSONObject().apply {
-                        put("entryId", entry.entryId)
-                        put("layerId", entry.layerId)
-                        put("title", entry.values.optString("f_title", entry.entryId))
-                        put("material", entry.values.optString("f_material", ""))
-                        if (entry.values.has("f_year") && !entry.values.isNull("f_year")) {
-                            put("year", entry.values.optInt("f_year"))
-                        }
-                        put("status", entry.values.optString("f_status", "visited"))
-                        put("note", entry.values.optString("f_note", ""))
-                        if (lat != null && lon != null && !lat.isNaN() && !lon.isNaN()) {
-                            put("lat", lat)
-                            put("lon", lon)
-                        }
-                    },
-                )
-            }
-
-            val payload = JSONObject().apply {
-                put("runtimeLabel", "SQLite $sqliteVersionLabel")
-                put("runtimeTooltip", "SQLite $sqliteVersionLabel · Format v5 离线就绪")
-                put("activeLayerId", activeLayerId)
-                put("selectedEntryId", selectedEntryId ?: JSONObject.NULL)
-                put("projection", currentViewport.projection)
-                put("layers", layersArr)
-                put("entries", entriesArr)
-                if (!toast.isNullOrBlank()) put("toast", toast)
-            }
-
-            mapUiState = mapUiState.copy(
-                hydratedStateJson = payload.toString(),
-                projection = currentViewport.projection,
-                featureCount = view.placedCount,
-            )
-        }.onFailure { err ->
-            Log.e(TAG, "Failed to hydrate Spatial Glass state", err)
-        }
-    }
 
     private fun fieldDef(
         key: String,
