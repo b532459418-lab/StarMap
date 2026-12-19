@@ -2546,6 +2546,18 @@
     appState.undoStack = [];
     renderAll();
   }
+  // A committed cover can be displayed without scanning every other photo.
+  function applySavedPhotos(source, rows) {
+    if (source !== workspace || !workspace) return;
+    var changed = false;
+    for (const row of rows) {
+      if (!workspace.rows.entries.has(row.entryId) || !/^data:image\/(?:jpeg|png|webp|avif);base64,/i.test(row.dataUrl)) continue;
+      if ((localPhotos[row.entryId] || null) !== row.previous) continue;
+      localPhotos[row.entryId] = row.dataUrl;
+      changed = true;
+    }
+    if (changed && !appState.editDrawerOpen && !document.querySelector("#modal-checkin.open, #modal-field.open, #modal-layer.open")) renderAll();
+  }
   async function loadPhotos() {
     const rows = await workspace.photos();
     localPhotos = Object.create(null);
@@ -2906,7 +2918,7 @@
 
 
   window.StarMapApp = {
-    receiveStorage, getWorkspace, applyWorkspace, loadPhotos, exportDocument,
+    receiveStorage, getWorkspace, applyWorkspace, loadPhotos, applySavedPhotos, exportDocument,
     undo: function () {
       if (document.activeElement?.matches("input,textarea,[contenteditable]")) document.execCommand("undo");
       else triggerUndo();
