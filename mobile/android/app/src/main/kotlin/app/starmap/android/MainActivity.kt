@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
     private var activeLayerId: String = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID
     private var mediaCallback: android.webkit.ValueCallback<Array<Uri>>? = null
     private val disk = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val documentExport = DocumentExport(this, disk)
     private var nextScriptNonce: Long = 0L
 
     private var mapUiState by mutableStateOf(
@@ -71,7 +72,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        initializeOfflineLibrary()
+        // Queue open, bridge calls and close in order, without blocking the first frame.
+        disk.execute { initializeOfflineLibrary() }
 
         setContent {
             MaterialTheme {
@@ -86,7 +88,11 @@ class MainActivity : ComponentActivity() {
                         photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                     },
                     onAppMessage = { msg -> handleWebAppMessage(msg) },
-                    onWorkspace = ::persistWorkspace,
+                    onRequest = { msg, reply ->
+                        if (msg.optString("type") == "document") documentExport.handle(msg, reply)
+                        else persistWorkspace(msg, reply)
+                    },
+                    onPageClosed = documentExport::reset,
                     onPhotoScriptConsumed = {
                         mapUiState = mapUiState.copy(pendingPhotoScript = null)
                     },
@@ -97,11 +103,13 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        val session = controller
-        disk.execute { runCatching { session?.close() } }
+        documentExport.reset()
+        disk.execute {
+            runCatching { controller?.close() }
+            controller = null
+            bridge = null
+        }
         disk.shutdown()
-        controller = null
-        bridge = null
         super.onDestroy()
     }
 
@@ -131,6 +139,7 @@ class MainActivity : ComponentActivity() {
             )
         } catch (t: Throwable) {
             Log.w(TAG, "Native storage unavailable; refusing unconfirmed edits", t)
+            runCatching { controller?.close() }
             bridge = null
             controller = null
             sqliteVersionLabel = "预览"
@@ -262,9 +271,9 @@ class MainActivity : ComponentActivity() {
     // Storage replies cannot share the one-shot toast slot. Each write has its
     // own completion, delivered back to the same WebView that requested it.
     private fun persistWorkspace(msg: JSONObject, reply: (String) -> Unit) {
-        val handle = controller?.sessionHandle
-        val live = bridge
         disk.execute {
+            val handle = controller?.sessionHandle
+            val live = bridge
             val result = runCatching {
                 check(handle != null && live != null)
                 val command = JSONObject()

@@ -2492,9 +2492,21 @@
   const calls = new Map();
   let workspace, ready, failed = false, lastPhoto = null;
   function nativeStorage(scope, change) {
+    return nativeRequest({type:"workspace",scope,change});
+  }
+  let exporting = false;
+  async function exportDocument(file, check) {
+    if (exporting) throw Error("已有导出任务");
+    exporting = true;
+    try {
+      const id = generateUuidV4();
+      return await model.writeDocument(file, msg => nativeRequest({type:"document",id,...msg}), check);
+    } finally { exporting=false; }
+  }
+  function nativeRequest(payload) {
     return new Promise((resolve,reject)=>{
       const requestId = generateUuidV4();
-      const timer = setTimeout(()=>{
+      const timer = payload.action==="open" ? null : setTimeout(()=>{
         calls.delete(requestId);
         reject(Error("未收到本机存储确认，请重新打开核对"));
       },30000);
@@ -2503,7 +2515,7 @@
         if (result.ok) resolve(result.data);
         else reject(Error("本机写入未确认，请检查空间或重新打开"));
       });
-      postToHost({type:"workspace",scope,change,requestId});
+      postToHost({...payload,requestId});
     });
   }
   function receiveStorage(token,result) {
@@ -2894,7 +2906,7 @@
 
 
   window.StarMapApp = {
-    receiveStorage, getWorkspace, applyWorkspace, loadPhotos,
+    receiveStorage, getWorkspace, applyWorkspace, loadPhotos, exportDocument,
     undo: function () {
       if (document.activeElement?.matches("input,textarea,[contenteditable]")) document.execCommand("undo");
       else triggerUndo();

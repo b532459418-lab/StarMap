@@ -299,5 +299,28 @@
     });
   };
 
-  root.StarMapWorkspace = {Workspace, fields, layer, entry, display, name, builtin};
+  // Acknowledge each chunk before reading the next. Never materialize an entire video in JS.
+  async function writeDocument(file, send, check = () => {}) {
+    const blob = file.blob;
+    if (!blob?.size) throw Error('缺少原件');
+    check();
+    if (!await send({action:'open', name:file.name, mime:file.type || blob.type, size:blob.size})) return false;
+    try {
+      for (let offset = 0; offset < blob.size; offset += 192 * 1024) {
+        const part = new Uint8Array(await blob.slice(offset, offset + 192 * 1024).arrayBuffer());
+        let binary = '';
+        for (let i=0; i<part.length; i+=8192) binary += String.fromCharCode(...part.subarray(i,i+8192));
+        check();
+        await send({action:'write', offset, bytes:btoa(binary)});
+      }
+      check();
+      await send({action:'finish'});
+      return true;
+    } catch (error) {
+      await send({action:'abort'}).catch(()=>{});
+      throw error;
+    }
+  }
+
+  root.StarMapWorkspace = {Workspace, fields, layer, entry, display, name, builtin, writeDocument};
 })(typeof window === 'object' ? window : globalThis);

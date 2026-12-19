@@ -93,3 +93,34 @@ test('a note-only edit preserves coordinate metadata and absent fields',async()=
   await ws.save([], [row])
   assert.deepEqual(ws.pending().entries[0].values,{...entry.values,f_note:row.note,f_point:point})
 })
+test('exporting an original waits for permission and writes bounded, ordered chunks', async () => {
+  const {writeDocument}=globalThis.StarMapWorkspace
+  const raw=Uint8Array.from({length:512*1024+7},(_,i)=>i%251)
+  const file={name:'photo.png',blob:new Blob([raw],{type:'image/png'})}
+  const actions=[], parts=[]
+  let position=0
+  assert.equal(await writeDocument(file,async msg=>{
+    actions.push(msg.action)
+    if(msg.action==='open')return msg.size===raw.length&&msg.mime==='image/png'
+    if(msg.action==='write'){
+      assert.equal(msg.offset,position)
+      assert(msg.bytes.length<=262144)
+      const part=Buffer.from(msg.bytes,'base64')
+      parts.push(part)
+      position+=part.length
+    }
+    return true
+  }),true)
+  assert.deepEqual(actions,['open','write','write','write','finish'])
+  assert.deepEqual(Buffer.concat(parts),Buffer.from(raw))
+  const declined=[]
+  assert.equal(await writeDocument(file,async msg=>{declined.push(msg.action);return false}),false)
+  assert.deepEqual(declined,['open'])
+  const failed=[]
+  await assert.rejects(writeDocument(file,async msg=>{
+    failed.push(msg.action)
+    if(msg.action==='write')throw Error('disk full')
+    return true
+  }),/disk full/)
+  assert.deepEqual(failed,['open','write','abort'])
+})

@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -98,12 +97,14 @@ fun MapCanvasScreen(
     uiState: MapCanvasUiState,
     onHostReady: (MapViewportState) -> Unit,
     onAppMessage: (JSONObject) -> Unit,
-    onWorkspace: (JSONObject, (String) -> Unit) -> Unit,
+    onRequest: (JSONObject, (String) -> Unit) -> Unit,
+    onPageClosed: () -> Unit,
     onChooseMedia: (android.webkit.ValueCallback<Array<android.net.Uri>>) -> Unit,
     onPhotoScriptConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val latestOnWorkspace by rememberUpdatedState(onWorkspace)
+    val latestOnPageClosed by rememberUpdatedState(onPageClosed)
+    val latestOnRequest by rememberUpdatedState(onRequest)
     val latestOnHostReady by rememberUpdatedState(onHostReady)
     val latestOnAppMessage by rememberUpdatedState(onAppMessage)
     val latestOnPhotoScriptConsumed by rememberUpdatedState(onPhotoScriptConsumed)
@@ -130,21 +131,6 @@ fun MapCanvasScreen(
             lastConsumedScriptNonce = nonce
             webViewRef?.evaluateJavascript(script, null)
             latestOnPhotoScriptConsumed()
-        }
-    }
-
-    DisposableEffect(webViewRef) {
-        val current = webViewRef
-        onDispose {
-            current?.let { wv ->
-                runCatching { wv.removeJavascriptInterface("StarMapAndroidBridge") }
-                runCatching { wv.stopLoading() }
-                runCatching { wv.destroy() }
-            }
-            if (webViewRef === current) {
-                webViewRef = null
-                hostReady = false
-            }
         }
     }
 
@@ -186,6 +172,10 @@ fun MapCanvasScreen(
                                 }
                             }
                             webViewClient = object : WebViewClient() {
+                                override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                                    if (webViewRef === view) latestOnPageClosed()
+                                }
+
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                                     request.url.toString() != MAP_HOST_ASSET_URL
                                 override fun shouldInterceptRequest(
@@ -241,14 +231,7 @@ fun MapCanvasScreen(
                                         "WebView render process gone (didCrash=${detail?.didCrash()})",
                                     )
                                     hostReady = false
-                                    if (view != null) {
-                                        runCatching { (view.parent as? ViewGroup)?.removeView(view) }
-                                        runCatching { view.removeJavascriptInterface("StarMapAndroidBridge") }
-                                        runCatching { view.destroy() }
-                                    }
-                                    if (webViewRef === view) {
-                                        webViewRef = null
-                                    }
+                                    if (webViewRef === view) webViewRef = null
                                     webViewErrorMessage = "地图渲染进程意外中断，点击下方按钮即可重新加载"
                                     return true
                                 }
@@ -262,10 +245,10 @@ fun MapCanvasScreen(
                                             hostReady = true
                                             val vp = parseViewport(msg.optJSONObject("viewport"))
                                             latestOnHostReady(vp)
-                                        } else if (msg.optString("type") == "workspace") {
+                                        } else if (msg.optString("type") in listOf("workspace", "document")) {
                                             val sender = this
                                             val id = JSONObject.quote(msg.getString("requestId"))
-                                            if (sender.url == MAP_HOST_ASSET_URL) latestOnWorkspace(msg) { result ->
+                                            if (webViewRef === sender && sender.url == MAP_HOST_ASSET_URL) latestOnRequest(msg) { result ->
                                                 if (webViewRef === sender && sender.url == MAP_HOST_ASSET_URL) {
                                                     val data = JSONObject.quote(result)
                                                     sender.evaluateJavascript("window.StarMapApp?.receiveStorage($id,JSON.parse($data))", null)
@@ -284,6 +267,20 @@ fun MapCanvasScreen(
                             webViewRef = this
                             loadUrl(MAP_HOST_ASSET_URL)
                         }
+                    },
+                    // The factory publishes the WebView during composition. A disposable
+                    // effect keyed on that mutable reference can destroy the live page
+                    // during its first recomposition. Release only the outgoing view.
+                    onReset = null,
+                    onRelease = { webView ->
+                        if (webViewRef === webView) {
+                            latestOnPageClosed()
+                            webViewRef = null
+                            hostReady = false
+                        }
+                        (webView.parent as? ViewGroup)?.removeView(webView)
+                        webView.removeJavascriptInterface("StarMapAndroidBridge")
+                        webView.destroy()
                     },
                     update = { webView ->
                         webView.setBackgroundColor(bgAndroidColor)
