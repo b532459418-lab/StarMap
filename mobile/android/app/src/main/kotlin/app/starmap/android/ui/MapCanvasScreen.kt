@@ -43,9 +43,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 private const val MAP_HOST_VIRTUAL_HOST = "starmap.local"
 private const val MAP_HOST_ASSET_URL = "https://$MAP_HOST_VIRTUAL_HOST/starmap-map-host.html"
+private const val PICKER_PATH = "/picked-media/"
+private data class PickerGrant(val token: String, val uri: android.net.Uri)
+
 private const val MAP_CANVAS_TAG = "StarMapCanvas"
 
 data class MapViewportState(
@@ -146,6 +151,8 @@ fun MapCanvasScreen(
                     modifier = Modifier.fillMaxSize(),
                     factory = { context ->
                         val mainHandler = Handler(Looper.getMainLooper())
+                        // Bind one fallback read to the last system picker result and this page only.
+                        val grant = AtomicReference<PickerGrant?>(null)
                         WebView(context).apply {
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -167,12 +174,27 @@ fun MapCanvasScreen(
                                     params: FileChooserParams,
                                 ): Boolean {
                                     if (view.url != MAP_HOST_ASSET_URL) return false
-                                    onChooseMedia(callback)
+                                    grant.set(null)
+                                    onChooseMedia(android.webkit.ValueCallback { results ->
+                                        val uri = results?.singleOrNull()
+                                        if (uri == null || uri.scheme != "content" || view.url != MAP_HOST_ASSET_URL) {
+                                            callback.onReceiveValue(null)
+                                        } else {
+                                            val ticket = PickerGrant(UUID.randomUUID().toString(), uri)
+                                            grant.set(ticket)
+                                            view.evaluateJavascript(
+                                                "document.getElementById('photo-file-input').dataset.pickerToken='${ticket.token}';",
+                                            ) {
+                                                callback.onReceiveValue(if (grant.get() === ticket) results else null)
+                                            }
+                                        }
+                                    })
                                     return true
                                 }
                             }
                             webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                                    grant.set(null)
                                     if (webViewRef === view) latestOnPageClosed()
                                 }
 
@@ -185,6 +207,22 @@ fun MapCanvasScreen(
                                     val uri = request.url ?: return null
                                     if (!uri.host.equals(MAP_HOST_VIRTUAL_HOST, ignoreCase = true)) {
                                         return super.shouldInterceptRequest(view, request)
+                                    }
+                                    if (uri.path.orEmpty().startsWith(PICKER_PATH)) {
+                                        val ticket = grant.get() ?: return notFoundResponse()
+                                        val url = "https://$MAP_HOST_VIRTUAL_HOST$PICKER_PATH${ticket.token}"
+                                        if (request.isForMainFrame || request.method != "GET" ||
+                                            uri.toString() != url || !grant.compareAndSet(ticket, null)
+                                        ) return notFoundResponse()
+                                        // WebView invokes interception off the UI thread. Never accept a URI from JS.
+                                        val stream = runCatching {
+                                            context.contentResolver.openInputStream(ticket.uri)
+                                        }.getOrNull() ?: return notFoundResponse()
+                                        return WebResourceResponse(
+                                            "application/octet-stream", null, 200, "OK",
+                                            mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"),
+                                            stream,
+                                        )
                                     }
                                     val rawPath = uri.path.orEmpty().trimStart('/')
                                     val assetPath = rawPath.ifEmpty { "starmap-map-host.html" }

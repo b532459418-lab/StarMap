@@ -1928,14 +1928,29 @@
       }));
     } catch (e) { showToast("原件未保存 · "+e.message); }
   }
-  async function handleSelectedPhotoFile(file) {
+  async function readableSelection(file, token) {
+    if (!token || !/^[0-9a-f-]{36}$/.test(token)) return file;
+    // Some Android providers return a File with valid metadata but unreadable bytes.
+    // Probe before handing it to IndexedDB. Do not buffer a healthy video in JS.
+    try {
+      if ((await file.slice(0, 1).arrayBuffer()).byteLength === 1) return file;
+    } catch (_) { /* Retry through the one-use native stream for this selection only. */ }
+    const result = await fetch("/picked-media/"+token, {cache:"no-store", mode:"same-origin", redirect:"error"});
+    if (!result.ok) throw new Error("无法读取所选原件，请重新选择");
+    const data = await result.blob();
+    if (data.size !== file.size) throw new Error("所选原件读取不完整，请重新选择");
+    return new File([data], file.name, {type:file.type, lastModified:file.lastModified});
+  }
+  async function handleSelectedPhotoFile(file, token) {
     if (!file || !file.size) return;
     const target = pendingPhotoTarget;
-    const original = {mediaId:generateUuidV4(), blob:file, name:file.name, type:file.type, createdAt:Date.now()};
+    const source = workspace;
     const submit = document.querySelector("#form-checkin [type=submit]");
     if (submit) submit.disabled=true;
     let photo = null;
     try {
+      if (token) file = await readableSelection(file, token);
+      const original = {mediaId:generateUuidV4(), blob:file, name:file.name, type:file.type, createdAt:Date.now()};
       if (file.type.startsWith("image/")) {
         const url = URL.createObjectURL(file);
         try {
@@ -1952,6 +1967,7 @@
         } catch (_) { /* Unsupported codecs still retain the original. */ }
         finally { URL.revokeObjectURL(url); }
       }
+      if (source !== workspace || target !== pendingPhotoTarget) return;
       if (target === "new_record") {
         draftNewRecordPhoto = {photo,original};
         document.getElementById("new-rec-photo-preview").innerHTML=photo?'<img alt="预览" src="'+photo.dataUrl+'">':"";
@@ -2860,7 +2876,9 @@
 
     document.getElementById("photo-file-input").addEventListener("change", function (ev) {
       var file = ev.target.files && ev.target.files[0];
-      if (file) handleSelectedPhotoFile(file);
+      const token = ev.target.dataset.pickerToken;
+      delete ev.target.dataset.pickerToken;
+      if (file) handleSelectedPhotoFile(file, token).catch(e=>showToast("原件未保存 · "+e.message));
     });
 
     document.querySelectorAll(".dock-item").forEach(function (btn) {
