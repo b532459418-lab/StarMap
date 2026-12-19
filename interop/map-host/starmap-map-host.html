@@ -12,7 +12,7 @@
   <div id="starfield" aria-hidden="true"></div>
   <div id="map" role="application" aria-label="StarMap 交互地图画布"></div>
   <div id="mobile-scrim" class="mobile-scrim"></div>
-  <input id="photo-file-input" type="file" accept="image/*" style="display:none;" />
+  <input id="photo-file-input" type="file" accept="image/*,video/*" style="display:none;" />
 
   <!-- Top Floating Chrome -->
   <header class="top-floating">
@@ -254,6 +254,7 @@
             <input id="edit-coord" class="field-input mono" type="text" placeholder="35.6812, 139.7671" />
           </div>
         </div>
+        <div id="edit-fields"></div>
         <div>
           <label class="field-lbl" for="edit-note">打卡手记</label>
           <textarea id="edit-note" class="field-textarea" rows="3" placeholder="写下光线、机位、味道或想再来一次的理由…"></textarea>
@@ -323,6 +324,7 @@
           <p id="table-sub" class="page-sub">结构化批量整理你的自由图层字段、状态与空间落点</p>
         </div>
         <div style="display:flex;gap:8px;">
+          <button id="btn-add-field" class="btn-ghost" type="button">＋ 字段</button>
           <button id="btn-table-batch" class="btn-ghost" type="button">全部标为已打卡</button>
           <button id="btn-table-new" class="btn-primary" type="button">+ 新增记录</button>
         </div>
@@ -383,6 +385,22 @@
   </div>
 
   <!-- Modal: Quick Check-In -->
+  <div id="modal-field" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="编辑字段">
+    <form id="form-field" class="modal-card glass">
+      <h2 class="modal-title">图层字段</h2>
+      <label class="field-lbl">字段名称<input class="field-input" name="fieldName" required maxlength="120"></label>
+      <label class="field-lbl">字段类型<select class="field-select" name="kind">
+        <option value="text">文本</option><option value="number">数字</option><option value="boolean">是非</option>
+        <option value="date">日期</option><option value="url">网址</option><option value="select">单选</option>
+      </select></label>
+      <label class="field-lbl">单选选项（逗号分隔）<input class="field-input" name="choices"></label>
+      <label class="field-lbl"><input type="checkbox" name="mandatory"> 必填</label>
+      <div class="field-row-2">
+        <button class="btn-ghost" id="btn-cancel-field" type="button">取消</button>
+        <button class="btn-primary" type="submit">保存字段</button>
+      </div>
+    </form>
+  </div>
   <div id="modal-checkin" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-checkin-title">
     <form id="form-checkin" class="modal-card glass" autocomplete="off">
       <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -427,6 +445,7 @@
           <input id="new-rec-coord" class="field-input mono" type="text" placeholder="自动使用当前地图中心" />
         </div>
       </div>
+      <div id="new-fields"></div>
       <div>
         <label class="field-lbl" for="new-rec-note">一句话手记</label>
         <textarea id="new-rec-note" class="field-textarea" rows="2" placeholder="记录当时的光线、感受或私藏攻略…"></textarea>
@@ -487,6 +506,7 @@
 
   <script src="vendor/world-countries-110m.js"></script>
   <script src="vendor/maplibre-gl.js"></script>
+  <script src="starmap-workspace.js"></script>
   <script src="starmap-ui.js"></script>
 </body>
 </html>

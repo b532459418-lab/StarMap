@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -44,9 +43,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 private const val MAP_HOST_VIRTUAL_HOST = "starmap.local"
 private const val MAP_HOST_ASSET_URL = "https://$MAP_HOST_VIRTUAL_HOST/starmap-map-host.html"
+private const val PICKER_PATH = "/picked-media/"
+private data class PickerGrant(val token: String, val uri: android.net.Uri)
+
 private const val MAP_CANVAS_TAG = "StarMapCanvas"
 
 data class MapViewportState(
@@ -69,7 +73,6 @@ data class PickedFeatureUi(
 )
 
 data class MapCanvasUiState(
-    val hydratedStateJson: String? = null,
     val pendingPhotoScript: String? = null,
     val pendingPhotoScriptNonce: Long = 0L,
     val isLightTheme: Boolean = false,
@@ -99,17 +102,20 @@ fun MapCanvasScreen(
     uiState: MapCanvasUiState,
     onHostReady: (MapViewportState) -> Unit,
     onAppMessage: (JSONObject) -> Unit,
+    onRequest: (JSONObject, (String) -> Unit) -> Unit,
+    onPageClosed: () -> Unit,
+    onChooseMedia: (android.webkit.ValueCallback<Array<android.net.Uri>>) -> Unit,
     onPhotoScriptConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val latestHydratedJson by rememberUpdatedState(uiState.hydratedStateJson)
+    val latestOnPageClosed by rememberUpdatedState(onPageClosed)
+    val latestOnRequest by rememberUpdatedState(onRequest)
     val latestOnHostReady by rememberUpdatedState(onHostReady)
     val latestOnAppMessage by rememberUpdatedState(onAppMessage)
     val latestOnPhotoScriptConsumed by rememberUpdatedState(onPhotoScriptConsumed)
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var hostReady by remember { mutableStateOf(false) }
-    var lastPushedHydratedJson by remember { mutableStateOf<String?>(null) }
     var lastConsumedScriptNonce by remember { mutableStateOf(0L) }
     var webViewErrorMessage by remember { mutableStateOf<String?>(null) }
     var webViewRetryNonce by remember { mutableStateOf(0) }
@@ -123,20 +129,6 @@ fun MapCanvasScreen(
     val fgTitleColor = if (uiState.isLightTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC)
     val fgBodyColor = if (uiState.isLightTheme) Color(0xFF475569) else Color(0xFF94A3B8)
 
-    fun pushHydratedToWebView(view: WebView?, json: String?) {
-        if (view == null || json.isNullOrBlank()) return
-        lastPushedHydratedJson = json
-        val script = "window.StarMapApp && window.StarMapApp.hydrateState(${JSONObject.quote(json)})"
-        view.evaluateJavascript(script, null)
-    }
-
-    LaunchedEffect(uiState.hydratedStateJson, hostReady) {
-        val json = uiState.hydratedStateJson
-        if (hostReady && !json.isNullOrBlank() && json != lastPushedHydratedJson) {
-            pushHydratedToWebView(webViewRef, json)
-        }
-    }
-
     LaunchedEffect(uiState.pendingPhotoScriptNonce, uiState.pendingPhotoScript, hostReady) {
         val script = uiState.pendingPhotoScript
         val nonce = uiState.pendingPhotoScriptNonce
@@ -144,21 +136,6 @@ fun MapCanvasScreen(
             lastConsumedScriptNonce = nonce
             webViewRef?.evaluateJavascript(script, null)
             latestOnPhotoScriptConsumed()
-        }
-    }
-
-    DisposableEffect(webViewRef) {
-        val current = webViewRef
-        onDispose {
-            current?.let { wv ->
-                runCatching { wv.removeJavascriptInterface("StarMapAndroidBridge") }
-                runCatching { wv.stopLoading() }
-                runCatching { wv.destroy() }
-            }
-            if (webViewRef === current) {
-                webViewRef = null
-                hostReady = false
-            }
         }
     }
 
@@ -174,6 +151,8 @@ fun MapCanvasScreen(
                     modifier = Modifier.fillMaxSize(),
                     factory = { context ->
                         val mainHandler = Handler(Looper.getMainLooper())
+                        // Bind one fallback read to the last system picker result and this page only.
+                        val grant = AtomicReference<PickerGrant?>(null)
                         WebView(context).apply {
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -189,7 +168,38 @@ fun MapCanvasScreen(
                             settings.useWideViewPort = true
                             settings.loadWithOverviewMode = true
 
+                            webChromeClient = object : android.webkit.WebChromeClient() {
+                                override fun onShowFileChooser(
+                                    view: WebView, callback: android.webkit.ValueCallback<Array<android.net.Uri>>,
+                                    params: FileChooserParams,
+                                ): Boolean {
+                                    if (view.url != MAP_HOST_ASSET_URL) return false
+                                    grant.set(null)
+                                    onChooseMedia(android.webkit.ValueCallback { results ->
+                                        val uri = results?.singleOrNull()
+                                        if (uri == null || uri.scheme != "content" || view.url != MAP_HOST_ASSET_URL) {
+                                            callback.onReceiveValue(null)
+                                        } else {
+                                            val ticket = PickerGrant(UUID.randomUUID().toString(), uri)
+                                            grant.set(ticket)
+                                            view.evaluateJavascript(
+                                                "document.getElementById('photo-file-input').dataset.pickerToken='${ticket.token}';",
+                                            ) {
+                                                callback.onReceiveValue(if (grant.get() === ticket) results else null)
+                                            }
+                                        }
+                                    })
+                                    return true
+                                }
+                            }
                             webViewClient = object : WebViewClient() {
+                                override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                                    grant.set(null)
+                                    if (webViewRef === view) latestOnPageClosed()
+                                }
+
+                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                                    request.url.toString() != MAP_HOST_ASSET_URL
                                 override fun shouldInterceptRequest(
                                     view: WebView,
                                     request: WebResourceRequest,
@@ -197,6 +207,22 @@ fun MapCanvasScreen(
                                     val uri = request.url ?: return null
                                     if (!uri.host.equals(MAP_HOST_VIRTUAL_HOST, ignoreCase = true)) {
                                         return super.shouldInterceptRequest(view, request)
+                                    }
+                                    if (uri.path.orEmpty().startsWith(PICKER_PATH)) {
+                                        val ticket = grant.get() ?: return notFoundResponse()
+                                        val url = "https://$MAP_HOST_VIRTUAL_HOST$PICKER_PATH${ticket.token}"
+                                        if (request.isForMainFrame || request.method != "GET" ||
+                                            uri.toString() != url || !grant.compareAndSet(ticket, null)
+                                        ) return notFoundResponse()
+                                        // WebView invokes interception off the UI thread. Never accept a URI from JS.
+                                        val stream = runCatching {
+                                            context.contentResolver.openInputStream(ticket.uri)
+                                        }.getOrNull() ?: return notFoundResponse()
+                                        return WebResourceResponse(
+                                            "application/octet-stream", null, 200, "OK",
+                                            mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"),
+                                            stream,
+                                        )
                                     }
                                     val rawPath = uri.path.orEmpty().trimStart('/')
                                     val assetPath = rawPath.ifEmpty { "starmap-map-host.html" }
@@ -217,11 +243,6 @@ fun MapCanvasScreen(
                                     } catch (_: IOException) {
                                         notFoundResponse()
                                     }
-                                }
-
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    super.onPageFinished(view, url)
-                                    pushHydratedToWebView(view, latestHydratedJson)
                                 }
 
                                 override fun onReceivedError(
@@ -248,14 +269,7 @@ fun MapCanvasScreen(
                                         "WebView render process gone (didCrash=${detail?.didCrash()})",
                                     )
                                     hostReady = false
-                                    if (view != null) {
-                                        runCatching { (view.parent as? ViewGroup)?.removeView(view) }
-                                        runCatching { view.removeJavascriptInterface("StarMapAndroidBridge") }
-                                        runCatching { view.destroy() }
-                                    }
-                                    if (webViewRef === view) {
-                                        webViewRef = null
-                                    }
+                                    if (webViewRef === view) webViewRef = null
                                     webViewErrorMessage = "地图渲染进程意外中断，点击下方按钮即可重新加载"
                                     return true
                                 }
@@ -269,12 +283,20 @@ fun MapCanvasScreen(
                                             hostReady = true
                                             val vp = parseViewport(msg.optJSONObject("viewport"))
                                             latestOnHostReady(vp)
-                                            pushHydratedToWebView(this, latestHydratedJson)
+                                        } else if (msg.optString("type") in listOf("workspace", "document")) {
+                                            val sender = this
+                                            val id = JSONObject.quote(msg.getString("requestId"))
+                                            if (webViewRef === sender && sender.url == MAP_HOST_ASSET_URL) latestOnRequest(msg) { result ->
+                                                if (webViewRef === sender && sender.url == MAP_HOST_ASSET_URL) {
+                                                    val data = JSONObject.quote(result)
+                                                    sender.evaluateJavascript("window.StarMapApp?.receiveStorage($id,JSON.parse($data))", null)
+                                                }
+                                            }
                                         } else {
                                             latestOnAppMessage(msg)
                                         }
                                     }.onFailure { err ->
-                                        Log.w(MAP_CANVAS_TAG, "Failed to handle WebView message: $rawPayload", err)
+                                        Log.w(MAP_CANVAS_TAG, "Failed to handle WebView message", err)
                                     }
                                 },
                                 "StarMapAndroidBridge",
@@ -283,6 +305,20 @@ fun MapCanvasScreen(
                             webViewRef = this
                             loadUrl(MAP_HOST_ASSET_URL)
                         }
+                    },
+                    // The factory publishes the WebView during composition. A disposable
+                    // effect keyed on that mutable reference can destroy the live page
+                    // during its first recomposition. Release only the outgoing view.
+                    onReset = null,
+                    onRelease = { webView ->
+                        if (webViewRef === webView) {
+                            latestOnPageClosed()
+                            webViewRef = null
+                            hostReady = false
+                        }
+                        (webView.parent as? ViewGroup)?.removeView(webView)
+                        webView.removeJavascriptInterface("StarMapAndroidBridge")
+                        webView.destroy()
                     },
                     update = { webView ->
                         webView.setBackgroundColor(bgAndroidColor)
@@ -316,7 +352,6 @@ fun MapCanvasScreen(
                 Button(
                     onClick = {
                         hostReady = false
-                        lastPushedHydratedJson = null
                         webViewErrorMessage = null
                         webViewRetryNonce += 1
                     },

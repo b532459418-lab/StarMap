@@ -228,7 +228,7 @@ impl LibrarySession {
                 entities,
                 entries,
                 bindings,
-                map_documents: BTreeMap::new(),
+                map_documents: store.list_map_documents()?,
                 snapshots,
                 receipts,
                 undo_stack: Vec::new(),
@@ -253,6 +253,30 @@ impl LibrarySession {
             cancelled_tasks: HashSet::new(),
             store: None,
         })
+    }
+
+    pub fn workspace(&mut self, scope: &str, change: Option<serde_json::Value>) -> Result<serde_json::Value, DomainError> {
+        let store = self.store.as_mut().ok_or_else(||DomainError::InvalidRequest{message:"disk required".into()})?;
+        let result = store.workspace(scope, change.clone())?;
+        if scope == "local" {
+            if let Some(delta) = change {
+                self.library_revision = result["version"].as_u64().unwrap();
+                for item in delta["layers"].as_array().unwrap() {
+                    let layer: LayerDef = serde_json::from_value(item.clone()).unwrap();
+                    self.layers.insert(layer.layer_id.clone(),layer);
+                }
+                for item in delta["entries"].as_array().unwrap() {
+                    if item["deleted"] == true {
+                        self.entries.remove(item["entryId"].as_str().unwrap());
+                    } else {
+                        let entry: EntryRecord = serde_json::from_value(item.clone()).unwrap();
+                        self.entries.insert(entry.entry_id.clone(), entry);
+                    }
+                }
+                self.undo_stack.clear();
+            }
+        }
+        Ok(result)
     }
 
     pub fn runtime_audit(&self) -> Option<SqliteRuntimeAudit> {
@@ -403,17 +427,12 @@ impl LibrarySession {
         })
     }
 
-    pub fn upsert_entity(&mut self, entity: EntityRecord) -> u64 {
-        if let Some(store) = self.store.as_mut() {
-            match store.upsert_entity(&entity) {
-                Ok(rev) => self.library_revision = rev,
-                Err(_) => self.library_revision += 1,
-            }
-        } else {
-            self.library_revision += 1;
-        }
+    pub fn upsert_entity(&mut self, entity: EntityRecord) -> Result<u64,DomainError> {
+        self.library_revision = if let Some(store)=self.store.as_mut() {
+            store.upsert_entity(&entity)?
+        } else { self.library_revision+1 };
         self.entities.insert(entity.entity_id.clone(), entity);
-        self.library_revision
+        Ok(self.library_revision)
     }
 
     pub fn save_entry(&mut self, req: SaveEntryRequest) -> Result<SaveEntryReceipt, DomainError> {
@@ -500,31 +519,33 @@ impl LibrarySession {
 
         let entry_rev = next.revision;
         let entry_id = next.entry_id.clone();
-        if let Some(store) = self.store.as_mut() {
-            let rev = store.upsert_entry(&next)?;
-            self.library_revision = rev;
-        } else {
-            self.library_revision += 1;
-        }
         self.entries.insert(entry_id.clone(), next.clone());
-        self.undo_stack.push(UndoAction::RestoreEntry {
-            entry_id: entry_id.clone(),
-            previous: prev,
-        });
-
-        let pos = self.resolve_entry_position(&entry_id)?;
-        let receipt = SaveEntryReceipt {
-            request_id: req.request_id.clone(),
-            entry_id,
-            entry_revision: entry_rev,
-            library_revision: self.library_revision,
-            idempotent_replay: false,
-            position_status: pos.status,
+        let saved = (|| {
+            let pos = self.resolve_entry_position(&entry_id)?;
+            let receipt = SaveEntryReceipt {
+                request_id: req.request_id.clone(),
+                entry_id: entry_id.clone(),
+                entry_revision: entry_rev,
+                library_revision: self.library_revision + 1,
+                idempotent_replay: false,
+                position_status: pos.status,
+            };
+            if let Some(store) = self.store.as_mut() {
+                let raw = serde_json::to_string(&receipt).unwrap();
+                store.commit_entry(&next, Some((&req.request_id, &digest, &raw, receipt.library_revision)))?;
+            }
+            Ok(receipt)
+        })();
+        let receipt = match saved {
+            Ok(r) => r,
+            Err(e) => {
+                if let Some(old) = prev { self.entries.insert(entry_id,old); }
+                else { self.entries.remove(&entry_id); }
+                return Err(e);
+            }
         };
-        if let Some(store) = self.store.as_mut() {
-            let receipt_json = serde_json::to_string(&receipt).unwrap();
-            store.put_request_receipt(&req.request_id, &digest, &receipt_json)?;
-        }
+        self.library_revision = receipt.library_revision;
+        self.undo_stack.push(UndoAction::RestoreEntry {entry_id, previous:prev});
         self.receipts.insert(
             req.request_id,
             StoredReceipt {
@@ -554,36 +575,29 @@ impl LibrarySession {
         Ok(self.library_revision)
     }
 
-    pub fn put_bound_snapshot(&mut self, snap: BoundPlaceSnapshot) {
-        self.put_bound_snapshot_with_portability(snap, false);
+    pub fn put_bound_snapshot(&mut self, snap: BoundPlaceSnapshot) -> Result<(), DomainError> {
+        self.put_bound_snapshot_with_portability(snap, false)
     }
 
     pub fn put_bound_snapshot_with_portability(
         &mut self,
         snap: BoundPlaceSnapshot,
         portable: bool,
-    ) {
-        let mut epoch_changed = false;
-        if snap.restriction_epoch > self.restriction_epoch {
-            self.restriction_epoch = snap.restriction_epoch;
-            epoch_changed = true;
-        }
+    ) -> Result<(), DomainError> {
         if let Some(store) = self.store.as_mut() {
-            let _ = store.put_l1_snapshot(&snap, portable);
-            if epoch_changed {
-                let _ = store.set_restriction_epoch(self.restriction_epoch);
-            }
+            store.put_l1_snapshot(&snap, portable)?;
         }
+        self.restriction_epoch = self.restriction_epoch.max(snap.restriction_epoch);
         self.snapshots.insert(snap.public_place_id.clone(), snap);
+        Ok(())
     }
 
-    pub fn bump_restriction_epoch(&mut self, epoch: u64) {
+    pub fn bump_restriction_epoch(&mut self, epoch: u64) -> Result<(), DomainError> {
         if epoch > self.restriction_epoch {
+            if let Some(store) = self.store.as_mut() { store.set_restriction_epoch(epoch)?; }
             self.restriction_epoch = epoch;
-            if let Some(store) = self.store.as_mut() {
-                let _ = store.set_restriction_epoch(epoch);
-            }
         }
+        Ok(())
     }
 
     pub fn read_bound_place(
@@ -597,7 +611,18 @@ impl LibrarySession {
             .ok_or_else(|| DomainError::NotFound {
                 id: public_place_id.to_string(),
             })?;
+        if self.store.as_ref().is_some_and(|store| !store.snapshot_current(snap)) {
+            let mut unavailable = snap.clone();
+            unavailable.status = starmap_domain::OfflineSnapshotStatus::Restricted;
+            return Ok(unavailable.project_offline(self.restriction_epoch, locale_chain));
+        }
         Ok(snap.project_offline(self.restriction_epoch, locale_chain))
+    }
+
+    /// Resolve the common path without cloning geometry or allocating a point list.
+    pub fn direct_point(layer: &LayerDef, entry: &EntryRecord) -> Option<GeoPoint> {
+        let key = layer.spatial_mapping.primary_geometry_field.as_ref()?;
+        GeoPoint::deserialize(entry.values.get(key)?).ok()
     }
 
     pub fn resolve_entry_position(&self, entry_id: &str) -> Result<ResolvedPosition, DomainError> {
@@ -614,19 +639,12 @@ impl LibrarySession {
                 id: entry.layer_id.clone(),
             })?;
 
-        // 1. Direct geometry field on entry
-        if let Some(geom_key) = layer.spatial_mapping.primary_geometry_field.as_ref() {
-            if let Some(val) = entry.values.get(geom_key) {
-                if !val.is_null() {
-                    if let Ok(pt) = serde_json::from_value::<GeoPoint>(val.clone()) {
-                        return Ok(ResolvedPosition {
-                            entry_id: entry_id.to_string(),
-                            status: ResolvedPositionStatus::Placed,
-                            points: vec![pt],
-                        });
-                    }
-                }
-            }
+        if let Some(pt) = Self::direct_point(layer, entry) {
+            return Ok(ResolvedPosition {
+                entry_id: entry_id.to_string(),
+                status: ResolvedPositionStatus::Placed,
+                points: vec![pt],
+            });
         }
 
         // 2. Explicit place binding for entry or its entity
@@ -649,8 +667,7 @@ impl LibrarySession {
                 }
                 PositionMode::FollowPublic => {
                     if let Some(pid) = b.public_place_id.as_ref() {
-                        if let Some(snap) = self.snapshots.get(pid) {
-                            let proj = snap.project_offline(self.restriction_epoch, &[]);
+                        if let Ok(proj) = self.read_bound_place(pid,&[]) {
                             if let Some(pt) = proj.point {
                                 binding_points.push(pt);
                             }
@@ -720,92 +737,40 @@ impl LibrarySession {
         })
     }
 
-    pub fn undo(&mut self) -> UndoReceipt {
-        if let Some(action) = self.undo_stack.pop() {
-            let mut synced_from_store = false;
+    pub fn undo(&mut self) -> Result<UndoReceipt,DomainError> {
+        // Keep both the in-memory state and the undo item intact on I/O failure.
+        let Some(action) = self.undo_stack.last() else {
+            return Ok(UndoReceipt {undone:false,library_revision:self.library_revision});
+        };
+        self.library_revision = if let Some(store) = self.store.as_mut() {
             match action {
-                UndoAction::RestoreEntry { entry_id, previous } => match previous {
-                    Some(prev) => {
-                        if let Some(store) = self.store.as_mut() {
-                            if let Ok(rev) = store.upsert_entry(&prev) {
-                                self.library_revision = rev;
-                                synced_from_store = true;
-                            }
-                        }
-                        self.entries.insert(entry_id, prev);
-                    }
-                    None => {
-                        if let Some(store) = self.store.as_mut() {
-                            if let Ok(rev) = store.delete_entry(&entry_id) {
-                                self.library_revision = rev;
-                                synced_from_store = true;
-                            }
-                        }
-                        self.entries.remove(&entry_id);
-                    }
-                },
-                UndoAction::RestoreBinding {
-                    binding_id,
-                    previous,
-                } => match previous {
-                    Some(prev) => {
-                        if let Some(store) = self.store.as_mut() {
-                            if let Ok(rev) = store.put_place_binding(&prev) {
-                                self.library_revision = rev;
-                                synced_from_store = true;
-                            }
-                        }
-                        self.bindings.insert(binding_id, prev);
-                    }
-                    None => {
-                        if let Some(store) = self.store.as_mut() {
-                            if let Ok(rev) = store.delete_binding(&binding_id) {
-                                self.library_revision = rev;
-                                synced_from_store = true;
-                            }
-                        }
-                        self.bindings.remove(&binding_id);
-                    }
-                },
-                UndoAction::RestoreMapDocument { map_id, previous } => match previous {
-                    Some(prev) => {
-                        self.map_documents.insert(map_id, prev);
-                    }
-                    None => {
-                        self.map_documents.remove(&map_id);
-                    }
-                },
-                UndoAction::RestoreBatchEntries { previous_entries } => {
-                    if let Some(store) = self.store.as_mut() {
-                        let restored: Vec<EntryRecord> =
-                            previous_entries.iter().map(|(_, prev)| prev.clone()).collect();
-                        if !restored.is_empty() {
-                            if let Ok(metrics) =
-                                store.bulk_import_entries(&restored, restored.len(), |_| false)
-                            {
-                                self.library_revision = metrics.final_library_revision;
-                                synced_from_store = true;
-                            }
-                        }
-                    }
-                    for (eid, prev) in previous_entries {
-                        self.entries.insert(eid, prev);
-                    }
+                UndoAction::RestoreEntry{previous:Some(entry),..}=>store.upsert_entry(entry)?,
+                UndoAction::RestoreEntry{entry_id,previous:None}=>store.delete_entry(entry_id)?,
+                UndoAction::RestoreBinding{previous:Some(binding),..}=>store.put_place_binding(binding)?,
+                UndoAction::RestoreBinding{binding_id,previous:None}=>store.delete_binding(binding_id)?,
+                UndoAction::RestoreMapDocument{map_id,previous}=>store.save_map_document(map_id,previous.as_ref())?,
+                UndoAction::RestoreBatchEntries{previous_entries}=>{
+                    let restored:Vec<_>=previous_entries.iter().map(|(_,v)|v.clone()).collect();
+                    store.bulk_import_entries(&restored,restored.len(),|_|false)?.final_library_revision
                 }
             }
-            if !synced_from_store {
-                self.library_revision += 1;
+        } else { self.library_revision+1 };
+        match self.undo_stack.pop().unwrap() {
+            UndoAction::RestoreEntry{entry_id,previous}=>{
+                if let Some(value)=previous {self.entries.insert(entry_id,value);}
+                else {self.entries.remove(&entry_id);}
             }
-            UndoReceipt {
-                undone: true,
-                library_revision: self.library_revision,
+            UndoAction::RestoreBinding{binding_id,previous}=>{
+                if let Some(value)=previous {self.bindings.insert(binding_id,value);}
+                else {self.bindings.remove(&binding_id);}
             }
-        } else {
-            UndoReceipt {
-                undone: false,
-                library_revision: self.library_revision,
+            UndoAction::RestoreMapDocument{map_id,previous}=>{
+                if let Some(value)=previous {self.map_documents.insert(map_id,value);}
+                else {self.map_documents.remove(&map_id);}
             }
+            UndoAction::RestoreBatchEntries{previous_entries}=>self.entries.extend(previous_entries),
         }
+        Ok(UndoReceipt {undone:true,library_revision:self.library_revision})
     }
 
     pub fn query_view(&self, layer_id: &str) -> Result<QueryViewResponse, DomainError> {
@@ -846,12 +811,14 @@ impl LibrarySession {
         let existing_layers: HashSet<String> = self.layers.keys().cloned().collect();
         let diags = doc.validate(&existing_layers)?;
         let prev = self.map_documents.get(&doc.map_id).cloned();
+        self.library_revision = if let Some(store) = self.store.as_mut() {
+            store.save_map_document(&doc.map_id,Some(&doc))?
+        } else { self.library_revision + 1 };
         self.undo_stack.push(UndoAction::RestoreMapDocument {
             map_id: doc.map_id.clone(),
             previous: prev,
         });
         self.map_documents.insert(doc.map_id.clone(), doc);
-        self.library_revision += 1;
         Ok((self.library_revision, diags))
     }
 
@@ -934,12 +901,7 @@ impl LibrarySession {
         if let Some(reorder) = intent.reorder_block.as_ref() {
             next.apply_reorder(reorder)?;
         }
-        self.undo_stack.push(UndoAction::RestoreMapDocument {
-            map_id: next.map_id.clone(),
-            previous: Some(cur),
-        });
-        self.map_documents.insert(next.map_id.clone(), next.clone());
-        self.library_revision += 1;
+        self.upsert_map_document(next.clone())?;
         Ok((next, preview.diagnostics))
     }
 
@@ -1200,7 +1162,7 @@ mod tests {
         ));
 
         // 5. Undo reverts back to unplaced
-        let u = sess.undo();
+        let u = sess.undo().unwrap();
         assert!(u.undone);
         assert_eq!(
             sess.resolve_entry_position("rec-northbank").unwrap().status,
@@ -1360,7 +1322,7 @@ mod tests {
         assert_eq!(updated.blocks[1].block_id, "b1");
 
         // Undo restores original order and title
-        assert!(sess.undo().undone);
+        assert!(sess.undo().unwrap().undone);
         assert_eq!(sess.map_documents["map-1"].blocks[0].block_id, "b1");
         assert_eq!(sess.map_documents["map-1"].title, "Concrete Study");
     }
@@ -1428,7 +1390,7 @@ mod tests {
         assert_eq!(sess.entries["e-1"].values["f_year"], serde_json::json!(2025));
         assert_eq!(sess.entries["e-2"].values["f_year"], serde_json::json!(2025));
 
-        assert!(sess.undo().undone);
+        assert!(sess.undo().unwrap().undone);
         assert_eq!(sess.entries["e-1"].values["f_year"], serde_json::json!(2001));
         assert_eq!(sess.entries["e-2"].values["f_year"], serde_json::json!(2002));
     }
@@ -1532,7 +1494,7 @@ mod tests {
                 entity_id: "ent-01".into(),
                 display_name: BTreeMap::from([("en".into(), "Harbor Hall".into())]),
                 memberships: vec!["custom:architecture".into()],
-            });
+            }).unwrap();
 
             // Save entry, then save a second entry and undo it -> only first should survive reopen
             sess.save_entry(SaveEntryRequest {
@@ -1556,7 +1518,7 @@ mod tests {
                 task_id: None,
             })
             .unwrap();
-            assert!(sess.undo().undone);
+            assert!(sess.undo().unwrap().undone);
             assert!(!sess.entries.contains_key("rec-transient"));
 
             // Place binding + undo + re-bind
@@ -1591,7 +1553,7 @@ mod tests {
                 category: Some("library".into()),
                 point: None,
                 address: Some("Online-only address".into()),
-            });
+            }).unwrap();
 
             // Bulk import 20 rows in 10-row chunks
             let bulk: Vec<EntryRecord> = (0..20)
@@ -1842,7 +1804,7 @@ mod tests {
             assert_eq!(del_receipt.entry_id, "rec-del");
             assert_eq!(sess.query_view("custom:architecture").unwrap().total_count, 1);
 
-            let undo_receipt = sess.undo();
+            let undo_receipt = sess.undo().unwrap();
             assert!(undo_receipt.undone);
             assert_eq!(sess.query_view("custom:architecture").unwrap().total_count, 2);
             assert_eq!(

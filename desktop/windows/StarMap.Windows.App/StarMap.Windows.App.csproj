@@ -37,6 +37,11 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
+    <Content Include="..\..\..\interop\map-host\starmap-workspace.js">
+      <Link>Assets\starmap-workspace.js</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
     <Content Include="..\..\..\interop\map-host\starmap-ui.js">
       <Link>Assets\starmap-ui.js</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

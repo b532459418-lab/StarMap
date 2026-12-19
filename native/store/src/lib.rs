@@ -1,3 +1,6 @@
+mod workspace;
+mod portable;
+use workspace::storage_error;
 use rusqlite::{params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -177,6 +180,9 @@ impl V5Store {
                 definition_revision INTEGER NOT NULL,
                 json_payload TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS map_documents (
+                map_id TEXT PRIMARY KEY, json_payload TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS entities (
                 entity_id TEXT PRIMARY KEY,
                 json_payload TEXT NOT NULL
@@ -237,7 +243,7 @@ impl V5Store {
             "INSERT OR IGNORE INTO meta(key, value) VALUES ('library_revision', '1')",
             [],
         )
-        .ok();
+        .map_err(storage_error)?;
 
         Ok(Self {
             conn,
@@ -275,9 +281,7 @@ impl V5Store {
                 [],
                 |row| row.get::<_, String>(0),
             )
-            .ok()
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(1);
+            .map_err(storage_error)?.parse().map_err(storage_error)?;
         let next = cur + 1;
         tx.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('library_revision', ?1)",
@@ -307,7 +311,7 @@ impl V5Store {
             "INSERT INTO change_log(op_kind, target_id, library_revision, payload_json) VALUES ('layer.upsert', ?1, ?2, ?3)",
             params![layer.layer_id, rev as i64, payload],
         )
-        .ok();
+        .map_err(storage_error)?;
         tx.commit().map_err(|e| DomainError::InvalidRequest {
             message: format!("commit failed: {e}"),
         })?;
@@ -334,6 +338,10 @@ impl V5Store {
     }
 
     pub fn upsert_entry(&mut self, entry: &EntryRecord) -> Result<u64, DomainError> {
+        self.commit_entry(entry, None)
+    }
+
+    pub fn commit_entry(&mut self, entry: &EntryRecord, receipt: Option<(&str, &str, &str, u64)>) -> Result<u64, DomainError> {
         let tx = self.conn.transaction().map_err(|e| DomainError::InvalidRequest {
             message: format!("begin tx failed: {e}"),
         })?;
@@ -350,7 +358,12 @@ impl V5Store {
             "INSERT INTO change_log(op_kind, target_id, library_revision, payload_json) VALUES ('entry.upsert', ?1, ?2, ?3)",
             params![entry.entry_id, rev as i64, vals],
         )
-        .ok();
+        .map_err(storage_error)?;
+        if let Some((id, digest, json, expected)) = receipt {
+            if rev != expected { return Err(storage_error("stale session")); }
+            tx.execute("INSERT INTO request_receipts VALUES(?1,?2,?3)", params![id,digest,json])
+                .map_err(storage_error)?;
+        }
         tx.commit().map_err(|e| DomainError::InvalidRequest {
             message: format!("commit failed: {e}"),
         })?;
@@ -418,6 +431,32 @@ impl V5Store {
         })
     }
 
+    pub fn list_map_documents(&self) -> Result<BTreeMap<String,starmap_domain::map_doc::MapDocument>,DomainError> {
+        let mut query = self.conn.prepare("SELECT map_id,json_payload FROM map_documents").map_err(storage_error)?;
+        let mut docs = BTreeMap::new();
+        let mut rows = query.query([]).map_err(storage_error)?;
+        while let Some(row) = rows.next().map_err(storage_error)? {
+            let raw:String = row.get(1).map_err(storage_error)?;
+            docs.insert(row.get(0).map_err(storage_error)?,serde_json::from_str(&raw).map_err(storage_error)?);
+        }
+        Ok(docs)
+    }
+
+    pub fn save_map_document(&mut self, id:&str, doc:Option<&starmap_domain::map_doc::MapDocument>) -> Result<u64,DomainError> {
+        let tx = self.conn.transaction().map_err(storage_error)?;
+        let revision = Self::bump_revision(&tx)?;
+        let raw = serde_json::to_string(&doc).map_err(storage_error)?;
+        if doc.is_some() {
+            tx.execute("INSERT OR REPLACE INTO map_documents VALUES(?1,?2)",params![id,raw]).map_err(storage_error)?;
+        } else {
+            tx.execute("DELETE FROM map_documents WHERE map_id=?1",[id]).map_err(storage_error)?;
+        }
+        tx.execute("INSERT INTO change_log(op_kind,target_id,library_revision,payload_json) VALUES(?1,?2,?3,?4)",
+            params![if doc.is_some() {"map.upsert"} else {"map.delete"},id,revision as i64,raw]).map_err(storage_error)?;
+        tx.commit().map_err(storage_error)?;
+        Ok(revision)
+    }
+
     pub fn list_layers(&self) -> Result<Vec<LayerDef>, DomainError> {
         let mut stmt = self
             .conn
@@ -483,7 +522,8 @@ impl V5Store {
             .query_map(params![layer_id], |row| {
                 let vals_str: String = row.get(4)?;
                 let vals: BTreeMap<String, serde_json::Value> =
-                    serde_json::from_str(&vals_str).unwrap_or_default();
+                    serde_json::from_str(&vals_str).map_err(|e|rusqlite::Error::FromSqlConversionFailure(
+                        4, rusqlite::types::Type::Text, Box::new(e)))?;
                 Ok(EntryRecord {
                     entry_id: row.get(0)?,
                     layer_id: row.get(1)?,
@@ -515,7 +555,8 @@ impl V5Store {
             .query_map([], |row| {
                 let vals_str: String = row.get(4)?;
                 let vals: BTreeMap<String, serde_json::Value> =
-                    serde_json::from_str(&vals_str).unwrap_or_default();
+                    serde_json::from_str(&vals_str).map_err(|e|rusqlite::Error::FromSqlConversionFailure(
+                        4, rusqlite::types::Type::Text, Box::new(e)))?;
                 Ok(EntryRecord {
                     entry_id: row.get(0)?,
                     layer_id: row.get(1)?,
@@ -549,7 +590,7 @@ impl V5Store {
             "INSERT INTO change_log(op_kind, target_id, library_revision, payload_json) VALUES ('entry.delete', ?1, ?2, '{}')",
             params![entry_id, rev as i64],
         )
-        .ok();
+        .map_err(storage_error)?;
         tx.commit().map_err(|e| DomainError::InvalidRequest {
             message: format!("commit failed: {e}"),
         })?;
@@ -625,7 +666,7 @@ impl V5Store {
             "INSERT INTO change_log(op_kind, target_id, library_revision, payload_json) VALUES ('binding.delete', ?1, ?2, '{}')",
             params![binding_id, rev as i64],
         )
-        .ok();
+        .map_err(storage_error)?;
         tx.commit().map_err(|e| DomainError::InvalidRequest {
             message: format!("commit failed: {e}"),
         })?;
@@ -634,7 +675,8 @@ impl V5Store {
 
     pub fn put_l1_snapshot(&mut self, snap: &BoundPlaceSnapshot, portable: bool) -> Result<(), DomainError> {
         let payload = serde_json::to_string(snap).unwrap();
-        self.conn
+        let tx = self.conn.transaction().map_err(storage_error)?;
+        tx
             .execute(
                 "INSERT OR REPLACE INTO bound_place_snapshots(public_place_id, restriction_epoch, portable, json_payload) VALUES (?1, ?2, ?3, ?4)",
                 params![snap.public_place_id, snap.restriction_epoch as i64, if portable { 1i64 } else { 0i64 }, payload],
@@ -642,7 +684,10 @@ impl V5Store {
             .map_err(|e| DomainError::InvalidRequest {
                 message: format!("put_l1_snapshot failed: {e}"),
             })?;
-        Ok(())
+        tx.execute("INSERT INTO meta VALUES ('restriction_epoch', ?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(meta.value AS INTEGER) < CAST(excluded.value AS INTEGER)",
+             [snap.restriction_epoch.to_string()]).map_err(storage_error)?;
+        tx.commit().map_err(storage_error)
     }
 
     pub fn list_l1_snapshots(&self) -> Result<Vec<BoundPlaceSnapshot>, DomainError> {
@@ -742,34 +787,6 @@ impl V5Store {
             .unwrap_or(0) as usize
     }
 
-    /// Exports a sanitized portable v5 backup via VACUUM INTO, stripping non-portable L1 snapshots
-    /// and internal logs (§8.9.2 #6).
-    pub fn export_portable_backup(&self, target_path: &Path) -> Result<(), DomainError> {
-        if target_path.exists() {
-            let _ = std::fs::remove_file(target_path);
-        }
-        let target_str = target_path.to_string_lossy().replace('\'', "''");
-        self.conn
-            .execute(&format!("VACUUM INTO '{target_str}'"), [])
-            .map_err(|e| DomainError::InvalidRequest {
-                message: format!("VACUUM INTO backup failed: {e}"),
-            })?;
-
-        // Open the freshly vacuumed portable copy and strip non-portable L1 rows & internal change_log
-        let backup_conn = Connection::open(target_path).map_err(|e| DomainError::InvalidRequest {
-            message: format!("open backup copy failed: {e}"),
-        })?;
-        backup_conn
-            .execute_batch(
-                "DELETE FROM bound_place_snapshots WHERE portable = 0;
-                 DELETE FROM change_log;
-                 VACUUM;",
-            )
-            .map_err(|e| DomainError::InvalidRequest {
-                message: format!("sanitize portable backup failed: {e}"),
-            })?;
-        Ok(())
-    }
 
     /// M2: Strictly read-only import of a v4 JSON snapshot into a fresh v5 store.
     /// Verifies the source file SHA-256 is unchanged before and after import and never auto-matches public places.
@@ -879,6 +896,56 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("starmap_v5_{tag}_{ts}.db"))
+    }
+
+    #[test]
+    fn backup_failure_preserves_previous_and_log_failure_rolls_back() {
+        let db = temp_db_path("failure");
+        let backup = temp_db_path("previous");
+        let mut s = V5Store::open_file(&db).unwrap();
+        assert!(s.export_portable_backup(&db).is_err());
+        std::fs::write(&backup,b"previous backup").unwrap();
+        s.conn.execute_batch("INSERT INTO bound_place_snapshots VALUES ('x',1,1,'bad');").unwrap();
+        assert!(s.export_portable_backup(&backup).is_err());
+        assert_eq!(std::fs::read(&backup).unwrap(),b"previous backup");
+        s.conn.execute_batch("DELETE FROM bound_place_snapshots; DROP TABLE change_log;").unwrap();
+        assert!(s.delete_entry("e").is_err());
+        assert_eq!(s.library_revision(),1);
+        s.export_portable_backup(&backup).unwrap();
+        let restored = V5Store::open_file(&backup).unwrap();
+        assert_eq!(restored.library_revision(),1);
+        drop(restored);
+        drop(s);
+        std::fs::remove_file(db).unwrap();
+        std::fs::remove_file(backup).unwrap();
+    }
+
+    #[test]
+    fn failed_receipt_rolls_back_entry_log_and_revision() {
+        let mut store = V5Store::open_in_memory().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../contracts/v15/fixtures/legacy-travel-v4.json");
+        store.import_legacy_v4_json_readonly(&fixture).unwrap();
+        let before = store.list_entries("legacy:travel_city").unwrap();
+        let mut edit = before[0].clone();
+        edit.revision += 1;
+        edit.values.insert("f_title".into(), serde_json::json!("must roll back"));
+        let rev = store.library_revision();
+        let count = |s: &V5Store| -> i64 {
+            s.conn.query_row("SELECT count(*) FROM change_log", [], |r| r.get(0)).unwrap()
+        };
+        let logs = count(&store);
+        store.conn.execute_batch(
+            "CREATE TRIGGER reject_receipt BEFORE INSERT ON request_receipts
+             BEGIN SELECT RAISE(ABORT, 'receipt rejected'); END;"
+        ).unwrap();
+        let err = store.commit_entry(&edit, Some(("test", "digest", "{}", rev + 1))).unwrap_err();
+        assert!(format!("{err:?}").contains("receipt rejected"));
+        assert_eq!(store.library_revision(), rev);
+        assert_eq!(count(&store), logs);
+        let after = store.list_entries("legacy:travel_city").unwrap();
+        assert_eq!(before[0].values, after[0].values);
+        assert_eq!(before[0].revision, after[0].revision);
     }
 
     #[test]

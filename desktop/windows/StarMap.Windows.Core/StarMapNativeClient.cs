@@ -71,6 +71,9 @@ public sealed class StarMapNativeClient : IDisposable
         return new StarMapNativeClient(opened.Handle, opened, dbPath);
     }
 
+    public string Workspace(string scope, JsonElement? change) =>
+        CallInvokeRaw(new { op = "workspace", scope, change });
+
     public SqliteRuntimeAudit? RuntimeAudit()
     {
         return InvokeNullable<SqliteRuntimeAudit>(new { op = "runtime_audit" }, "runtime_audit");
