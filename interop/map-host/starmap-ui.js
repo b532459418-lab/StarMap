@@ -2317,7 +2317,7 @@
       coordInput.value = "";
     }
     document.getElementById("modal-checkin").classList.add("open");
-    setTimeout(function () { document.getElementById("new-rec-title").focus(); }, 60);
+    document.getElementById("new-rec-title").focus();
   }
 
   function submitCheckinModal(ev) {
@@ -2367,7 +2367,7 @@
     document.getElementById("new-layer-name").value = "";
     renderTemplateGrid();
     document.getElementById("modal-layer").classList.add("open");
-    setTimeout(function () { document.getElementById("new-layer-name").focus(); }, 60);
+    document.getElementById("new-layer-name").focus();
   }
 
   function renderTemplateGrid() {
