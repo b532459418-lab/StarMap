@@ -38,6 +38,156 @@
     return def;
   }
 
+  // Instantiate a fresh, editable schema. Template revisions are provenance,
+  // never a pointer to a mutable definition shared by several workspaces.
+  const templates = {
+    blank: { title: '名称', fields: [] },
+    architecture: { title: '建筑', fields: [
+      ['f_material','材料'], ['f_year','建成年份','number'], ['designer','建筑师'],
+      ['building_type','建筑用途','select',['公共建筑','住宅','商业','工业遗产','其他']]
+    ] },
+    birding: { title: '物种名称', fields: [
+      ['observed_on','观测日期','date'], ['bird_count','数量','integer'],
+      ['habitat','生境','select',['湿地','林地','草地','海岸','城市','其他']],
+      ['season','迁徙季','select',['春迁','夏繁','秋迁','越冬','留鸟']]
+    ] },
+    cinema: { title: '取景地', fields: [
+      ['production','影片名称'], ['camera','机位'], ['tone','胶片色调'],
+      ['watchlist','片单'], ['reference','参考链接','url']
+    ] },
+    travel: { title:'地点', fields: [
+      ['route','路线'], ['category','类别','select',['咖啡馆','书店','餐厅','展馆','其他']],
+      ['visit_on','到访日期','date'], ['budget','预算','number']
+    ] }
+  };
+  function instantiate(raw, templateKey) {
+    if (!own(templates,templateKey)) throw Error('未知图层模板');
+    const spec=templates[templateKey];
+    const field=(key,label,type='text',options)=>({
+      key, label:{'zh-Hans':label}, type, required:key==='f_title',
+      ...(options ? {options:options.map((label,i)=>({id:key+'_'+i,label}))} : {})
+    });
+    const fields=[field('f_title',spec.title), ...spec.fields.map(args=>field(...args)),
+      field('f_status','状态'), field('f_point','坐标','point'), field('f_note','笔记')];
+    const panelKeys=fields.filter(f=>!builtin.has(f.key)).map(f=>f.key);
+    return layer({...raw,templateKey,templateVersion:1,fields,
+      views:[{id:'map',geometryField:'f_point',default:true},{id:'table',columns:fields.map(f=>f.key)}],
+      panels:[{id:'place',titleField:'f_title',fieldKeys:panelKeys}]
+    });
+  }
+
+  // Keep linked templates in one schema transaction. A species has a stable
+  // identity, so two observations can point to it even after a rename.
+  function instantiateLayers(raw, templateKey) {
+    const main=instantiate(raw,templateKey);
+    if (templateKey!=='birding') return [main];
+    const species=instantiate({layerId:main.layerId+':species',displayName:main.displayName+' · 物种'},'blank');
+    species.templateKey='birding_species';
+    species.fields[0].label['zh-Hans']='物种名';
+    species.reverseLink={sourceLayerId:main.layerId,fieldKey:'species_ref'};
+    main.fields[0].label['zh-Hans']='观测名称';
+    main.fields.splice(1,0,{key:'species_ref',type:'relation',label:{'zh-Hans':'关联物种'},
+      required:false,targetLayerId:species.layerId});
+    main.panels[0].fieldKeys.unshift('species_ref');
+    main.views[1].columns.splice(1,0,'species_ref');
+    return [main,species];
+  }
+
+  const optionId=o=>typeof o==='object' ? o.id : o;
+  const optionLabel=o=>typeof o!=='object' ? String(o) :
+    typeof o.label==='string' ? o.label : name(o.label) || String(o.id);
+  function valueLabel(field,value) {
+    if (value == null) return '';
+    if (typeof value==='boolean') return value ? '是' : '否';
+    if (field.type==='select' && Array.isArray(field.options)) {
+      const item=field.options.find(o=>String(optionId(o))===String(value));
+      if (item!=null) return optionLabel(item);
+    }
+    return typeof value==='object' ? JSON.stringify(value) : String(value);
+  }
+
+  const fold=value=>String(value).normalize('NFKC').toLowerCase();
+  // One layer per index. Only declared, searchable columns contribute text.
+  // Missing values, zero and false have distinct display and query semantics.
+  class LayerIndex {
+    constructor(def,rows,describe,label=valueLabel) {
+      this.label=label;
+      this.rows=rows;
+      this.byId=new Map();
+      this.columns=fields(def).filter(f=>f.searchable!==false && !f.hidden);
+      this.describe=describe;
+      this.counts={visited:0,wishlist:0,unplaced:0};
+      // Keep search strings in display order. Lookups by ID are for edits;
+      // a keystroke should not perform 100,000 Map lookups.
+      this.ordered=rows.map(row=>{
+        const item=this.describeItem(row);
+        this.byId.set(row.entryId,item);
+        this.counts[item.state]++;
+        return item;
+      });
+    }
+    describeItem(row) {
+      const {state,text}=this.describe(row);
+      const parts=[text];
+      for (const f of this.columns) {
+        const value=row.values?.[f.key];
+        if (value==null) continue;
+        parts.push(this.label(f,value));
+        if (typeof value==='boolean') parts.push(String(value));
+      }
+      return {row,state,hay:fold(parts.join('\n'))};
+    }
+    update(row,remove=false) {
+      const prev=this.byId.get(row.entryId);
+      if (prev) this.counts[prev.state]--;
+      if (remove || !prev) {
+        this.cache=null;
+        this.ordered=null;
+      }
+      if (remove) {
+        this.byId.delete(row.entryId);
+        return;
+      }
+      const item=this.describeItem(row);
+      this.counts[item.state]++;
+      if (!prev) {
+        this.byId.set(row.entryId,item);
+        return;
+      }
+      if (this.cache) {
+        const {term,filter}=this.cache;
+        const matches=x=>(filter==='all'||x.state===filter) && x.hay.includes(term);
+        if (prev.row!==row || matches(prev)!==matches(item)) this.cache=null;
+      }
+      Object.assign(prev,item);
+    }
+    query(search,filter) {
+      const term=fold(search.trim());
+      if (!term && filter==='all') return this.rows;
+      if (this.cache?.term===term && this.cache.filter===filter) return this.cache.rows;
+      if (!this.ordered) this.ordered=this.rows.map(row=>this.byId.get(row.entryId));
+      const rows=[];
+      for (const item of this.ordered) {
+        if (filter!=='all' && item.state!==filter) continue;
+        if (!term || item.hay.includes(term)) rows.push(item.row);
+      }
+      this.cache={term,filter,rows};
+      return rows;
+    }
+  }
+
+  // The same collection backs rendering, selection and confirmation. Never
+  // resolve a filtered operation against the full layer at commit time.
+  function batchTargets(visible,selection) {
+    return visible.filter(row=>(!selection.size || selection.has(row.entryId)) && row.status!=='visited');
+  }
+  function windowRange(count,scroll,height,stride) {
+    const first=Math.min(Math.max(0,count-1),Math.floor(Math.max(0,scroll)/stride));
+    const start=Math.max(0,first-5);
+    const end=Math.min(count,first+Math.ceil(height/stride)+6);
+    return {start,end,top:start*stride,bottom:(count-end)*stride};
+  }
+
   function entry(row) {
     const values = {...row.values};
     const prior = row.values ? display({values}) : null;
@@ -146,14 +296,14 @@
       this.tail = next.catch(()=>{});
       return next;
     }
-    async open() {
+    async open(snapshot=true) {
       const data = await this.storage();
       this.version = data.version;
       this.revision = data.state.revision || 0;
       this.dirty = data.state.dirty || this.dirty;
       for (const row of data.layers) this.rows.layers.set(id(row.layerId), layer(row));
       for (const row of data.entries) this.rows.entries.set(id(row.entryId), entry(row));
-      return this.snapshot();
+      if (snapshot) return this.snapshot();
     }
     snapshot() {
       return {layers:[...this.rows.layers.values()].map(copy), entries:[...this.rows.entries.values()].map(e=>display(copy(e)))};
@@ -322,5 +472,5 @@
     }
   }
 
-  root.StarMapWorkspace = {Workspace, fields, layer, entry, display, name, builtin, writeDocument};
+  root.StarMapWorkspace = {instantiate, instantiateLayers, optionId, optionLabel, valueLabel, LayerIndex, batchTargets, windowRange, Workspace, fields, layer, entry, display, name, builtin, writeDocument};
 })(typeof window === 'object' ? window : globalThis);

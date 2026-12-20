@@ -14,7 +14,7 @@ const GROUP_ARGS = Object.freeze({
   '--performance': Object.freeze([]),
   '--time-filters': Object.freeze(['time-filter']),
   // The globe's recovery after a failure (map-recovery.spec.mjs) runs with the critical flows.
-  '--critical-flows': Object.freeze(['critical-flows.spec.mjs', 'map-recovery.spec.mjs']),
+  '--critical-flows': Object.freeze(['critical-flows.spec.mjs', 'map-recovery.spec.mjs', 'layer-editor.spec.mjs']),
   '--media-recovery': Object.freeze(['media-recovery.spec.mjs']),
   '--media-lifecycle': Object.freeze(['media-recovery.spec.mjs', '--grep', 'lost responses, storage loss']),
   // The built public bundle through `vite preview`; the config then matches only *.smoke.mjs.

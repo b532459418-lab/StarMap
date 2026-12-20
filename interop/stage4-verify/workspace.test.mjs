@@ -124,3 +124,115 @@ test('exporting an original waits for permission and writes bounded, ordered chu
   }),/disk full/)
   assert.deepEqual(failed,['open','write','abort'])
 })
+
+const {instantiate, LayerIndex, batchTargets, windowRange, display, valueLabel} = globalThis.StarMapWorkspace
+
+test('templates are isolated, versioned and survive pending sync and reopen', async () => {
+  const f=fixture()
+  const ws=await f.open()
+  const defs=['blank','architecture','birding','cinema','travel'].map(templateKey=>
+    instantiate({layerId:'layer_'+templateKey,displayName:templateKey},templateKey))
+  assert.equal(new Set(defs.map(d=>JSON.stringify(d.fields))).size,5)
+  assert(!defs[0].fields.some(c=>['f_year','f_material'].includes(c.key)))
+  for(const def of defs){
+    assert.equal(def.templateVersion,1)
+    assert(def.spatialMapping.allowUnplaced)
+    assert(def.fields.some(c=>c.key===def.spatialMapping.primaryGeometryField))
+  }
+  await ws.save(defs,[])
+  const next=await f.open()
+  assert.deepEqual(next.pending().layers,defs)
+  const bird=instantiate({layerId:'another'},'birding')
+  defs[2].fields.find(c=>c.key==='habitat').options[0].label='renamed'
+  assert.equal(bird.fields.find(c=>c.key==='habitat').options[0].label,'湿地')
+  assert.throws(()=>instantiate({layerId:'x'},'bogus'))
+})
+
+test('index uses display values, omits undeclared fields and refreshes after edits or removal',()=>{
+  const def=instantiate({layerId:'bird'},'birding')
+  def.fields.push({key:'checked',type:'boolean'}, {key:'private',type:'text',searchable:false})
+  const a={entryId:'a', values:{habitat:'habitat_0',bird_count:0,checked:false,private:'hidden1',other:'hidden2'}}
+  const b={entryId:'b', values:{habitat:'habitat_1',bird_count:4}}
+  const idx=new LayerIndex(def,[a,b],r=>({state:r===b?'unplaced':'visited',text:'Ｐark'}))
+  for(const q of ['湿地','0','否','FALSE'])assert.deepEqual(idx.query(q,'all'),[a])
+  assert.deepEqual(idx.query('park','unplaced'),[b])
+  assert.deepEqual(idx.query('hidden','all'),[])
+  assert.deepEqual(idx.query('湿地','unplaced'),[])
+  assert.equal(valueLabel({type:'select',options:['x']},'x'),'x')
+  a.values.habitat='habitat_1'
+  idx.update(a)
+  assert.deepEqual(idx.query('湿地','all'),[])
+  assert.deepEqual(idx.query('林地','all'),[a,b])
+  idx.rows.splice(0,1);idx.update(a,true)
+  assert.deepEqual(idx.query('林地','all'),[b])
+  assert.equal(idx.counts.visited,0)
+})
+
+test('batch intersects explicit selection with current query and never writes hidden entries',async()=>{
+  const f=fixture(),ws=await f.open()
+  const source=['visible','hidden','skip'].map((entryId,i)=>({...entry,entryId,values:{...entry.values,f_status:i===2?'visited':'queued'}}))
+  await ws.reconcile(delta(1,source))
+  const [a,b,c]=source.map(display)
+  assert.deepEqual(batchTargets([a,c],new Set()),[a])
+  assert.deepEqual(batchTargets([],new Set(['hidden'])),[])
+  assert.deepEqual(batchTargets([a],new Set(['hidden'])),[])
+  const chosen=batchTargets([a,b,c],new Set(['visible','skip']))
+  await ws.save([],chosen.map(r=>({...r,status:'visited'})))
+  const next=await f.open()
+  assert.deepEqual(next.pending().entries.map(r=>r.entryId),['visible'])
+  assert.equal(next.rows.entries.get('hidden').values.f_status,'queued')
+  await next.save([],[a])
+  assert.deepEqual((await f.open()).pending().entries,[])
+})
+
+test('100k virtual rows keep first, middle and last records reachable with bounded windows',()=>{
+  for(const stride of [60,68])for(const count of [0,1,10,10000,100000]){
+    for(const pos of [0,1,Math.floor(count/2),Math.max(0,count-1),count+1]){
+      const win=windowRange(count,pos*stride,820,stride)
+      assert.equal(win.top+(win.end-win.start)*stride+win.bottom,count*stride)
+      assert(win.end-win.start<=25)
+      if(pos<count)assert(win.start<=pos && win.end>pos)
+      if(pos>=count-1)assert.equal(win.end,count)
+    }
+  }
+})
+
+test('linked birding instances, panel choices and stable references survive schema sync',async()=>{
+  const {instantiateLayers}=globalThis.StarMapWorkspace
+  const [layer,catalog]=instantiateLayers({layerId:'sightings',displayName:'S'},'birding')
+  const [other,second]=instantiateLayers({layerId:'other',displayName:'S'},'birding')
+  assert.notEqual(catalog.layerId,second.layerId)
+  assert.equal(layer.fields.find(f=>f.type==='relation').targetLayerId,catalog.layerId)
+  assert.equal(catalog.reverseLink.sourceLayerId,layer.layerId)
+  assert.equal(layer.views.find(v=>v.default).geometryField,layer.spatialMapping.primaryGeometryField)
+  layer.panels[0].fieldKeys.splice(0,1)
+  assert.equal(other.panels[0].fieldKeys[0],'species_ref')
+  const a=await fixture().open(), b=await fixture().open()
+  await a.save([layer,catalog],[
+    {layerId:catalog.layerId,entryId:'sp1',values:{f_title:'朱鹮'}},
+    {layerId:layer.layerId,entryId:'s1',values:{species_ref:'sp1'}},
+    {layerId:layer.layerId,entryId:'s2',values:{species_ref:'sp1'}}
+  ])
+  await b.reconcile({...delta(1),...a.pending()})
+  assert.deepEqual(b.rows.layers.get(layer.layerId).panels,layer.panels)
+  assert.equal(b.rows.entries.get('s1').values.species_ref,'sp1')
+  assert.equal(b.rows.entries.get('s2').values.species_ref,'sp1')
+})
+
+test('a filtered batch stays scoped across two workspaces and a concurrent edit',async()=>{
+  const a=await fixture().open(), b=await fixture().open()
+  const rows=['included','hidden','collision'].map(entryId=>({...entry,entryId,values:{...entry.values,f_status:'queued'}}))
+  for (const ws of [a,b]) await ws.reconcile(delta(1,rows))
+  const chosen=batchTargets(rows.map(display),new Set(['included','collision']))
+  await a.save([],chosen.map(r=>({...r,status:'visited'})))
+  await b.save([],[{...rows[1],values:{...rows[1].values,f_note:'separate'}},
+    {...rows[2],values:{...rows[2].values,f_status:'wishlist'}}])
+  const out=await b.reconcile(delta(2,a.pending().entries))
+  assert.equal(b.rows.entries.get('included').values.f_status,'visited')
+  assert.equal(b.rows.entries.get('hidden').values.f_status,'queued')
+  assert.equal(b.rows.entries.get('hidden').values.f_note,'separate')
+  assert.deepEqual(out.entries.map(r=>r.entryId),['hidden'])
+  assert.deepEqual(out.conflicts.map(c=>c.key),['collision'])
+  assert.equal(out.conflicts[0].local.values.f_status,'wishlist')
+  assert.equal(out.conflicts[0].remote.values.f_status,'visited')
+})
