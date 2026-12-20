@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Base64
@@ -24,6 +25,7 @@ import androidx.compose.ui.Modifier
 import app.starmap.android.ui.MapCanvasScreen
 import app.starmap.android.ui.MapCanvasUiState
 import app.starmap.android.ui.MapViewportState
+import app.starmap.android.work.AttachmentPacing
 import app.starmap.mobile.OfflineCaptureController
 import app.starmap.mobile.SqliteRuntimeAudit
 import app.starmap.mobile.StarMapMobileBridge
@@ -48,13 +50,19 @@ class MainActivity : ComponentActivity() {
     private var sqliteVersionLabel: String = "离线"
     private var activeLayerId: String = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID
     private var mediaCallback: android.webkit.ValueCallback<Array<Uri>>? = null
-    private val disk = java.util.concurrent.Executors.newSingleThreadExecutor()
+    // Receive messages directly on the serial SQLite looper. A slow
+    // document provider must not sit ahead of a foreground edit.
+    private val libraryThread = HandlerThread(
+        "StarMap library", android.os.Process.THREAD_PRIORITY_FOREGROUND,
+    ).apply { start() }
+    private val disk = Handler(libraryThread.looper)
+    private val exports = java.util.concurrent.Executors.newSingleThreadExecutor()
     // A committed edit should not wait behind the next layout traversal.
     // The WebView API still runs on the main looper.
     private val replies = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         Handler.createAsync(Looper.getMainLooper())
     } else Handler(Looper.getMainLooper())
-    private val documentExport = DocumentExport(this, disk)
+    private val documentExport = DocumentExport(this, exports)
     private var nextScriptNonce: Long = 0L
 
     private var mapUiState by mutableStateOf(
@@ -80,7 +88,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Queue open, bridge calls and close in order, without blocking the first frame.
-        disk.execute { initializeOfflineLibrary() }
+        disk.post { initializeOfflineLibrary() }
 
         setContent {
             MaterialTheme {
@@ -97,8 +105,9 @@ class MainActivity : ComponentActivity() {
                     onAppMessage = { msg -> handleWebAppMessage(msg) },
                     onRequest = { msg, reply ->
                         if (msg.optString("type") == "document") documentExport.handle(msg, reply)
-                        else persistWorkspace(msg, reply)
+                        else disk.post { persistWorkspace(msg, reply) }
                     },
+                    workspaceHandler = disk,
                     onWorkspace = ::persistWorkspace,
                     onPageClosed = documentExport::reset,
                     onPhotoScriptConsumed = {
@@ -110,14 +119,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        AttachmentPacing.noteInteraction()
+    }
+
     override fun onDestroy() {
         documentExport.reset()
-        disk.execute {
+        exports.shutdown()
+        disk.post {
             runCatching { controller?.close() }
             controller = null
             bridge = null
         }
-        disk.shutdown()
+        libraryThread.quitSafely()
         super.onDestroy()
     }
 
@@ -279,22 +294,21 @@ class MainActivity : ComponentActivity() {
     // Storage replies cannot share the one-shot toast slot. Each write has its
     // own completion, delivered back to the same WebView that requested it.
     private fun persistWorkspace(msg: JSONObject, reply: (String) -> Unit) {
-        disk.execute {
-            val handle = controller?.sessionHandle
-            val live = bridge
-            val result = runCatching {
-                check(handle != null && live != null)
-                val page = msg.optJSONObject("page")
-                val command = JSONObject()
-                    .put("op", if (page == null) "workspace" else "workspace_page")
-                    .put("scope", msg.getString("scope"))
-                if (page != null) command.put("page", page)
-                else command.put("change", msg.optJSONObject("change"))
-                live.invokeRaw(handle, command.toString())
-            }.getOrElse { """{"ok":false}""" }
-            replies.post {
-                if (!isDestroyed) reply(result)
-            }
+        AttachmentPacing.noteInteraction()
+        val handle = controller?.sessionHandle
+        val live = bridge
+        val result = runCatching {
+            check(handle != null && live != null)
+            val page = msg.optJSONObject("page")
+            val command = JSONObject()
+                .put("op", if (page == null) "workspace" else "workspace_page")
+                .put("scope", msg.getString("scope"))
+            if (page != null) command.put("page", page)
+            else command.put("change", msg.optJSONObject("change"))
+            live.invokeRaw(handle, command.toString())
+        }.getOrElse { """{"ok":false}""" }
+        replies.post {
+            if (!isDestroyed) reply(result)
         }
     }
 

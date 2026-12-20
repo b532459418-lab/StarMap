@@ -338,6 +338,33 @@ test('the same row can invalidate a packed search block on every edit',()=>{
   assert.deepEqual(idx.query('东岸','all'),[])
 })
 
+test('paged substring filtering agrees with exact Unicode search across short pages and edits',()=>{
+  const rows=[], parts=['湿地🌾','ＡＢＣ','north edge','Voyage','π ⑽','Café','研究所']
+  const idx=new LayerIndex({fields:[]},rows,r=>({state:r.state,text:r.name}))
+  const fold=s=>s.normalize('NFKC').toLowerCase()
+  const check=q=>{
+    for (const filter of ['all','visited']) {
+      const expected=rows.filter(r=>(filter==='all'||r.state===filter) && fold(r.name).includes(fold(q)))
+      assert.deepEqual(idx.query(q,filter),expected)
+    }
+  }
+  for(const size of [4095,2,129,1,121]) {
+    const start=rows.length
+    for(let i=start;i<start+size;i++) rows.push({entryId:'id'+i,state:i%3?'visited':'wishlist',
+      name:parts[i%parts.length]+' '+i})
+    idx.appendRange(start)
+  }
+  for(const q of ['边','Café','ＡＢＣ １','湿地🌾','地🌾 4','407','研究所 ４','(10)','123456789012345']) check(q)
+  for(const i of [0,127,128,4095,4096,rows.length-1]) {
+    const old=rows[i].name
+    rows[i].name='🗺️ 图层 '+i
+    rows[i].state='visited'
+    idx.update(rows[i])
+    check(old)
+    check(rows[i].name)
+  }
+})
+
 test('overlapping wide searches are refreshed after consecutive changes to one row',()=>{
   const def=instantiate({layerId:'l'},'architecture')
   const rows=Array.from({length:6000},(_,i)=>({entryId:'r'+i,values:{designer:'观鸟点 '+i}}))

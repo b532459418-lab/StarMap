@@ -144,6 +144,13 @@ impl V5Store {
                     message: format!("pragma journal_mode=WAL failed: {e}"),
                 })?;
         }
+        // Large workspace scans on 64-bit Android otherwise copy thousands
+        // of pages through the emulator/device filesystem. This is only a
+        // read hint. SQLite can cap or disable it and still use its pager.
+        #[cfg(all(target_os = "android", target_pointer_width = "64"))]
+        if !is_memory {
+            let _ = conn.pragma_update(None, "mmap_size", 128_i64 * 1024 * 1024);
+        }
         conn.pragma_update(None, "synchronous", "FULL")
             .map_err(|e| DomainError::InvalidRequest {
                 message: format!("pragma synchronous=FULL failed: {e}"),

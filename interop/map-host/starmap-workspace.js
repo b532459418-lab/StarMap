@@ -111,6 +111,21 @@
   // One layer per index. Only declared, searchable columns contribute text.
   // Missing values, zero and false have distinct display and query semantics.
   const blockSize=128;
+  // 1 KiB per 128 rows. A missing trigram safely rules out the whole
+  // block. Hash collisions, separators and Unicode boundaries are always
+  // resolved by the same exact string check as a small layer.
+  function trigram(text,i) {
+    return (text.charCodeAt(i)*12769 + text.charCodeAt(i+1)*113 + text.charCodeAt(i+2)) & 8191;
+  }
+  function refreshBlock(block) {
+    const text=block.text=block.group.map(item=>item.hay).join("\0");
+    const bits=block.bits;
+    bits.fill(0);
+    for (let i=0;i<text.length-2;i++) {
+      const hash=trigram(text,i);
+      bits[hash>>>5] |= 1<<(hash&31);
+    }
+  }
   class LayerIndex {
     constructor(def,rows,describe,label=valueLabel) {
       this.label=label;
@@ -123,8 +138,8 @@
       // Keep search strings in display order. Lookups by ID are for edits;
       // a keystroke should not perform 100,000 Map lookups.
       this.ordered=[];
+      this.blocks=[];
       this.appendRange(0);
-      this.packSearchBlocks();
     }
     // During a cold read the next page is already in flight. Only use
     // this on the unpublished index, before its first query or edit.
@@ -135,18 +150,23 @@
         this.counts[item.state]++;
         this.ordered.push(item);
       }
+      this.packSearchBlocks();
     }
     // Skip entire groups using a native substring scan. Still check matching
     // rows individually: adjacent values can never make a cross-row match.
     packSearchBlocks() {
-      this.blocks=[];
       if (this.ordered.length<4096) {
+        // A deletion can also move a previously packed layer below the threshold.
         for (const item of this.ordered) item.block=null;
         return;
       }
-      for (let start=0;start<this.ordered.length;start+=blockSize) {
+      // Extend alongside page reads. Only the final partial group can grow.
+      const tail=this.blocks.at(-1);
+      if (tail && tail.group.length<blockSize) this.blocks.pop();
+      for (let start=this.blocks.length*blockSize;start<this.ordered.length;start+=blockSize) {
         const group=this.ordered.slice(start,start+blockSize);
-        const block={group,text:group.map(item=>item.hay).join("\0")};
+        const block={group,text:null,bits:new Uint32Array(256)};
+        refreshBlock(block);
         for (const item of group) item.block=block;
         this.blocks.push(block);
       }
@@ -218,8 +238,14 @@
           if (this.byId.get(row.entryId).hay.includes(term)) rows.push(row);
         }
       } else if (term && this.blocks.length) {
-        for (const block of this.blocks) {
-          if (block.text===null) block.text=block.group.map(item=>item.hay).join("\0");
+        // Probe the suffix first. Cap work even for a pasted paragraph.
+        const probes=[];
+        for (let i=term.length-3;i>=0 && probes.length<8;i--) probes.push(trigram(term,i));
+        blocks: for (const block of this.blocks) {
+          if (block.text===null) refreshBlock(block);
+          for (const hash of probes) {
+            if (!(block.bits[hash>>>5] & (1<<(hash&31)))) continue blocks;
+          }
           if (block.text.includes(term)) collect(block.group);
         }
       } else collect(this.ordered);

@@ -2,6 +2,7 @@ package app.starmap.android.work
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
@@ -12,6 +13,26 @@ import androidx.work.workDataOf
 import app.starmap.mobile.OfflineCaptureController
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.Executors
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+// Only the app's own bulk reads are paced. Never delay the SQLite writer.
+internal object AttachmentPacing {
+    @Volatile private var interactiveUntil = 0L
+
+    fun noteInteraction() {
+        interactiveUntil = SystemClock.uptimeMillis() + 750
+    }
+
+    suspend fun yieldIfBusy() {
+        if (SystemClock.uptimeMillis() < interactiveUntil) delay(16)
+    }
+}
 
 /**
  * WorkManager background worker skeleton for offline attachment metadata & thumbnail preparation
@@ -45,7 +66,7 @@ class OfflineCaptureWorker(
         }
 
         val uri = Uri.parse(handleUriRaw)
-        val (byteSize, sha256) = computeStreamMetadata(uri)
+        val (byteSize, sha256) = readMetadata(applicationContext, uri)
 
         val thumbDir = File(applicationContext.cacheDir, "starmap_thumbnails").apply { mkdirs() }
         val thumbnailTarget = File(thumbDir, "$attachmentId.thumb.meta")
@@ -66,23 +87,52 @@ class OfflineCaptureWorker(
         )
     }
 
-    private fun computeStreamMetadata(uri: Uri): Pair<Long, String> {
-        val digest = MessageDigest.getInstance("SHA-256")
-        var totalBytes = 0L
-        applicationContext.contentResolver.openInputStream(uri)?.use { stream ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val read = stream.read(buffer)
-                if (read <= 0) break
-                digest.update(buffer, 0, read)
-                totalBytes += read
-            }
-        }
-        val hex = digest.digest().joinToString("") { "%02x".format(it) }
-        return totalBytes to hex
-    }
-
     companion object {
+        // WorkManager may start several attachments together. Keep blocking
+        // provider reads and hashing off the shared coroutine and UI pools.
+        private val mediaReader = Executors.newSingleThreadExecutor { task ->
+            Thread({
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                task.run()
+            }, "StarMap attachments")
+        }.asCoroutineDispatcher()
+
+        // Hold one permit across suspension so a queue of pending photos
+        // cannot fill the gap left for interactive work or open extra streams.
+        private val mediaSlot = Mutex()
+
+        internal suspend fun readMetadata(context: Context, uri: Uri): Pair<Long, String> =
+            mediaSlot.withLock {
+                withContext(mediaReader) { hashStream(context, uri) }
+            }
+
+        private suspend fun hashStream(context: Context, uri: Uri): Pair<Long, String> {
+            val digest = MessageDigest.getInstance("SHA-256")
+            var totalBytes = 0L
+            val input = checkNotNull(context.contentResolver.openInputStream(uri)) {
+                "Attachment stream unavailable"
+            }
+            input.use { stream ->
+                val buffer = ByteArray(64 * 1024)
+                var slice = 0
+                while (true) {
+                    kotlin.coroutines.coroutineContext.ensureActive()
+                    val read = stream.read(buffer)
+                    if (read < 0) break
+                    check(read > 0) { "Attachment read stalled" }
+                    digest.update(buffer, 0, read)
+                    totalBytes += read
+                    slice += read
+                    if (slice >= 1024 * 1024) {
+                        slice = 0
+                        AttachmentPacing.yieldIfBusy()
+                    }
+                }
+            }
+            val hex = digest.digest().joinToString("") { "%02x".format(it) }
+            return totalBytes to hex
+        }
+
         const val KEY_ENTRY_ID = "entry_id"
         const val KEY_ATTACHMENT_ID = "attachment_id"
         const val KEY_HANDLE_URI = "handle_uri"

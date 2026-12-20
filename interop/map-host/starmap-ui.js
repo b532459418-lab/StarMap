@@ -233,8 +233,9 @@
     ]
   };
 
+  const narrowScreen = window.matchMedia("(max-width: 720px)");
   function isMobileViewport() {
-    return window.innerWidth <= 720;
+    return narrowScreen.matches;
   }
 
   var localPhotos = Object.create(null), localFavs = {};
@@ -703,11 +704,16 @@
 
 
 
-  let storagePort=null;
+  let storagePort=null, editKey=null;
   function postToHost(payload) {
     try {
       if (payload.type==="workspace" && storagePort) {
-        storagePort.postMessage(JSON.stringify(payload));
+        const wire=JSON.stringify(payload);
+        // Only bypass the inbound UI queue for small edits. An accepted
+        // enqueue is never a save confirmation. Wait for the port's reply.
+        if (editKey && payload.change && wire.length<=16384 &&
+            window.StarMapAndroidBridge.enqueueEdit(editKey,wire)) return;
+        storagePort.postMessage(wire);
       } else if (window.chrome && window.chrome.webview) {
         window.chrome.webview.postMessage(payload);
       } else if (window.StarMapAndroidBridge && typeof window.StarMapAndroidBridge.postMessage === "function") {
@@ -877,10 +883,8 @@
 
     map.on("load", function () {
       appState.mapReady = true;
-      if (!appState.hasAutoFitted) {
-        appState.hasAutoFitted = true;
-        fitGlobeToPlaced(false);
-      }
+      if (appState.view!=="map") return;
+      if (!appState.hasAutoFitted) fitGlobeToPlaced(false);
       renderMapMarkers();
       updateReadout();
     });
@@ -1402,6 +1406,11 @@
 
   function fitGlobeToPlaced(animate) {
     if (!map) return;
+    if (appState.view!=="map") {
+      appState.hasAutoFitted=false;
+      return;
+    }
+    appState.hasAutoFitted=true;
     var placed = getActiveRecords().filter(isPlaced);
     if (placed.length === 0) {
       map.easeTo({ center: [118, 31], zoom: isMobileViewport() ? 1.8 : 2.45, duration: animate ? 800 : 0 });
@@ -1441,6 +1450,8 @@
 
   function flyToRecord(rec) {
     if (!map || !isPlaced(rec)) return;
+    // A requested location wins over a deferred layer fit.
+    appState.hasAutoFitted=true;
     var targetZoom = Math.max(map.getZoom(), 6.8);
     if (targetZoom > 13) targetZoom = 11;
     map.flyTo({
@@ -1992,13 +2003,14 @@
     return cols;
   }
 
-  function updateSelection() {
-    const rows=getFilteredRecords();
+  function updateSelection(rows=getFilteredRecords()) {
     const count=selectedRows.size;
     const all=el("select-results");
-    all.checked=!!count && count===rows.length;
-    all.indeterminate=!!count && count!==rows.length;
-    all.disabled=!rows.length;
+    const checked=!!count && count===rows.length;
+    const partial=!!count && count!==rows.length;
+    if (all.checked!==checked) all.checked=checked;
+    if (all.indeterminate!==partial) all.indeterminate=partial;
+    if (all.disabled!==!rows.length) all.disabled=!rows.length;
     const summary="「"+getActiveLayer().displayName+"」"+
       (isFiltered() ? "匹配 "+rows.length+" / "+getActiveRecords().length+" 条" : "共 "+rows.length+" 条记录")+
       (count ? " · 已选 "+count+" 条" : " · 点击字段值直接编辑");
@@ -2006,10 +2018,12 @@
     const batch=el("btn-table-batch");
     const label=count ? "选中打卡 ("+count+")" : isFiltered() ? "筛选结果打卡" : "整层打卡";
     if (batch.textContent!==label) batch.textContent=label;
-    batch.disabled=failed || !(count
+    const disabled=failed || !(count
       ? [...selectedRows].some(id=>getRecordById(id)?.status!=="visited")
       : rows.some(row=>row.status!=="visited"));
-    el("btn-table-undo").disabled=failed || undoIndex()<0;
+    if (batch.disabled!==disabled) batch.disabled=disabled;
+    const undo=el("btn-table-undo"), noUndo=failed || undoIndex()<0;
+    if (undo.disabled!==noUndo) undo.disabled=noUndo;
   }
   // Overlapping searches often share the same first screen on mobile.
   // Only retain unselected rows with no image/relationship dependencies.
@@ -2043,8 +2057,15 @@
         : escapeHtml(col.label))+'</th>').join("")+
         '<th scope="col" style="width:106px">地图</th>';
     }
-    updateSelection();
-    paintTableWindow(false,range);
+    updateSelection(rows);
+    paintTableWindow(false,range,cols,rows);
+  }
+
+  function cellValue(key,field,rec) {
+    if (field) return displayedValue(field,rec.values?.[key]);
+    if (key==="f_title") return String(rec.title ?? "");
+    if (key==="f_material") return String(formatTagLabel(rec.material) ?? "");
+    return String(rec.year ?? "");
   }
 
   function cellContent(col,rec) {
@@ -2054,9 +2075,8 @@
       const st=statusMeta(rec);
       return '<span class="status-badge '+st.cls+'">'+escapeHtml(st.label)+'</span>';
     }
-    const raw=col.field ? rec.values?.[key] : key==="f_title" ? rec.title :
-      key==="f_material" ? formatTagLabel(rec.material) : rec.year;
-    const value=col.field ? displayedValue(col.field,raw) : String(raw ?? "");
+    const raw=rec.values?.[key];
+    const value=cellValue(key,col.field,rec);
     const content=escapeHtml(value || "—");
     if (col.field && (!editableKinds.has(col.field.type) || (raw!=null && typeof raw==="object"))) return content;
     const title=key==="f_title";
@@ -2067,9 +2087,10 @@
     return '<div class="row-heading">'+thumb+button+'</div>';
   }
 
-  function paintTableWindow(scrollOnly=false,range=null) {
+  function paintTableWindow(scrollOnly=false,range=null,cols=null,rows=null) {
     if (appState.view!=="table") return;
-    const box=el("table-scroll"), body=el("pro-table-body"), rows=getFilteredRecords();
+    rows ||= getFilteredRecords();
+    const box=el("table-scroll"), body=el("pro-table-body");
     const win=range || tableRange(rows.length,box);
     const span=win.start+":"+win.end;
     if (scrollOnly && body.dataset.span===span) return;
@@ -2079,7 +2100,7 @@
       if (rows!==getFilteredRecords()) return paintTableWindow();
     }
     body.dataset.span=span;
-    const cols=tableColumns();
+    cols ||= tableColumns();
     const spacer=h=>h ? '<tr class="spacer" aria-hidden="true"><td colspan="'+(cols.length+2)+'" style="height:'+h+'px"></td></tr>' : '';
     if (!rows.length) {
       body.innerHTML='<tr><td class="empty-table" colspan="'+(cols.length+2)+'">'+
@@ -2131,6 +2152,7 @@
   const editableKinds=new Set(["text","integer","number","select","boolean","date","url","relation"]);
   function startCellEdit(button,rec) {
     if (failed) return;
+    const cached=firstScreenRows.get(rec);
     firstScreenRows.delete(rec);
     const key=button.dataset.edit;
     const field=custom().find(f=>f.key===key);
@@ -2144,6 +2166,7 @@
     if (input.readOnly) return;
     const td=button.closest("td");
     input.className="field-input cell-input";
+    input.autocomplete="off";
     input.setAttribute("aria-label",button.getAttribute("aria-label"));
     td.replaceChildren(input);
     let done=false, pending;
@@ -2192,8 +2215,17 @@
         },()=>{ done=true; input.readOnly=true; });
         return;
       }
-      td.innerHTML=cellContent(tableColumns().find(c=>c.key===key),rec);
-      if (key==="f_title") td.closest("tr").querySelector(".select-row").setAttribute("aria-label","选择 "+rec.title);
+      if (key!=="f_title") {
+        // A scalar change has no dependent cells. Keep the existing button
+        // and row so backspacing a search doesn't rebuild the whole record.
+        button.title=cellValue(key,field,rec);
+        button.textContent=button.title || "—";
+        td.replaceChildren(button);
+        if (cached && cached===td.parentElement && firstScreenRows.size<64) firstScreenRows.set(rec,cached);
+      } else {
+        td.innerHTML=cellContent(tableColumns().find(c=>c.key===key),rec);
+        td.closest("tr").querySelector(".select-row").setAttribute("aria-label","选择 "+rec.title);
+      }
     };
     input.oninput=()=>{
       pending=null;
@@ -2540,7 +2572,10 @@
     renderAll();
     if (isMap && map) {
       setTimeout(function () {
-        if (appState.view==="map") { map.resize(); renderMapMarkers(); }
+        if (appState.view!=="map") return;
+        map.resize();
+        if (appState.mapReady && !appState.hasAutoFitted) fitGlobeToPlaced(false);
+        renderMapMarkers();
       }, 40);
     }
   }
@@ -2552,8 +2587,13 @@
     appState.selectedEntryId = null;
     appState.detailOpen = false;
     appState.editDrawerOpen = false;
+    appState.hasAutoFitted=false;
     renderAll();
-    fitGlobeToPlaced(true);
+    // A table/gallery switch can happen in this same turn. Never scan or
+    // sort a large layer to move an invisible camera.
+    if (appState.view==="map" && appState.mapReady) requestAnimationFrame(()=>{
+      if (appState.view==="map" && !appState.hasAutoFitted) fitGlobeToPlaced(true);
+    });
   }
 
   function selectEntry(entryId, opts) {
@@ -2947,8 +2987,14 @@
       if (!event.isTrusted || event.source!==null) return;
       if (event.data==="starmap.workspace.v1" && event.ports.length===1) {
         storagePort?.close();
-        storagePort=event.ports[0];
-        storagePort.onmessage=event=>receiveMessage(event.data);
+        editKey=null;
+        const port=storagePort=event.ports[0];
+        port.onmessage=({data})=>{
+          if (port!==storagePort) return;
+          if (typeof data==="string" && /^starmap\.edit\.[0-9a-f-]{36}$/.test(data)) {
+            editKey=data.slice("starmap.edit.".length);
+          } else receiveMessage(data);
+        };
       } else receiveMessage(event.data);
     });
   }
@@ -3014,7 +3060,6 @@
     if (!prepared?.buckets) groupEntries(unopened,workspace.rows.entries.values());
     preparedIndex=prepared?.index || null;
     if (preparedIndex) {
-      preparedIndex.packSearchBlocks();
       appState.recordsByLayer[prepared.layerId]=preparedIndex.rows;
       unopened.delete(prepared.layerId);
     }
@@ -3042,11 +3087,11 @@
     }
     if (changed && !appState.editDrawerOpen && !document.querySelector("#modal-checkin.open, #modal-field.open, #modal-layer.open")) renderAll();
   }
-  async function loadPhotos() {
+  async function loadPhotos(redraw=true) {
     const rows = await workspace.photos();
     localPhotos = Object.create(null);
     for (const row of rows) localPhotos[row.entryId] = row.dataUrl;
-    renderAll();
+    if (redraw) renderAll();
   }
   async function openWorkspace() {
     const scope = window.StarMapProfile?.() || "local";
@@ -3100,13 +3145,16 @@
         await workspace.save([{layerId:"custom:private",displayName:"我的地图"}],[]);
       }
     }
-    if (local) {
-      const legacy = loadJsonStorage(STORAGE_PHOTOS_KEY,{});
+    const legacy=local ? loadJsonStorage(STORAGE_PHOTOS_KEY,{}) : null;
+    if (legacy && Object.keys(legacy).length) {
       const present = new Set((await workspace.photos()).map(p=>p.entryId));
       for (const [key,dataUrl] of Object.entries(legacy)) {
         if (!present.has(key) && workspace.rows.entries.has(key)) await workspace.saveMedia(key,{dataUrl});
       }
     }
+    // Only one initial photo scan and paint when there is no legacy media.
+    await loadPhotos(false);
+    await engineReady;
     // Avoid GPU/worker startup competing with SQLite and index construction
     // on Android. Initialize before publishing the workspace to the user.
     if (window.StarMapAndroidBridge && !map && typeof maplibregl!=="undefined") {
@@ -3120,7 +3168,6 @@
     appState.runtimeLabel = isNativeHost ? "SQLite · 离线可用" : "本地资料库";
     appState.runtimeTooltip = local ? "仅本机" : "独立账号资料库";
     applyWorkspace(prepared);
-    await loadPhotos();
     document.body.inert = false;
     performance.mark("workspace-ready");
     return workspace;
@@ -3594,9 +3641,11 @@
     if (!window.StarMapAndroidBridge && typeof maplibregl!=="undefined") initMap();
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", boot);
-  } else {
-    boot();
-  }
+  // This script follows all the host markup. On Android start the first
+  // storage request while the deferred map bundles are still being parsed.
+  const engineReady=document.readyState==="loading" ?
+    new Promise(resolve=>document.addEventListener("DOMContentLoaded",resolve,{once:true})) :
+    Promise.resolve();
+  if (window.StarMapAndroidBridge) boot();
+  else engineReady.then(boot);
 })();
