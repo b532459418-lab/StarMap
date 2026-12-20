@@ -136,6 +136,18 @@ test('large layer keeps the map rail and table bounded while scrolling and filte
   // cell contents or an editor detached while the filter was active.
   const search=page.locator('#search-input')
   const first=rows.first()
+  await search.fill('Item')
+  const second=rows.nth(1)
+  await expect(second).toHaveAttribute('aria-rowindex','3')
+  await second.evaluate(el=>{ el.dataset.windowCheck='retained' })
+  await search.fill('Item 1')
+  await expect(first).toHaveAttribute('data-entry-id','item1')
+  await expect(first).toHaveAttribute('aria-rowindex','2')
+  await expect(first).toHaveAttribute('data-window-check','retained')
+  await expect(page.locator('#pro-table-body').locator('..')).toHaveAttribute('aria-rowcount','1112')
+  await search.clear()
+  await expect(second).toHaveAttribute('aria-rowindex','3')
+  await expect(second).toHaveAttribute('data-window-check','retained')
   const back=async()=>{
     await search.fill('d5000')
     await expect(rows).toHaveCount(1)
@@ -199,4 +211,45 @@ test('observations reference a species by ID and field preferences survive a rel
       layer.panels[0].fieldKeys.includes('species_ref'),layer.fields.find(f=>f.key==='species_ref').searchable]
   },ids)
   expect(saved).toEqual(['birdA',ids[0],false,false])
+})
+
+test('an Android save reply cannot close a newer draft or steal focus', async ({page}) => {
+  await page.evaluate(async () => {
+    const app = window.StarMapApp
+    const ws = await app.getWorkspace()
+    const layer = window.StarMapWorkspace.instantiate({layerId:'draft',displayName:'Draft'},'architecture')
+    await ws.save([layer],[{entryId:'a',layerId:'draft',values:{f_title:'Initial'}}])
+    app.applyWorkspace()
+    document.querySelector('#layer-pills [data-layer-id="draft"]').click()
+    app.setView('table')
+    // Keep IndexedDB, but hold its first successful acknowledgement so the
+    // next input can be delivered deterministically during an Android save.
+    window.StarMapAndroidBridge = {postMessage() {}}
+    const store = ws.storage.bind(ws)
+    const held = new Promise(resolve => { window.releaseCommit = resolve })
+    ws.storage = async (...args) => {
+      ws.storage = store
+      const result = await store(...args)
+      await held
+      return result
+    }
+  })
+  const cell = page.locator('#pro-table-body [data-entry-id=a] [data-edit=f_title]')
+  const editor = page.locator('.cell-input')
+  await cell.click()
+  await editor.fill('Committed')
+  await editor.press('Enter')
+  await expect(editor).toBeFocused()
+  await editor.fill('New draft')
+  await page.evaluate(() => window.releaseCommit())
+  await settled(page)
+  await expect(editor).toBeFocused()
+  await expect(editor).toHaveValue('New draft')
+  await editor.press('Enter')
+  await settled(page)
+  await expect(cell).toContainText('New draft')
+  await expect(editor).toHaveCount(0)
+  const saved = await page.evaluate(async () =>
+    (await window.StarMapApp.getWorkspace()).rows.entries.get('a').values.f_title)
+  expect(saved).toBe('New draft')
 })

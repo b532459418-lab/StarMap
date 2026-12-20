@@ -719,7 +719,7 @@
   function showToast(msg) {
     var el = document.getElementById("toast");
     if (!el) return;
-    el.textContent = msg;
+    if (el.textContent!==msg) el.textContent = msg;
     el.classList.add("visible");
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () {
@@ -1999,24 +1999,35 @@
     all.checked=!!count && count===rows.length;
     all.indeterminate=!!count && count!==rows.length;
     all.disabled=!rows.length;
-    el("table-sub").textContent="「"+getActiveLayer().displayName+"」"+
+    const summary="「"+getActiveLayer().displayName+"」"+
       (isFiltered() ? "匹配 "+rows.length+" / "+getActiveRecords().length+" 条" : "共 "+rows.length+" 条记录")+
       (count ? " · 已选 "+count+" 条" : " · 点击字段值直接编辑");
+    if (el("table-sub").textContent!==summary) el("table-sub").textContent=summary;
     const batch=el("btn-table-batch");
-    batch.textContent=count ? "选中打卡 ("+count+")" : isFiltered() ? "筛选结果打卡" : "整层打卡";
+    const label=count ? "选中打卡 ("+count+")" : isFiltered() ? "筛选结果打卡" : "整层打卡";
+    if (batch.textContent!==label) batch.textContent=label;
     batch.disabled=failed || !(count
       ? [...selectedRows].some(id=>getRecordById(id)?.status!=="visited")
       : rows.some(row=>row.status!=="visited"));
     el("btn-table-undo").disabled=failed || undoIndex()<0;
   }
-  // Restoring the first screen after clearing a search is common on mobile.
+  // Overlapping searches often share the same first screen on mobile.
   // Only retain unselected rows with no image/relationship dependencies.
   const firstScreenRows=new Map();
+  function tableRange(count,box) {
+    // Fewer offscreen rows while typing on a narrow display. Keep the
+    // regular scroll buffer as soon as the user starts scrolling.
+    const top=box.scrollTop;
+    return model.windowRange(count,top,box.clientHeight,60,top===0 && isMobileViewport() ? 4 : 6);
+  }
   function renderTable() {
     const table=el("pro-table-body").closest("table");
     const rows=getFilteredRecords(), cols=tableColumns();
     const box=el("table-scroll");
-    const range=model.windowRange(rows.length,box.scrollTop,box.clientHeight,60);
+    // A short result always fits in the overscan window, even when the
+    // viewport is small. No layout read is needed to render those rows.
+    const range=rows.length<=4 ? {start:0,end:rows.length,top:0,bottom:0} :
+      tableRange(rows.length,box);
     table.setAttribute("aria-rowcount",rows.length+1);
     const schema=getActiveLayer(), revision=schema.definitionRevision;
     if (table.schema!==schema || table.revision!==revision || table.titleWidth!==cols[0].size) {
@@ -2059,7 +2070,7 @@
   function paintTableWindow(scrollOnly=false,range=null) {
     if (appState.view!=="table") return;
     const box=el("table-scroll"), body=el("pro-table-body"), rows=getFilteredRecords();
-    const win=range || model.windowRange(rows.length,box.scrollTop,box.clientHeight,60);
+    const win=range || tableRange(rows.length,box);
     const span=win.start+":"+win.end;
     if (scrollOnly && body.dataset.span===span) return;
     if (scrollOnly && body.querySelector(".cell-input")) {
@@ -2077,14 +2088,19 @@
     }
     const reuse=new Map();
     if (scrollOnly) for (const tr of body.querySelectorAll("tr[data-entry-id]")) reuse.set(tr.dataset.entryId,tr);
-    const keepFirst=win.start===0 && !isFiltered() && !selectedRows.size &&
+    const keepFirst=win.start===0 && !selectedRows.size &&
       isMobileViewport() && cols.length<=16 && !cols.some(col=>col.field?.type==="relation");
     const visible=rows.slice(win.start,win.end).map((rec,i)=>{
       const retained=reuse.get(rec.entryId);
       if (retained) return retained;
       const cached=keepFirst && firstScreenRows.get(rec);
-      if (cached && cached.getAttribute("aria-rowindex")===String(i+2) &&
-          cached.getAttribute("aria-selected")==="false" && !cached.querySelector(".cell-input")) return cached;
+      if (cached && cached.getAttribute("aria-selected")==="false" && !cached.querySelector(".cell-input")) {
+        firstScreenRows.delete(rec);
+        firstScreenRows.set(rec,cached);
+        const position=String(i+2);
+        if (cached.getAttribute("aria-rowindex")!==position) cached.setAttribute("aria-rowindex",position);
+        return cached;
+      }
       const tr=document.createElement("tr"), selected=selectedRows.has(rec.entryId);
       tr.dataset.entryId=rec.entryId;
       tr.setAttribute("aria-rowindex",win.start+i+2);
@@ -2094,11 +2110,19 @@
         '<td><button type="button" class="mini-action-btn" data-table-locate="'+escapeHtml(rec.entryId)+'">'+
         (isPlaced(rec) ? "飞向坐标" : "去点图")+'</button></td>';
       if (keepFirst && i<32) {
-        if (firstScreenRows.size>=32) firstScreenRows.delete(firstScreenRows.keys().next().value);
+        if (firstScreenRows.size>=64) firstScreenRows.delete(firstScreenRows.keys().next().value);
         firstScreenRows.set(rec,tr);
       }
       return tr;
     });
+    // Do not detach and re-layout an identical window when only the total
+    // number of matches changed. A spacer still represents the full result.
+    if (keepFirst && body.children.length===visible.length+Number(win.bottom>0) &&
+        visible.every((tr,i)=>tr===body.children[i]) &&
+        (!win.bottom || body.lastElementChild.classList.contains("spacer"))) {
+      if (win.bottom) body.lastElementChild.firstElementChild.style.height=win.bottom+"px";
+      return;
+    }
     body.replaceChildren(...visible);
     if (win.top) body.insertAdjacentHTML("afterbegin",spacer(win.top));
     if (win.bottom) body.insertAdjacentHTML("beforeend",spacer(win.bottom));
@@ -2122,7 +2146,7 @@
     input.className="field-input cell-input";
     input.setAttribute("aria-label",button.getAttribute("aria-label"));
     td.replaceChildren(input);
-    let done=false;
+    let done=false, pending;
     const finish=cancel=>{
       if (done || !input.isConnected) return;
       const value=input.value;
@@ -2133,26 +2157,48 @@
         return;
       }
       done=true;
+      let saving;
       if (!cancel && value!==input.dataset.initial && getRecordById(rec.entryId)===rec) {
         rememberRow(rec);
         if (field) rec.values={...rec.values,[key]:readValue(field.type,value)};
         else if (key==="f_title") rec.title=value.trim();
         else if (key==="f_material") rec.material=normalizeMaterialKey(value,rec.material);
         else rec.year=value==="" ? null : Number(value);
-        saveRow(rec,"已保存 · 可撤销");
+        saving=saveRow(rec,"已保存 · 可撤销");
       }
       // Preserve the next pointer target during blur. Replace only this cell
       // unless the edit actually removed the record from the current view.
       if (isFiltered() && !getFilteredRecords().includes(rec)) return renderTable();
-      td.innerHTML=cellContent(tableColumns().find(c=>c.key===key),rec);
-      for (const tr of el("pro-table-body").querySelectorAll("tr[data-entry-id]")) {
-        const selected=selectedRows.has(tr.dataset.entryId);
-        tr.setAttribute("aria-selected",selected);
-        tr.querySelector(".select-row").checked=selected;
+      if (saving) {
+        for (const tr of el("pro-table-body").querySelectorAll('tr[aria-selected="true"]')) {
+          if (selectedRows.has(tr.dataset.entryId)) continue;
+          tr.setAttribute("aria-selected","false");
+          tr.querySelector(".select-row").checked=false;
+        }
+        updateSelection();
       }
-      updateSelection();
+      // On Android keeping the field live until SQLite acknowledges Enter
+      // avoids an IME/layout pass competing with the native reply. Further
+      // input, Escape or blur takes precedence over any outstanding reply.
+      if (saving && window.StarMapAndroidBridge && document.activeElement===input) {
+        input.dataset.initial=value;
+        done=false;
+        pending=saving;
+        saving.then(()=>{
+          if (done || pending!==saving || !input.isConnected || input.value!==value) return;
+          const restoreFocus=document.hasFocus() && document.activeElement===input;
+          finish(true);
+          if (restoreFocus) td.querySelector("button")?.focus({preventScroll:true});
+        },()=>{ done=true; input.readOnly=true; });
+        return;
+      }
+      td.innerHTML=cellContent(tableColumns().find(c=>c.key===key),rec);
+      if (key==="f_title") td.closest("tr").querySelector(".select-row").setAttribute("aria-label","选择 "+rec.title);
     };
-    input.oninput=()=>input.setCustomValidity("");
+    input.oninput=()=>{
+      pending=null;
+      input.setCustomValidity("");
+    };
     input.onkeydown=ev=>{
       if (ev.isComposing) return;
       if (ev.key==="Enter" || ev.key==="Escape") {
@@ -3061,6 +3107,15 @@
         if (!present.has(key) && workspace.rows.entries.has(key)) await workspace.saveMedia(key,{dataUrl});
       }
     }
+    // Avoid GPU/worker startup competing with SQLite and index construction
+    // on Android. Initialize before publishing the workspace to the user.
+    if (window.StarMapAndroidBridge && !map && typeof maplibregl!=="undefined") {
+      try { initMap(); }
+      catch (_) {
+        // WebGL can be unavailable. Local edits must remain usable.
+        showToast("地图初始化失败，请先使用表格");
+      }
+    }
     appState.nativeHydrated = isNativeHost;
     appState.runtimeLabel = isNativeHost ? "SQLite · 离线可用" : "本地资料库";
     appState.runtimeTooltip = local ? "仅本机" : "独立账号资料库";
@@ -3536,7 +3591,7 @@
     postToHost({type:"ready", viewport: getCurrentViewport()});
     ready = openWorkspace();
     ready.catch(e=>{ failedWrite(e); document.body.inert=true; });
-    if (typeof maplibregl!=="undefined") initMap();
+    if (!window.StarMapAndroidBridge && typeof maplibregl!=="undefined") initMap();
   }
 
   if (document.readyState === "loading") {

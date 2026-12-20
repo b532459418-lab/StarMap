@@ -188,6 +188,8 @@
         if (prev.row!==row || matches(prev)!==matches(item)) this.recent.splice(i,1);
       }
       if (prev.block && item.hay!==prev.hay) prev.block.text=null;
+      // The packed group owns prev. Keep its link across every edit.
+      item.block=prev.block;
       Object.assign(prev,item);
     }
     query(search,filter) {
@@ -197,7 +199,7 @@
       for (const hit of this.recent) {
         if (hit.filter!==filter) continue;
         if (hit.term===term) return hit.rows;
-        if (hit.rows.length<=2048 && term.includes(hit.term) &&
+        if (hit.rows.length<=16384 && term.includes(hit.term) &&
             (!narrow || hit.rows.length<narrow.length)) narrow=hit.rows;
       }
       if (!this.ordered) {
@@ -221,10 +223,18 @@
           if (block.text.includes(term)) collect(block.group);
         }
       } else collect(this.ordered);
-      // Keep one wide result and a few short prefixes (typing/backspace).
-      if (rows.length>2048) this.recent=this.recent.filter(hit=>hit.rows.length<=2048);
+      // Keep common prefixes for backspace and retyping. Bound both the
+      // number of keys and total retained row references, except for the
+      // current result which the view itself needs.
       this.recent.unshift({term,filter,rows});
-      if (this.recent.length>8) this.recent.pop();
+      let retained=rows.length;
+      for (let i=1;i<this.recent.length;i++) {
+        retained+=this.recent[i].rows.length;
+        if (i===16 || retained>400000) {
+          this.recent.length=i;
+          break;
+        }
+      }
       return rows;
     }
   }
@@ -234,10 +244,10 @@
   function batchTargets(visible,selection) {
     return visible.filter(row=>(!selection.size || selection.has(row.entryId)) && row.status!=='visited');
   }
-  function windowRange(count,scroll,height,stride) {
+  function windowRange(count,scroll,height,stride,ahead=6) {
     const first=Math.min(Math.max(0,count-1),Math.floor(Math.max(0,scroll)/stride));
     const start=Math.max(0,first-5);
-    const end=Math.min(count,first+Math.ceil(height/stride)+6);
+    const end=Math.min(count,first+Math.ceil(height/stride)+ahead);
     return {start,end,top:start*stride,bottom:(count-end)*stride};
   }
 

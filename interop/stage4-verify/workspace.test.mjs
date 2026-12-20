@@ -324,3 +324,33 @@ test('warming an unpublished layer in several pages matches a fresh index',()=>{
     assert.deepEqual(warm.query(q,f),cold.query(q,f))
   }
 })
+
+test('the same row can invalidate a packed search block on every edit',()=>{
+  const def=instantiate({layerId:'l'},'architecture')
+  const rows=Array.from({length:5000},(_,i)=>({entryId:'r'+i,values:{designer:'House'}}))
+  const idx=new LayerIndex(def,rows,()=>({state:'visited',text:''}))
+  const changed=rows[4200]
+  for(const designer of ['东岸','西岸','南岸']){
+    changed.values.designer=designer
+    idx.update(changed)
+    assert.deepEqual(idx.query(designer,'all'),[changed])
+  }
+  assert.deepEqual(idx.query('东岸','all'),[])
+})
+
+test('overlapping wide searches are refreshed after consecutive changes to one row',()=>{
+  const def=instantiate({layerId:'l'},'architecture')
+  const rows=Array.from({length:6000},(_,i)=>({entryId:'r'+i,values:{designer:'观鸟点 '+i}}))
+  const idx=new LayerIndex(def,rows,()=>({state:'visited',text:''}))
+  const all=idx.query('观','all')
+  assert.equal(idx.query('观鸟','all').length,6000)
+  assert.equal(idx.query('观','all'),all)
+  rows[1].values.designer='观测点'
+  idx.update(rows[1])
+  assert.equal(idx.query('观鸟','all').length,5999)
+  assert.equal(idx.query('观','all').length,6000)
+  rows[1].values.designer='地点'
+  idx.update(rows[1])
+  assert.equal(idx.query('观','all').length,5999)
+  assert.deepEqual(idx.query('地点','all'),[rows[1]])
+})
