@@ -1,7 +1,9 @@
 package app.starmap.android.ui
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.util.Log
 import android.view.ViewGroup
@@ -10,6 +12,8 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebMessage
+import android.webkit.WebMessagePort
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -84,6 +88,50 @@ data class MapCanvasUiState(
     val lastActionBanner: String? = null,
 )
 
+// One channel per trusted page. Receive off the UI queue (which can be
+// occupied by keyboard and layout work) and only post replies on the UI
+// thread. No capability survives navigation or renderer replacement.
+private class StorageChannel {
+    private val current = AtomicReference<WebMessagePort?>(null)
+    private val receiver = HandlerThread("Workspace messages").apply { start() }
+
+    fun reset() {
+        current.getAndSet(null)?.close()
+    }
+
+    fun release() {
+        reset()
+        receiver.quitSafely()
+    }
+
+    fun connect(sender: WebView, workspace: (JSONObject, (String) -> Unit) -> Unit) {
+        if (sender.url != MAP_HOST_ASSET_URL || current.get() != null) return
+        val ports = sender.createWebMessageChannel()
+        val local = ports[0]
+        current.set(local)
+        local.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+            override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                if (current.get() !== local) return
+                runCatching {
+                    val msg = JSONObject(message.data ?: return)
+                    if (msg.optString("type") != "workspace") return
+                    val id = msg.getString("requestId")
+                    if (id.length !in 1..64 || '\n' in id) return
+                    workspace(msg) { result ->
+                        if (current.get() === local && sender.url == MAP_HOST_ASSET_URL) {
+                            local.postMessage(WebMessage("$id\n$result"))
+                        }
+                    }
+                }.onFailure { Log.w(MAP_CANVAS_TAG, "Workspace message unavailable") }
+            }
+        }, Handler(receiver.looper))
+        sender.postWebMessage(
+            WebMessage("starmap.workspace.v1", arrayOf(ports[1])),
+            Uri.parse("https://$MAP_HOST_VIRTUAL_HOST"),
+        )
+    }
+}
+
 private class StarMapAndroidJsBridge(
     private val mainHandler: Handler,
     private val onMessageOnMainThread: (String) -> Unit,
@@ -103,6 +151,7 @@ fun MapCanvasScreen(
     onHostReady: (MapViewportState) -> Unit,
     onAppMessage: (JSONObject) -> Unit,
     onRequest: (JSONObject, (String) -> Unit) -> Unit,
+    onWorkspace: (JSONObject, (String) -> Unit) -> Unit,
     onPageClosed: () -> Unit,
     onChooseMedia: (android.webkit.ValueCallback<Array<android.net.Uri>>) -> Unit,
     onPhotoScriptConsumed: () -> Unit = {},
@@ -147,6 +196,7 @@ fun MapCanvasScreen(
     ) {
         if (webViewErrorMessage == null) {
             key(webViewRetryNonce) {
+                val channel = remember { StorageChannel() }
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { context ->
@@ -195,6 +245,7 @@ fun MapCanvasScreen(
                             webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                                     grant.set(null)
+                                    channel.reset()
                                     if (webViewRef === view) latestOnPageClosed()
                                 }
 
@@ -268,6 +319,7 @@ fun MapCanvasScreen(
                                         MAP_CANVAS_TAG,
                                         "WebView render process gone (didCrash=${detail?.didCrash()})",
                                     )
+                                    channel.reset()
                                     hostReady = false
                                     if (webViewRef === view) webViewRef = null
                                     webViewErrorMessage = "地图渲染进程意外中断，点击下方按钮即可重新加载"
@@ -283,13 +335,21 @@ fun MapCanvasScreen(
                                             hostReady = true
                                             val vp = parseViewport(msg.optJSONObject("viewport"))
                                             latestOnHostReady(vp)
+                                            if (webViewRef === this) {
+                                                // The original bridge also serves older clients and the first page.
+                                                runCatching { channel.connect(this, onWorkspace) }
+                                                    .onFailure { channel.reset() }
+                                            }
                                         } else if (msg.optString("type") in listOf("workspace", "document")) {
                                             val sender = this
-                                            val id = JSONObject.quote(msg.getString("requestId"))
+                                            val id = msg.getString("requestId")
                                             if (webViewRef === sender && sender.url == MAP_HOST_ASSET_URL) latestOnRequest(msg) { result ->
                                                 if (webViewRef === sender && sender.url == MAP_HOST_ASSET_URL) {
-                                                    val data = JSONObject.quote(result)
-                                                    sender.evaluateJavascript("window.StarMapApp?.receiveStorage($id,JSON.parse($data))", null)
+                                                    // Never quote the database into JavaScript source on the UI thread.
+                                                    sender.postWebMessage(
+                                                        WebMessage("$id\n$result"),
+                                                        Uri.parse("https://$MAP_HOST_VIRTUAL_HOST"),
+                                                    )
                                                 }
                                             }
                                         } else {
@@ -311,6 +371,7 @@ fun MapCanvasScreen(
                     // during its first recomposition. Release only the outgoing view.
                     onReset = null,
                     onRelease = { webView ->
+                        channel.release()
                         if (webViewRef === webView) {
                             latestOnPageClosed()
                             webViewRef = null

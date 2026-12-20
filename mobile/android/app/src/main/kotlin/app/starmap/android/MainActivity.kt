@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
@@ -47,6 +49,11 @@ class MainActivity : ComponentActivity() {
     private var activeLayerId: String = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID
     private var mediaCallback: android.webkit.ValueCallback<Array<Uri>>? = null
     private val disk = java.util.concurrent.Executors.newSingleThreadExecutor()
+    // A committed edit should not wait behind the next layout traversal.
+    // The WebView API still runs on the main looper.
+    private val replies = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        Handler.createAsync(Looper.getMainLooper())
+    } else Handler(Looper.getMainLooper())
     private val documentExport = DocumentExport(this, disk)
     private var nextScriptNonce: Long = 0L
 
@@ -92,6 +99,7 @@ class MainActivity : ComponentActivity() {
                         if (msg.optString("type") == "document") documentExport.handle(msg, reply)
                         else persistWorkspace(msg, reply)
                     },
+                    onWorkspace = ::persistWorkspace,
                     onPageClosed = documentExport::reset,
                     onPhotoScriptConsumed = {
                         mapUiState = mapUiState.copy(pendingPhotoScript = null)
@@ -276,13 +284,15 @@ class MainActivity : ComponentActivity() {
             val live = bridge
             val result = runCatching {
                 check(handle != null && live != null)
+                val page = msg.optJSONObject("page")
                 val command = JSONObject()
-                    .put("op", "workspace")
+                    .put("op", if (page == null) "workspace" else "workspace_page")
                     .put("scope", msg.getString("scope"))
-                    .put("change", msg.optJSONObject("change"))
+                if (page != null) command.put("page", page)
+                else command.put("change", msg.optJSONObject("change"))
                 live.invokeRaw(handle, command.toString())
             }.getOrElse { """{"ok":false}""" }
-            runOnUiThread {
+            replies.post {
                 if (!isDestroyed) reply(result)
             }
         }

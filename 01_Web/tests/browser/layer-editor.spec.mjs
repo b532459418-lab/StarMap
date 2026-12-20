@@ -131,6 +131,32 @@ test('large layer keeps the map rail and table bounded while scrolling and filte
   await expect(page.locator('.cell-input')).toHaveValue('Draft')
   await page.locator('.cell-input').press('Escape')
   await expect(rows).toContainText('Item 5000')
+
+  // Returning to the cached first screen must not revive selection, old
+  // cell contents or an editor detached while the filter was active.
+  const search=page.locator('#search-input')
+  const first=rows.first()
+  const back=async()=>{
+    await search.fill('d5000')
+    await expect(rows).toHaveCount(1)
+    await search.clear()
+    await expect(first).toHaveAttribute('data-entry-id','item0')
+  }
+  await search.clear()
+  await first.locator('.select-row').check()
+  await back()
+  await expect(first.locator('.select-row')).not.toBeChecked()
+  await first.locator('[data-edit=f_title]').click()
+  await page.locator('.cell-input').fill('Changed')
+  await page.locator('.cell-input').press('Enter')
+  await settled(page)
+  await back()
+  await expect(first.locator('[data-edit=f_title]')).toContainText('Changed')
+  await page.locator('#btn-table-undo').click()
+  await settled(page)
+  await back()
+  await expect(first.locator('[data-edit=f_title]')).toContainText('Item 0')
+  await expect(page.locator('.cell-input')).toHaveCount(0)
 })
 
 test('observations reference a species by ID and field preferences survive a reload',async({page})=>{

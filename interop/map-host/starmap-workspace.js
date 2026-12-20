@@ -6,9 +6,10 @@
 
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const copy = x => JSON.parse(JSON.stringify(x));
+  const reservedIds=new Set(['prototype',...Object.getOwnPropertyNames(Object.prototype)]);
   function id(value) {
     if (typeof value !== 'string' || !value.trim() || value !== value.trim() ||
-        value === 'prototype' || value in Object.prototype) throw Error('无效标识符');
+        reservedIds.has(value)) throw Error('无效标识符');
     return value;
   }
   const keys = { layers: 'layerId', entries: 'entryId' };
@@ -109,40 +110,65 @@
   const fold=value=>String(value).normalize('NFKC').toLowerCase();
   // One layer per index. Only declared, searchable columns contribute text.
   // Missing values, zero and false have distinct display and query semantics.
+  const blockSize=128;
   class LayerIndex {
     constructor(def,rows,describe,label=valueLabel) {
       this.label=label;
       this.rows=rows;
       this.byId=new Map();
+      this.recent=[];
       this.columns=fields(def).filter(f=>f.searchable!==false && !f.hidden);
       this.describe=describe;
       this.counts={visited:0,wishlist:0,unplaced:0};
       // Keep search strings in display order. Lookups by ID are for edits;
       // a keystroke should not perform 100,000 Map lookups.
-      this.ordered=rows.map(row=>{
-        const item=this.describeItem(row);
+      this.ordered=[];
+      this.appendRange(0);
+      this.packSearchBlocks();
+    }
+    // During a cold read the next page is already in flight. Only use
+    // this on the unpublished index, before its first query or edit.
+    appendRange(start) {
+      for (let i=start;i<this.rows.length;i++) {
+        const row=this.rows[i], item=this.describeItem(row);
         this.byId.set(row.entryId,item);
         this.counts[item.state]++;
-        return item;
-      });
+        this.ordered.push(item);
+      }
+    }
+    // Skip entire groups using a native substring scan. Still check matching
+    // rows individually: adjacent values can never make a cross-row match.
+    packSearchBlocks() {
+      this.blocks=[];
+      if (this.ordered.length<4096) {
+        for (const item of this.ordered) item.block=null;
+        return;
+      }
+      for (let start=0;start<this.ordered.length;start+=blockSize) {
+        const group=this.ordered.slice(start,start+blockSize);
+        const block={group,text:group.map(item=>item.hay).join("\0")};
+        for (const item of group) item.block=block;
+        this.blocks.push(block);
+      }
     }
     describeItem(row) {
       const {state,text}=this.describe(row);
-      const parts=[text];
+      let hay=text;
       for (const f of this.columns) {
         const value=row.values?.[f.key];
         if (value==null) continue;
-        parts.push(this.label(f,value));
-        if (typeof value==='boolean') parts.push(String(value));
+        hay+="\n"+this.label(f,value);
+        if (typeof value==='boolean') hay+="\n"+String(value);
       }
-      return {row,state,hay:fold(parts.join('\n'))};
+      return {row,state,hay:fold(hay),block:null};
     }
     update(row,remove=false) {
       const prev=this.byId.get(row.entryId);
       if (prev) this.counts[prev.state]--;
       if (remove || !prev) {
-        this.cache=null;
+        this.recent.length=0;
         this.ordered=null;
+        this.blocks=[];
       }
       if (remove) {
         this.byId.delete(row.entryId);
@@ -154,24 +180,51 @@
         this.byId.set(row.entryId,item);
         return;
       }
-      if (this.cache) {
-        const {term,filter}=this.cache;
+      // Preserve results through unrelated edits, but invalidate every search
+      // whose membership or row reference changes, including an older prefix.
+      for (let i=this.recent.length-1;i>=0;i--) {
+        const {term,filter}=this.recent[i];
         const matches=x=>(filter==='all'||x.state===filter) && x.hay.includes(term);
-        if (prev.row!==row || matches(prev)!==matches(item)) this.cache=null;
+        if (prev.row!==row || matches(prev)!==matches(item)) this.recent.splice(i,1);
       }
+      if (prev.block && item.hay!==prev.hay) prev.block.text=null;
       Object.assign(prev,item);
     }
     query(search,filter) {
       const term=fold(search.trim());
       if (!term && filter==='all') return this.rows;
-      if (this.cache?.term===term && this.cache.filter===filter) return this.cache.rows;
-      if (!this.ordered) this.ordered=this.rows.map(row=>this.byId.get(row.entryId));
-      const rows=[];
-      for (const item of this.ordered) {
-        if (filter!=='all' && item.state!==filter) continue;
-        if (!term || item.hay.includes(term)) rows.push(item.row);
+      let narrow=null;
+      for (const hit of this.recent) {
+        if (hit.filter!==filter) continue;
+        if (hit.term===term) return hit.rows;
+        if (hit.rows.length<=2048 && term.includes(hit.term) &&
+            (!narrow || hit.rows.length<narrow.length)) narrow=hit.rows;
       }
-      this.cache={term,filter,rows};
+      if (!this.ordered) {
+        this.ordered=this.rows.map(row=>this.byId.get(row.entryId));
+        this.packSearchBlocks();
+      }
+      const rows=[];
+      const collect=items=>{
+        for (const item of items) {
+          if (filter!=='all' && item.state!==filter) continue;
+          if (!term || item.hay.includes(term)) rows.push(item.row);
+        }
+      };
+      if (narrow) {
+        for (const row of narrow) {
+          if (this.byId.get(row.entryId).hay.includes(term)) rows.push(row);
+        }
+      } else if (term && this.blocks.length) {
+        for (const block of this.blocks) {
+          if (block.text===null) block.text=block.group.map(item=>item.hay).join("\0");
+          if (block.text.includes(term)) collect(block.group);
+        }
+      } else collect(this.ordered);
+      // Keep one wide result and a few short prefixes (typing/backspace).
+      if (rows.length>2048) this.recent=this.recent.filter(hit=>hit.rows.length<=2048);
+      this.recent.unshift({term,filter,rows});
+      if (this.recent.length>8) this.recent.pop();
       return rows;
     }
   }
@@ -206,7 +259,7 @@
 
   function display(e) {
     const v = e.values, p = v.f_point;
-    return {...e, title:v.f_title ?? '', material:v.f_material ?? '', year:v.f_year ?? null,
+    return {entryId:e.entryId,layerId:e.layerId,entityId:e.entityId,revision:e.revision,values:v, title:v.f_title ?? '', material:v.f_material ?? '', year:v.f_year ?? null,
       status:v.f_status || 'visited', note:v.f_note ?? '', city:v.f_city ?? '', artKey:v.f_art_key ?? null,
       lat:p?.lat ?? null, lon:p?.lon ?? null, precision:p?.precision || 'exact'};
   }
@@ -288,21 +341,51 @@
       this.rows = {layers:new Map(),entries:new Map()};
       this.revision = 0;
     }
-    async storage(change) {
-      return this.native ? this.native(this.scope, change) : browser(await this.db, change);
+    async storage(change, page) {
+      return this.native ? this.native(this.scope, change, page) : browser(await this.db, change);
     }
     run(fn) {
       const next = this.tail.then(()=>fn());
       this.tail = next.catch(()=>{});
       return next;
     }
-    async open(snapshot=true) {
-      const data = await this.storage();
-      this.version = data.version;
-      this.revision = data.state.revision || 0;
-      this.dirty = data.state.dirty || this.dirty;
-      for (const row of data.layers) this.rows.layers.set(id(row.layerId), layer(row));
-      for (const row of data.entries) this.rows.entries.set(id(row.entryId), entry(row));
+    async open(snapshot=true,preparePage=null) {
+      // Work off to the side until the last cursor arrives. A revision change,
+      // truncated reply or duplicate ID must never expose a partial library.
+      let page=await this.storage(undefined, {});
+      const {version,state}=page, layers=new Map(), entries=new Map();
+      for (const row of page.layers) layers.set(id(row.layerId),layer(row));
+      if (Array.isArray(page.entries)) {
+        // IndexedDB and older hosts still provide the original snapshot.
+        for (const row of page.entries) entries.set(id(row.entryId),entry(row));
+      } else {
+        for (;;) {
+          if (page.version!==version || !Array.isArray(page.records)) throw Error("资料库版本已变化，请重新打开");
+          if (page.next!==null && (!page.next || page.records.at(-1)?.[0]!==page.next)) {
+            throw Error("记录分页位置不正确");
+          }
+          // Let the native disk thread prepare one more page while JS indexes
+          // this one. Nothing becomes visible until the entire read succeeds.
+          const following=page.next===null ? null : this.storage(undefined,{version,after:page.next});
+          following?.catch(()=>{}); // This page may fail validation before the await.
+          const batch=preparePage ? [] : null;
+          for (const [entryId,layerId,entityId,revision,values] of page.records) {
+            if (!layers.has(layerId) || entries.has(entryId) || !values ||
+                typeof values!=="object" || Array.isArray(values)) throw Error("记录分页数据不完整");
+            id(entryId);
+            const record={entryId,layerId,entityId,revision,values};
+            entries.set(entryId,record);
+            if (batch) batch.push(record);
+          }
+          if (preparePage) preparePage(batch,layers,entries.size);
+          if (!following) break;
+          page=await following;
+        }
+      }
+      this.version=version;
+      this.revision=state.revision || 0;
+      this.dirty=state.dirty || {layers:{},entries:{}};
+      this.rows={layers,entries};
       if (snapshot) return this.snapshot();
     }
     snapshot() {

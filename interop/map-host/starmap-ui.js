@@ -587,9 +587,18 @@
     return Boolean(entryId && localFavs[entryId]);
   }
 
-  function getActiveRecords() {
-    return appState.recordsByLayer[appState.activeLayerId] || [];
+  // Delay presentation objects for unopened layers. Only this layer pays
+  // for display defaults and labels. The durable map stays canonical.
+  let unopened = new Map();
+  function recordsFor(layerId) {
+    const raw=unopened.get(layerId);
+    if (raw) {
+      appState.recordsByLayer[layerId]=raw.map(model.display);
+      unopened.delete(layerId);
+    }
+    return appState.recordsByLayer[layerId] || [];
   }
+  function getActiveRecords() { return recordsFor(appState.activeLayerId); }
 
   function getActiveLayer() {
     for (var i = 0; i < appState.layers.length; i++) {
@@ -598,14 +607,28 @@
     return appState.layers[0] || { layerId: appState.activeLayerId, displayName: "我的星图", color: "#38bdf8" };
   }
 
-  let index = null;
+  let index = null, preparedIndex = null;
   const selectedRows = new Set();
   let pendingBatch = null;
   const el = id => document.getElementById(id);
+  // Labels and coordinate components repeat frequently within a layer. Keep
+  // these small even on an import containing a unique location for every row.
+  const storiesByTitle=new Map(Object.entries(STORY_ENRICHMENT));
+  const coordinates=new Map();
+  function coordinateText(n) {
+    let text=coordinates.get(n);
+    if (text===undefined) {
+      text=n.toFixed(2);
+      if (coordinates.size===2048) coordinates.clear();
+      coordinates.set(n,text);
+    }
+    return text;
+  }
   function describeRecord(row) {
-    const status = statusMeta(row);
-    return {state:status.key, text:[row.title, row.material, formatTagLabel(row.material),
-      row.status, status.label, getRecordCity(row), getRawRecordNote(row), row.year].join("\n")};
+    const status=statusMeta(row);
+    const tag=formatTagLabel(row.material);
+    return {state:status.key, text:row.title+"\n"+row.material+"\n"+tag+"\n"+
+      row.status+"\n"+status.label+"\n"+getRecordCity(row)+"\n"+getRawRecordNote(row)+"\n"+(row.year ?? "")};
   }
 
   function displayedValue(field,value) {
@@ -616,7 +639,10 @@
   function layerIndex() {
     const rows = getActiveRecords();
     if (!index || index.rows !== rows) {
-      index = new model.LayerIndex(getActiveLayer(),rows,describeRecord,displayedValue);
+      if (preparedIndex?.rows===rows) {
+        index=preparedIndex;
+        preparedIndex=null;
+      } else index = new model.LayerIndex(getActiveLayer(),rows,describeRecord,displayedValue);
     }
     return index;
   }
@@ -667,20 +693,22 @@
   function getRecordCity(record) {
     if (!record) return "";
     if (record.city) return record.city;
-    if (STORY_ENRICHMENT[record.title] && STORY_ENRICHMENT[record.title].city) {
-      return STORY_ENRICHMENT[record.title].city;
-    }
+    const city=storiesByTitle.get(record.title)?.city;
+    if (city) return city;
     if (isPlaced(record)) {
-      return record.lat.toFixed(2) + "°N, " + record.lon.toFixed(2) + "°E";
+      return coordinateText(record.lat) + "°N, " + coordinateText(record.lon) + "°E";
     }
     return "尚未定位";
   }
 
 
 
+  let storagePort=null;
   function postToHost(payload) {
     try {
-      if (window.chrome && window.chrome.webview) {
+      if (payload.type==="workspace" && storagePort) {
+        storagePort.postMessage(JSON.stringify(payload));
+      } else if (window.chrome && window.chrome.webview) {
         window.chrome.webview.postMessage(payload);
       } else if (window.StarMapAndroidBridge && typeof window.StarMapAndroidBridge.postMessage === "function") {
         window.StarMapAndroidBridge.postMessage(JSON.stringify(payload));
@@ -1383,10 +1411,15 @@
       map.easeTo({ center: [placed[0].lon, placed[0].lat], zoom: 5.5, padding: getCameraPadding(), duration: animate ? 900 : 0 });
       return;
     }
-    var lons = placed.map(function (r) { return r.lon; }).sort(function (a, b) { return a - b; });
-    var lats = placed.map(function (r) { return r.lat; }).sort(function (a, b) { return a - b; });
-    var lonSpan = lons[lons.length - 1] - lons[0];
-    if (lonSpan > 90) {
+    let west=Infinity, east=-Infinity, south=Infinity, north=-Infinity;
+    for (const rec of placed) {
+      west=Math.min(west,rec.lon); east=Math.max(east,rec.lon);
+      south=Math.min(south,rec.lat); north=Math.max(north,rec.lat);
+    }
+    if (east-west > 90) {
+      // Only a worldwide layer uses the median to choose the camera center.
+      const lons=placed.map(r=>r.lon).sort((a,b)=>a-b);
+      const lats=placed.map(r=>r.lat).sort((a,b)=>a-b);
       var midIdx = Math.floor(lons.length / 2);
       var focusLon = lons[midIdx] - (isMobileViewport() ? 4 : 8);
       var focusLat = Math.max(18, Math.min(44, lats[midIdx]));
@@ -1398,7 +1431,7 @@
         duration: animate ? 950 : 0
       });
     } else {
-      map.fitBounds([[lons[0], lats[0]], [lons[lons.length - 1], lats[lats.length - 1]]], {
+      map.fitBounds([[west, south], [east, north]], {
         padding: getCameraPadding(),
         maxZoom: 10.5,
         duration: animate ? 900 : 0
@@ -1636,7 +1669,7 @@
       .map(f=>fieldLabel(f)+" · "+displayedValue(f,rec.values[f.key]));
     if (layer.reverseLink) {
       const {sourceLayerId,fieldKey}=layer.reverseLink;
-      const observations=appState.recordsByLayer[sourceLayerId] || [];
+      const observations=recordsFor(sourceLayerId);
       let count=0, placed=0;
       for (const row of observations) if (row.values?.[fieldKey]===rec.entryId) {
         count++;
@@ -1976,12 +2009,18 @@
       : rows.some(row=>row.status!=="visited"));
     el("btn-table-undo").disabled=failed || undoIndex()<0;
   }
+  // Restoring the first screen after clearing a search is common on mobile.
+  // Only retain unselected rows with no image/relationship dependencies.
+  const firstScreenRows=new Map();
   function renderTable() {
     const table=el("pro-table-body").closest("table");
     const rows=getFilteredRecords(), cols=tableColumns();
+    const box=el("table-scroll");
+    const range=model.windowRange(rows.length,box.scrollTop,box.clientHeight,60);
     table.setAttribute("aria-rowcount",rows.length+1);
     const schema=getActiveLayer(), revision=schema.definitionRevision;
     if (table.schema!==schema || table.revision!==revision || table.titleWidth!==cols[0].size) {
+      firstScreenRows.clear();
       table.schema=schema;
       table.revision=revision;
       table.titleWidth=cols[0].size;
@@ -1994,7 +2033,7 @@
         '<th scope="col" style="width:106px">地图</th>';
     }
     updateSelection();
-    paintTableWindow();
+    paintTableWindow(false,range);
   }
 
   function cellContent(col,rec) {
@@ -2017,10 +2056,10 @@
     return '<div class="row-heading">'+thumb+button+'</div>';
   }
 
-  function paintTableWindow(scrollOnly=false) {
+  function paintTableWindow(scrollOnly=false,range=null) {
     if (appState.view!=="table") return;
     const box=el("table-scroll"), body=el("pro-table-body"), rows=getFilteredRecords();
-    const win=model.windowRange(rows.length,box.scrollTop,box.clientHeight,60);
+    const win=range || model.windowRange(rows.length,box.scrollTop,box.clientHeight,60);
     const span=win.start+":"+win.end;
     if (scrollOnly && body.dataset.span===span) return;
     if (scrollOnly && body.querySelector(".cell-input")) {
@@ -2038,9 +2077,14 @@
     }
     const reuse=new Map();
     if (scrollOnly) for (const tr of body.querySelectorAll("tr[data-entry-id]")) reuse.set(tr.dataset.entryId,tr);
+    const keepFirst=win.start===0 && !isFiltered() && !selectedRows.size &&
+      isMobileViewport() && cols.length<=16 && !cols.some(col=>col.field?.type==="relation");
     const visible=rows.slice(win.start,win.end).map((rec,i)=>{
       const retained=reuse.get(rec.entryId);
       if (retained) return retained;
+      const cached=keepFirst && firstScreenRows.get(rec);
+      if (cached && cached.getAttribute("aria-rowindex")===String(i+2) &&
+          cached.getAttribute("aria-selected")==="false" && !cached.querySelector(".cell-input")) return cached;
       const tr=document.createElement("tr"), selected=selectedRows.has(rec.entryId);
       tr.dataset.entryId=rec.entryId;
       tr.setAttribute("aria-rowindex",win.start+i+2);
@@ -2049,6 +2093,10 @@
         cols.map(col=>'<td>'+cellContent(col,rec)+'</td>').join("")+
         '<td><button type="button" class="mini-action-btn" data-table-locate="'+escapeHtml(rec.entryId)+'">'+
         (isPlaced(rec) ? "飞向坐标" : "去点图")+'</button></td>';
+      if (keepFirst && i<32) {
+        if (firstScreenRows.size>=32) firstScreenRows.delete(firstScreenRows.keys().next().value);
+        firstScreenRows.set(rec,tr);
+      }
       return tr;
     });
     body.replaceChildren(...visible);
@@ -2059,6 +2107,7 @@
   const editableKinds=new Set(["text","integer","number","select","boolean","date","url","relation"]);
   function startCellEdit(button,rec) {
     if (failed) return;
+    firstScreenRows.delete(rec);
     const key=button.dataset.edit;
     const field=custom().find(f=>f.key===key);
     const input=field ? fieldInput(field,rec.values?.[key]) : document.createElement("input");
@@ -2108,7 +2157,10 @@
       if (ev.isComposing) return;
       if (ev.key==="Enter" || ev.key==="Escape") {
         ev.preventDefault(); ev.stopPropagation(); finish(ev.key==="Escape");
-        td.querySelector("button")?.focus({preventScroll:true});
+        // Allow the queued SQLite request to leave before focus forces layout.
+        queueMicrotask(()=>{
+          if (td.isConnected && !td.querySelector(".cell-input")) td.querySelector("button")?.focus({preventScroll:true});
+        });
       }
     };
     input.onblur=()=>finish(false);
@@ -2826,8 +2878,33 @@
   const model = window.StarMapWorkspace;
   const calls = new Map();
   let workspace, ready, failed = false, lastPhoto = null;
-  function nativeStorage(scope, change) {
-    return nativeRequest({type:"workspace",scope,change});
+  function nativeStorage(scope, change, page) {
+    return nativeRequest({type:"workspace",scope,change,page});
+  }
+
+  // Only consume replies to a request that this document still owns.
+  function receiveMessage(data) {
+    if (typeof data!=="string") return;
+    const cut=data.indexOf("\n");
+    if (cut<1 || cut>64) return;
+    const token=data.slice(0,cut);
+    if (!calls.has(token)) return;
+    let result;
+    try { result=JSON.parse(data.slice(cut+1)); }
+    catch (_) { result={ok:false}; }
+    receiveStorage(token,result);
+  }
+  if (window.chrome?.webview?.addEventListener) {
+    window.chrome.webview.addEventListener("message",event=>receiveMessage(event.data));
+  } else if (window.StarMapAndroidBridge) {
+    window.addEventListener("message",event=>{
+      if (!event.isTrusted || event.source!==null) return;
+      if (event.data==="starmap.workspace.v1" && event.ports.length===1) {
+        storagePort?.close();
+        storagePort=event.ports[0];
+        storagePort.onmessage=event=>receiveMessage(event.data);
+      } else receiveMessage(event.data);
+    });
   }
   let exporting = false;
   async function exportDocument(file, check) {
@@ -2848,7 +2925,7 @@
       calls.set(requestId, result=>{
         clearTimeout(timer);
         if (result.ok) resolve(result.data);
-        else reject(Error("本机写入未确认，请检查空间或重新打开"));
+        else reject(Error(payload.page ? "资料库读取中断或版本已变化，请重新打开" : "本机写入未确认，请检查空间或重新打开"));
       });
       postToHost({...payload,requestId});
     });
@@ -2867,16 +2944,33 @@
     if (appState.view==="table" && el("select-results")) updateSelection();
     showToast("未保存 · "+err.message);
   }
-  function applyWorkspace() {
+  function groupEntries(buckets,entries) {
+    let lastLayer,bucket;
+    for (const entry of entries) {
+      if (lastLayer!==entry.layerId) {
+        lastLayer=entry.layerId;
+        bucket=buckets.get(lastLayer);
+        if (!bucket) buckets.set(lastLayer,bucket=[]);
+      }
+      bucket.push(entry);
+    }
+  }
+
+  function applyWorkspace(prepared) {
+    firstScreenRows.clear();
     clearSelection();
     pinData=null;
     index=null;
     appState.layers=Array.from(workspace.rows.layers.values(),cloneDeep);
     appState.recordsByLayer = Object.create(null);
     for (const layer of appState.layers) appState.recordsByLayer[layer.layerId]=[];
-    // Values are immutable until a cell changes. Avoid a second full serialized copy.
-    for (const entry of workspace.rows.entries.values()) {
-      appState.recordsByLayer[entry.layerId].push(model.display(entry));
+    unopened=prepared?.buckets || new Map();
+    if (!prepared?.buckets) groupEntries(unopened,workspace.rows.entries.values());
+    preparedIndex=prepared?.index || null;
+    if (preparedIndex) {
+      preparedIndex.packSearchBlocks();
+      appState.recordsByLayer[prepared.layerId]=preparedIndex.rows;
+      unopened.delete(prepared.layerId);
     }
     if (!appState.recordsByLayer[appState.activeLayerId]) {
       appState.activeLayerId=appState.layers[0]?.layerId || "";
@@ -2914,7 +3008,42 @@
     const local = scope === "local";
     STORAGE_FAVS_KEY += local ? "" : ":" + scope;
     localFavs = loadJsonStorage(STORAGE_FAVS_KEY, {});
-    await workspace.open(false);
+    performance.mark("workspace-open");
+    let prepared, lastUpdate=performance.now();
+    const progress=el("workspace-progress");
+    const timer=setTimeout(()=>{ progress.hidden=false; },350);
+    try {
+      await workspace.open(false,(batch,layers,total)=>{
+        if (performance.now()-lastUpdate>=250) {
+          progress.textContent="正在读取本机资料库 · "+total.toLocaleString()+" 条";
+          lastUpdate=performance.now();
+        }
+        prepared ||= {buckets:new Map()};
+        groupEntries(prepared.buckets,batch);
+        // Only warm one large layer. Relations must wait for their targets,
+        // and other layers remain plain records until first opened.
+        if (!prepared.index) {
+          for (const [id,entries] of prepared.buckets) {
+            if (entries.length<16384) continue;
+            const def=layers.get(id);
+            if (def.fields.some(field=>field.type==="relation")) continue;
+            prepared.layerId=id;
+            prepared.index=new model.LayerIndex(def,[],describeRecord,displayedValue);
+            break;
+          }
+        }
+        if (prepared.index) {
+          const source=prepared.buckets.get(prepared.layerId);
+          const rows=prepared.index.rows, start=rows.length;
+          for (let i=start;i<source.length;i++) rows.push(model.display(source[i]));
+          prepared.index.appendRange(start);
+        }
+      });
+    } finally {
+      clearTimeout(timer);
+      progress.hidden=true;
+    }
+    performance.mark("workspace-loaded");
     if (!workspace.rows.layers.size) {
       if (local && !isNativeHost) {
         const notes = loadJsonStorage(STORAGE_NOTES_KEY,{});
@@ -2935,15 +3064,20 @@
     appState.nativeHydrated = isNativeHost;
     appState.runtimeLabel = isNativeHost ? "SQLite · 离线可用" : "本地资料库";
     appState.runtimeTooltip = local ? "仅本机" : "独立账号资料库";
-    applyWorkspace();
+    applyWorkspace(prepared);
     await loadPhotos();
     document.body.inert = false;
+    performance.mark("workspace-ready");
     return workspace;
   }
   function persist(layers,entries,message) {
     clearSelection();
     pinData=null;
-    if (layers.length) index=null;
+    if (layers.length) {
+      index=null;
+      firstScreenRows.clear();
+    } else for (const row of entries) firstScreenRows.delete(row);
+    if (preparedIndex && (layers.length || entries.some(r=>r.layerId===preparedIndex.rows[0]?.layerId))) preparedIndex=null;
     if (index && index.rows===getActiveRecords()) {
       for (const row of entries) if (row.layerId===appState.activeLayerId) index.update(row,row.deleted);
     }
@@ -2997,7 +3131,7 @@
     input.dataset.fieldKey=f.key;
     input.dataset.initial=val || "";
     input.required=!!f.required;
-    const rows=appState.recordsByLayer[f.targetLayerId] || [];
+    const rows=recordsFor(f.targetLayerId);
     let page=0, chosen=val || "";
     function paint() {
       const start=page*80;
@@ -3179,8 +3313,15 @@
     bindTable();
     el("search-input").addEventListener("input",ev=>{
       appState.search=ev.target.value;
-      resetScope();
-      renderAll();
+      if (appState.view==="table") {
+        clearSelection();
+        el("table-scroll").scrollTop=0;
+        el("place-list").scrollTop=0;
+        renderTable();
+      } else {
+        resetScope();
+        renderAll();
+      }
     });
 
     document.getElementById("btn-toggle-rail").addEventListener("click", function () {

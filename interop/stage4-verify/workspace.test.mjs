@@ -236,3 +236,91 @@ test('a filtered batch stays scoped across two workspaces and a concurrent edit'
   assert.equal(out.conflicts[0].local.values.f_status,'wishlist')
   assert.equal(out.conflicts[0].remote.values.f_status,'visited')
 })
+
+test('paged native workspace installs only complete snapshots, preserving old data on a broken read',async()=>{
+  const first={version:8,state:{revision:7},layers:[layer],records:[['a','birds',null,1,{count:0}]],next:'a'}
+  const second={version:8,records:[['b','birds','bird',3,{seen:false,note:'两行\n文字'}]],next:null}
+  let response=second
+  const session=new Workspace('profile',async(scope,change,cursor)=>{
+    assert.equal(scope,'profile')
+    assert.equal(change,undefined)
+    if(!cursor.after)return first
+    assert.deepEqual(cursor,{version:8,after:'a'})
+    return response
+  })
+  await session.open(false)
+  assert.equal(session.rows.entries.size,2)
+  assert.equal(session.rows.entries.get('b').values.seen,false)
+  assert.equal(session.rows.entries.get('b').entityId,'bird')
+  assert.equal(session.revision,7)
+  const saved=session.rows
+  for(const invalid of [{version:9},{next:'x'},{records:first.records},{records:[] ,next:'a'},
+      {records:[['c','absent',null,2,{}]]},{next:undefined}]){
+    response={...second,...invalid}
+    await assert.rejects(session.open(false))
+    assert.equal(session.rows,saved)
+    assert.equal(session.version,8)
+  }
+})
+
+test('large search blocks stay accurate after edits, deletion, insertion and field filters',()=>{
+  const def=instantiate({layerId:'l'},'architecture')
+  const rows=Array.from({length:10000},(_,i)=>({entryId:'r'+i,values:{designer:i===9051?'Ginkgo':'House'}}))
+  const describe=r=>({state:r.entryId==='r9051'?'unplaced':'visited',text:''})
+  const idx=new LayerIndex(def,rows,describe)
+  const item=rows[9051]
+  assert.deepEqual(idx.query('ＧＩＮＫＧＯ','all'),[item])
+  assert.deepEqual(idx.query('ginkgo','visited'),[])
+  item.values.designer='North'
+  idx.update(item)
+  assert.deepEqual(idx.query('ginkgo','all'),[])
+  assert.deepEqual(idx.query('NORTH','unplaced'),[item])
+  rows.splice(9051,1);idx.update(item,true)
+  assert.deepEqual(idx.query('north','all'),[])
+  rows.unshift(item);idx.update(item)
+  assert.deepEqual(idx.query('north','all'),[item])
+  assert.equal(idx.query('house','all').length,9999)
+})
+
+test('prefix reuse rechecks membership, status and references after edit',()=>{
+  const def=instantiate({layerId:'l'},'architecture')
+  const rows=['北','北岸','南岸'].map((designer,i)=>({
+    entryId:'r'+i,values:{designer},state:'visited'
+  }))
+  const idx=new LayerIndex(def,rows,r=>({state:r.state,text:''}))
+  const ids=(s,filter='all')=>idx.query(s,filter).map(row=>row.entryId)
+  assert.deepEqual(ids('北'),['r0','r1'])
+  assert.deepEqual(ids('北岸'),['r1'])
+  assert.deepEqual(ids('北岸','unplaced'),[])
+  assert.deepEqual(ids('北岸公园'),[])
+  rows[0].values.designer='北岸公园'
+  rows[0].state='unplaced'
+  idx.update(rows[0])
+  assert.deepEqual(ids('北岸公园'),['r0'])
+  assert.deepEqual(ids('北岸','unplaced'),['r0'])
+  assert.deepEqual(ids('北岸'),['r0','r1'])
+  rows[1]={...rows[1],values:{designer:'南岸'}}
+  idx.update(rows[1])
+  assert.deepEqual(ids('北'),['r0'])
+  assert.deepEqual(ids('岸'),['r0','r1','r2'])
+  assert.deepEqual(ids('北岸','visited'),[])
+})
+
+test('warming an unpublished layer in several pages matches a fresh index',()=>{
+  const def=instantiate({layerId:'l'},'architecture')
+  const describe=r=>({state:r.state,text:r.entryId})
+  const rows=[]
+  const warm=new LayerIndex(def,rows,describe)
+  for(const size of [4096,1,932,2500]) {
+    const start=rows.length
+    for(let i=0;i<size;i++) rows.push({entryId:'item-'+rows.length,state:i%2?'visited':'unplaced',
+      values:{designer:'设计师 '+i}})
+    warm.appendRange(start)
+  }
+  warm.packSearchBlocks()
+  const cold=new LayerIndex(def,rows,describe)
+  assert.deepEqual(warm.counts,cold.counts)
+  for(const [q,f] of [['设计师 ９３','all'],['item-4096','unplaced'],['设计师 0','visited'],['item-7528','all']]){
+    assert.deepEqual(warm.query(q,f),cold.query(q,f))
+  }
+})

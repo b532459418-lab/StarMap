@@ -1761,7 +1761,8 @@ textarea:focus-visible,
 .table-tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .table-tools .field-select { width:auto; min-width:100px; }
 .table-tools :disabled { opacity:.52; cursor:default; }
-#table-scroll { min-height:150px; overflow:auto; overscroll-behavior:contain; overflow-anchor:none; }
+/* Keep the viewport stable when a filter switches between one and 100k rows. */
+#table-scroll { flex:1 1 0; min-height:150px; contain:strict; overflow:auto; overscroll-behavior:contain; overflow-anchor:none; }
 #table-scroll:focus-visible { outline:2px solid var(--accent); }
 .pro-table { table-layout:fixed; border-collapse:separate; border-spacing:0; }
 .pro-table th { position:sticky; top:0; z-index:1; background:var(--bg-space); height:46px; }
@@ -1816,6 +1817,7 @@ body.view-table .bottom-dock.glass { backdrop-filter:none; -webkit-backdrop-filt
 .pro-table th:nth-child(2) { z-index:2; }
 .pro-table .row-heading { height:44px; }
 @media (max-width:720px) {
+  .pro-table tbody tr { transition:none; }
   .pro-table .row-heading .place-thumb { display:none; }
   .pro-table .row-heading .cell-edit { padding:2px; }
   .pro-table tr[data-entry-id] td:nth-child(2) { padding-inline:6px; }

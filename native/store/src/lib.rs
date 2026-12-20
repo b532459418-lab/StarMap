@@ -1,4 +1,5 @@
 mod workspace;
+pub use workspace::{WorkspaceCursor, WorkspacePage};
 mod portable;
 use workspace::storage_error;
 use rusqlite::{params, Connection, OpenFlags};

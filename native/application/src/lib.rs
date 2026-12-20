@@ -7,7 +7,7 @@ use starmap_domain::{
     ResolvedPositionStatus, BRIDGE_CONTRACT_VERSION, DEFINITION_SCHEMA_VERSION,
     STORE_FORMAT_VERSION, STYLE_CATALOG_VERSION,
 };
-pub use starmap_store::{BatchImportMetrics, LegacyV4ImportReport, SqliteRuntimeAudit, V5Store};
+pub use starmap_store::{WorkspaceCursor, WorkspacePage, BatchImportMetrics, LegacyV4ImportReport, SqliteRuntimeAudit, V5Store};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
@@ -158,10 +158,21 @@ pub struct LibrarySession {
     undo_stack: Vec<UndoAction>,
     cancelled_tasks: HashSet<String>,
     store: Option<V5Store>,
+    deferred_entries: bool,
 }
 
 impl LibrarySession {
     pub fn open(req: OpenLibraryRequest) -> Result<Self, DomainError> {
+        Self::open_impl(req, false)
+    }
+
+    /// The bridge can serve the workspace directly from disk. A command that
+    /// consults the domain entry graph must call materialize_entries first.
+    pub fn open_for_bridge(req: OpenLibraryRequest) -> Result<Self, DomainError> {
+        Self::open_impl(req, true)
+    }
+
+    fn open_impl(req: OpenLibraryRequest, defer: bool) -> Result<Self, DomainError> {
         if req.host_bridge_version != BRIDGE_CONTRACT_VERSION {
             return Err(DomainError::VersionMismatch {
                 host: req.host_bridge_version,
@@ -195,8 +206,10 @@ impl LibrarySession {
             }
 
             let mut entries = BTreeMap::new();
-            for entry in store.list_all_entries()? {
-                entries.insert(entry.entry_id.clone(), entry);
+            if !defer {
+                for entry in store.list_all_entries()? {
+                    entries.insert(entry.entry_id.clone(), entry);
+                }
             }
 
             let mut bindings = BTreeMap::new();
@@ -234,6 +247,7 @@ impl LibrarySession {
                 undo_stack: Vec::new(),
                 cancelled_tasks: HashSet::new(),
                 store: Some(store),
+                deferred_entries: defer,
             });
         }
 
@@ -252,7 +266,22 @@ impl LibrarySession {
             undo_stack: Vec::new(),
             cancelled_tasks: HashSet::new(),
             store: None,
+            deferred_entries: false,
         })
+    }
+
+    pub fn materialize_entries(&mut self) -> Result<(), DomainError> {
+        if self.deferred_entries {
+            let store = self.store.as_ref().ok_or(DomainError::LibraryClosed)?;
+            self.entries = store.list_all_entries()?.into_iter()
+                .map(|e| (e.entry_id.clone(), e)).collect();
+            self.deferred_entries = false;
+        }
+        Ok(())
+    }
+
+    pub fn workspace_page(&mut self, scope: &str, page: WorkspaceCursor) -> Result<WorkspacePage, DomainError> {
+        self.store.as_mut().ok_or(DomainError::LibraryClosed)?.workspace_page(scope, page)
     }
 
     pub fn workspace(&mut self, scope: &str, change: Option<serde_json::Value>) -> Result<serde_json::Value, DomainError> {
@@ -264,6 +293,10 @@ impl LibrarySession {
                 for item in delta["layers"].as_array().unwrap() {
                     let layer: LayerDef = serde_json::from_value(item.clone()).unwrap();
                     self.layers.insert(layer.layer_id.clone(),layer);
+                }
+                if self.deferred_entries {
+                    self.undo_stack.clear();
+                    return Ok(result);
                 }
                 for item in delta["entries"].as_array().unwrap() {
                     if item["deleted"] == true {
