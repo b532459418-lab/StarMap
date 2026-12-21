@@ -1801,7 +1801,16 @@ textarea:focus-visible,
   #page-table .table-tools > * { font-size:12px; padding:7px 9px; min-width:0; height:36px; }
   #page-table .page-shell { min-height:335px; }
   #page-table .page-h1 { font-size:20px; }
-  #table-scroll { border-radius:14px; }
+  #table-scroll { border-radius:14px; will-change:transform; }
+  /* One sticky header instead of a layer per column. Keep the identity
+     column sticky only when horizontal scrolling can actually pin it. */
+  .pro-table thead { position:sticky; top:0; z-index:2; }
+  .pro-table th { position:static; }
+  #table-scroll:not(.scrolled-x) .pro-table tr[data-entry-id] td:nth-child(2) {
+    position:static; box-shadow:none; border-inline-end:1px solid var(--border);
+  }
+  #table-scroll.scrolled-x .pro-table th:nth-child(2) { position:sticky; left:0; }
+  body.view-table .toast { transition:none; }
 }
 
 /* Keep record identity in view while inspecting columns on narrow screens. */

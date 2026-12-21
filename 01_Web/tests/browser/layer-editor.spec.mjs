@@ -169,6 +169,34 @@ test('large layer keeps the map rail and table bounded while scrolling and filte
   await back()
   await expect(first.locator('[data-edit=f_title]')).toContainText('Item 0')
   await expect(page.locator('.cell-input')).toHaveCount(0)
+
+  // Returning from a search must not resurrect the rail's old scroll
+  // position. The viewport can also change while the keyboard is open.
+  await page.setViewportSize({width:390,height:844})
+  await page.locator('#table-scroll').evaluate(list => { list.scrollTop=list.scrollHeight })
+  await expect(rows.last()).toHaveAttribute('data-entry-id','item9999')
+  await search.fill('D3')
+  await expect(first).toHaveAttribute('data-entry-id','item3')
+  await expect.poll(() => page.locator('#table-scroll').evaluate(list => list.scrollTop)).toBe(0)
+  await search.fill('D3999')
+  await expect(rows).toHaveCount(1)
+  await search.clear()
+  await expect.poll(() => rows.count()).toBeGreaterThan(8)
+  const scroll=page.locator('#table-scroll')
+  await scroll.evaluate(list => { list.scrollLeft=280; list.scrollTop=360 })
+  // The label and its header must travel together, even while the virtual
+  // window is moving. Compare the actual boxes, independent of CSS classes.
+  await expect.poll(() => scroll.evaluate(list => {
+    const box=list.getBoundingClientRect()
+    const header=list.querySelector('thead th:nth-child(2)').getBoundingClientRect()
+    const label=list.querySelector('tr[data-entry-id] td:nth-child(2)').getBoundingClientRect()
+    return list.scrollLeft>100 && Math.abs(header.left-box.left)<3 &&
+      Math.abs(header.top-box.top)<3 && Math.abs(label.left-header.left)<2
+  })).toBe(true)
+  await scroll.evaluate(list => { list.scrollLeft=0; list.scrollTop=0 })
+  await expect(first).toHaveAttribute('data-entry-id','item0')
+  await page.evaluate(() => window.StarMapApp.setView('map'))
+  await expect(rail.first()).toHaveAttribute('data-entry-id','item0')
 })
 
 test('observations reference a species by ID and field preferences survive a reload',async({page})=>{

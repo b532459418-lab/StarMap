@@ -705,14 +705,37 @@
 
 
   let storagePort=null, editKey=null;
+  // The Android UI looper may be busy drawing the keyboard or a new
+  // table window. Check for an already committed edit without waiting
+  // for a frame. The normal message port remains the reliable fallback.
+  function checkEditReceipt(key,id,retry=true) {
+    if (key!==editKey || !calls.has(id)) return;
+    const start=performance.now();
+    let message;
+    try { message=window.StarMapAndroidBridge.takeEditReceipt(key,id); }
+    catch (_) { return; }
+    if (message) {
+      if (message.startsWith(id+"\n")) receiveMessage(message);
+    } else if (retry && performance.now()-start<4) {
+      // A synchronous renderer-to-Java hop can itself take a frame on
+      // a busy device. Only probe twice when the first hop was cheap.
+      setTimeout(checkEditReceipt,20,key,id,false);
+    }
+  }
+
   function postToHost(payload) {
     try {
       if (payload.type==="workspace" && storagePort) {
         const wire=JSON.stringify(payload);
         // Only bypass the inbound UI queue for small edits. An accepted
-        // enqueue is never a save confirmation. Wait for the port's reply.
+        // enqueue is never a save confirmation. Never resend an accepted edit.
         if (editKey && payload.change && wire.length<=16384 &&
-            window.StarMapAndroidBridge.enqueueEdit(editKey,wire)) return;
+            window.StarMapAndroidBridge.enqueueEdit(editKey,wire)) {
+          if (typeof window.StarMapAndroidBridge.takeEditReceipt==="function") {
+            setTimeout(checkEditReceipt,20,editKey,payload.requestId);
+          }
+          return;
+        }
         storagePort.postMessage(wire);
       } else if (window.chrome && window.chrome.webview) {
         window.chrome.webview.postMessage(payload);
@@ -1545,7 +1568,10 @@
       });
     }
     scroller.addEventListener("scroll",refresh,{passive:true});
-    new ResizeObserver(refresh).observe(scroller);
+    new ResizeObserver(([entry])=>{
+      if (entry.contentRect.height) scroller.viewportHeight=entry.contentRect.height;
+      refresh();
+    }).observe(scroller);
   }
   function recordPage(container,rows) {
     const size=48;
@@ -1576,6 +1602,10 @@
   function renderPlaceList(scrollOnly=false) {
     if (appState.view!=="map") return;
     const listEl=el("place-list"), filtered=getFilteredRecords();
+    if (resetRailOnShow) {
+      listEl.scrollTop=0;
+      resetRailOnShow=false;
+    }
     const win=model.windowRange(filtered.length,listEl.scrollTop,listEl.clientHeight,68);
     const span=win.start+":"+win.end;
     if (scrollOnly && listEl.dataset.span===span) return;
@@ -2034,14 +2064,17 @@
     const top=box.scrollTop;
     return model.windowRange(count,top,box.clientHeight,60,top===0 && isMobileViewport() ? 4 : 6);
   }
-  function renderTable() {
+  let resetRailOnShow=false;
+  function renderTable(fromSearch=false) {
     const table=el("pro-table-body").closest("table");
     const rows=getFilteredRecords(), cols=tableColumns();
     const box=el("table-scroll");
     // A short result always fits in the overscan window, even when the
     // viewport is small. No layout read is needed to render those rows.
     const range=rows.length<=4 ? {start:0,end:rows.length,top:0,bottom:0} :
-      tableRange(rows.length,box);
+      fromSearch && box.viewportHeight ?
+        model.windowRange(rows.length,0,box.viewportHeight,60,isMobileViewport() ? 4 : 6) :
+        tableRange(rows.length,box);
     table.setAttribute("aria-rowcount",rows.length+1);
     const schema=getActiveLayer(), revision=schema.definitionRevision;
     if (table.schema!==schema || table.revision!==revision || table.titleWidth!==cols[0].size) {
@@ -2144,7 +2177,17 @@
       if (win.bottom) body.lastElementChild.firstElementChild.style.height=win.bottom+"px";
       return;
     }
-    body.replaceChildren(...visible);
+    // Narrowing a prefix can leave part of the first screen unchanged.
+    // Keep those rows attached, including their native accessibility nodes.
+    let common=0;
+    if (keepFirst) {
+      while (common<visible.length && visible[common]===body.children[common]) common++;
+    }
+    if (!common) body.replaceChildren(...visible);
+    else {
+      while (body.children.length>common) body.lastElementChild.remove();
+      body.append(...visible.slice(common));
+    }
     if (win.top) body.insertAdjacentHTML("afterbegin",spacer(win.top));
     if (win.bottom) body.insertAdjacentHTML("beforeend",spacer(win.bottom));
   }
@@ -2247,7 +2290,11 @@
   }
 
   function bindTable() {
-    bindWindow(el("table-scroll"),()=>paintTableWindow(true));
+    const tableScroll=el("table-scroll");
+    tableScroll.addEventListener("scroll",()=>{
+      tableScroll.classList.toggle("scrolled-x",tableScroll.scrollLeft>0);
+    },{passive:true});
+    bindWindow(tableScroll,()=>paintTableWindow(true));
     bindWindow(el("place-list"),()=>renderPlaceList(true));
     el("table-filter").onchange=ev=>{
       appState.filter=ev.target.value;
@@ -3413,13 +3460,22 @@
     });
 
     bindTable();
+    let nextSearchNotice=0;
     el("search-input").addEventListener("input",ev=>{
       appState.search=ev.target.value;
+      // IME text commits need not dispatch a touch or key to the Activity.
+      // Keep background attachment reads paced without sending the query.
+      if (storagePort && performance.now()>=nextSearchNotice) {
+        nextSearchNotice=performance.now()+350;
+        try { storagePort.postMessage("starmap.search"); } catch (_) { /* local search is independent */ }
+      }
       if (appState.view==="table") {
         clearSelection();
         el("table-scroll").scrollTop=0;
-        el("place-list").scrollTop=0;
-        renderTable();
+        // The rail is hidden and has no scroll box. Restore its origin
+        // on return to the map, before calculating its virtual window.
+        resetRailOnShow=true;
+        renderTable(true);
       } else {
         resetScope();
         renderAll();

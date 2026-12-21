@@ -48,7 +48,6 @@ class MainActivity : ComponentActivity() {
         projection = StarMapMobileBridge.PROJECTION_GLOBE_3D,
     )
     private var sqliteVersionLabel: String = "离线"
-    private var activeLayerId: String = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID
     private var mediaCallback: android.webkit.ValueCallback<Array<Uri>>? = null
     // Receive messages directly on the serial SQLite looper. A slow
     // document provider must not sit ahead of a foreground edit.
@@ -105,9 +104,13 @@ class MainActivity : ComponentActivity() {
                     onAppMessage = { msg -> handleWebAppMessage(msg) },
                     onRequest = { msg, reply ->
                         if (msg.optString("type") == "document") documentExport.handle(msg, reply)
-                        else disk.post { persistWorkspace(msg, reply) }
+                        else disk.post {
+                        val result = persistWorkspace(msg)
+                        replies.post { if (!isDestroyed) reply(result) }
+                    }
                     },
                     workspaceHandler = disk,
+                    replyHandler = replies,
                     onWorkspace = ::persistWorkspace,
                     onPageClosed = documentExport::reset,
                     onPhotoScriptConsumed = {
@@ -156,10 +159,6 @@ class MainActivity : ComponentActivity() {
             )
 
             ensureStarterWorkspaceSeeded(nativeBridge, captureController)
-            captureController.ensureDefaultMapDocument(
-                layerId = activeLayerId,
-                includeObservationLayer = false,
-            )
         } catch (t: Throwable) {
             Log.w(TAG, "Native storage unavailable; refusing unconfirmed edits", t)
             runCatching { controller?.close() }
@@ -173,14 +172,10 @@ class MainActivity : ComponentActivity() {
         nativeBridge: StarMapMobileBridge,
         captureController: OfflineCaptureController,
     ) {
-        val persistedLayers = runCatching { captureController.listLayers() }.getOrDefault(emptyList())
-        if (persistedLayers.isNotEmpty()) {
-            activeLayerId = persistedLayers
-                .firstOrNull { it.layerId == OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID }
-                ?.layerId
-                ?: persistedLayers.first().layerId
-            return
-        }
+        // A map upsert advances the library revision even if nothing changed.
+        // Only seed a new workspace. Never replace an existing user's map,
+        // or treat a failed read as permission to create sample content.
+        if (captureController.listLayers().isNotEmpty()) return
 
         val handle = captureController.sessionHandle
         val archLayer = JSONObject().apply {
@@ -208,11 +203,11 @@ class MainActivity : ComponentActivity() {
             )
         }
         nativeBridge.createLayer(handle, archLayer)
-        activeLayerId = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID
 
         seedBuilding(nativeBridge, handle, RIVERBEND_ENTITY_ID, "河湾图书馆", "concrete", 2018, "revisit", "rec-android-riverbend", 35.6812, 139.7671)
         seedBuilding(nativeBridge, handle, TIMBER_ENTITY_ID, "木屋展亭", "timber", 2021, "visited", "rec-android-timber", 47.3769, 8.5417)
         seedBuilding(nativeBridge, handle, NORTH_WHARF_ENTITY_ID, "北岸旧仓", "brick", 1954, "queued", "rec-android-northbank", null, null)
+        captureController.ensureDefaultMapDocument()
     }
 
     private fun seedBuilding(
@@ -293,11 +288,11 @@ class MainActivity : ComponentActivity() {
 
     // Storage replies cannot share the one-shot toast slot. Each write has its
     // own completion, delivered back to the same WebView that requested it.
-    private fun persistWorkspace(msg: JSONObject, reply: (String) -> Unit) {
+    private fun persistWorkspace(msg: JSONObject): String {
         AttachmentPacing.noteInteraction()
         val handle = controller?.sessionHandle
         val live = bridge
-        val result = runCatching {
+        return runCatching {
             check(handle != null && live != null)
             val page = msg.optJSONObject("page")
             val command = JSONObject()
@@ -307,9 +302,6 @@ class MainActivity : ComponentActivity() {
             else command.put("change", msg.optJSONObject("change"))
             live.invokeRaw(handle, command.toString())
         }.getOrElse { """{"ok":false}""" }
-        replies.post {
-            if (!isDestroyed) reply(result)
-        }
     }
 
     private fun notifyWebToast(message: String) {

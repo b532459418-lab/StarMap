@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
+import app.starmap.android.work.AttachmentPacing
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.util.UUID
@@ -88,10 +89,15 @@ data class MapCanvasUiState(
 )
 
 // One channel per trusted page. Receive off the UI queue (which can be
-// occupied by keyboard and layout work) and only post replies on the UI
-// thread. No capability survives navigation or renderer replacement.
+// occupied by keyboard and layout work). Only touch the port on the UI
+// thread when sending. No capability survives navigation or renderer replacement.
 private class StorageChannel {
-    private class Session(val port: WebMessagePort, val key: String, val submit: (String) -> Boolean)
+    private class Receipt(val id: String, val wire: String)
+    private class Session(val port: WebMessagePort, val key: String, val submit: (String) -> Boolean) {
+        // At most one small, completed edit. The port still delivers every
+        // reply, including any displaced by the next write on this session.
+        val latest = AtomicReference<Receipt?>(null)
+    }
     private val current = AtomicReference<Session?>(null)
 
     fun reset() {
@@ -106,22 +112,35 @@ private class StorageChannel {
         return session.submit(wire)
     }
 
-    fun connect(sender: WebView, receiver: Handler, workspace: (JSONObject, (String) -> Unit) -> Unit) {
+    // This synchronous bridge method only inspects memory. It never queues
+    // work, reads SQLite, retries the write or waits for an in-flight edit.
+    fun takeEditReceipt(key: String, id: String): String? {
+        val session = current.get() ?: return null
+        if (key != session.key) return null
+        val receipt = session.latest.get() ?: return null
+        if (receipt.id != id || !session.latest.compareAndSet(receipt, null)) return null
+        return receipt.wire.takeIf { current.get() === session }
+    }
+
+    fun connect(sender: WebView, receiver: Handler, replies: Handler, workspace: (JSONObject) -> String) {
         if (sender.url != MAP_HOST_ASSET_URL || current.get() != null) return
         val ports = sender.createWebMessageChannel()
         val local = ports[0]
         val key = UUID.randomUUID().toString()
         fun receive(wire: String, editOnly: Boolean) {
-            if (current.get()?.port !== local) return
+            val session = current.get()?.takeIf { it.port === local } ?: return
             runCatching {
                 val msg = JSONObject(wire)
                 if (msg.optString("type") != "workspace") return
                 if (editOnly && (msg.has("page") || msg.optJSONObject("change") == null)) return
                 val id = msg.getString("requestId")
                 if (id.length !in 1..64 || '\n' in id) return
-                workspace(msg) { result ->
-                    if (current.get()?.port === local && sender.url == MAP_HOST_ASSET_URL) {
-                        local.postMessage(WebMessage("$id\n$result"))
+                val result = workspace(msg)
+                val message = "$id\n$result"
+                if (editOnly && message.length <= 4096) session.latest.set(Receipt(id, message))
+                replies.post {
+                    if (current.get() === session && sender.url == MAP_HOST_ASSET_URL) {
+                        local.postMessage(WebMessage(message))
                     }
                 }
             }.onFailure { Log.w(MAP_CANVAS_TAG, "Workspace message unavailable") }
@@ -129,7 +148,10 @@ private class StorageChannel {
         current.set(Session(local, key) { wire -> receiver.post { receive(wire, true) } })
         local.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
             override fun onMessage(port: WebMessagePort, message: WebMessage) {
-                receive(message.data ?: return, false)
+                val wire = message.data ?: return
+                if (wire == "starmap.search") {
+                    if (current.get()?.port === local) AttachmentPacing.noteInteraction()
+                } else receive(wire, false)
             }
         }, receiver)
         sender.postWebMessage(
@@ -149,6 +171,9 @@ private class StarMapAndroidJsBridge(
     fun enqueueEdit(key: String, wire: String): Boolean = channel.enqueueEdit(key, wire)
 
     @JavascriptInterface
+    fun takeEditReceipt(key: String, id: String): String? = channel.takeEditReceipt(key, id)
+
+    @JavascriptInterface
     fun postMessage(payload: String) {
         mainHandler.post {
             onMessageOnMainThread(payload)
@@ -164,7 +189,8 @@ fun MapCanvasScreen(
     onAppMessage: (JSONObject) -> Unit,
     onRequest: (JSONObject, (String) -> Unit) -> Unit,
     workspaceHandler: Handler,
-    onWorkspace: (JSONObject, (String) -> Unit) -> Unit,
+    replyHandler: Handler,
+    onWorkspace: (JSONObject) -> String,
     onPageClosed: () -> Unit,
     onChooseMedia: (android.webkit.ValueCallback<Array<android.net.Uri>>) -> Unit,
     onPhotoScriptConsumed: () -> Unit = {},
@@ -350,7 +376,7 @@ fun MapCanvasScreen(
                                             latestOnHostReady(vp)
                                             if (webViewRef === this) {
                                                 // The original bridge also serves older clients and the first page.
-                                                runCatching { channel.connect(this, workspaceHandler, onWorkspace) }
+                                                runCatching { channel.connect(this, workspaceHandler, replyHandler, onWorkspace) }
                                                     .onFailure { channel.reset() }
                                             }
                                         } else if (msg.optString("type") in listOf("workspace", "document")) {
