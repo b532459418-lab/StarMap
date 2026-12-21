@@ -139,8 +139,16 @@ class MainActivity : ComponentActivity() {
                 reply(result)
             }
         }
+        // The editor has its own window. Keep the map and its message
+        // port alive, but exclude the covered activity from IME redraws.
+        val background = findViewById<android.view.View>(android.R.id.content)
+        val previousVisibility = background.visibility
+        dialog.setOnDismissListener {
+            if (layerDialog == null || layerDialog === dialog) background.visibility = previousVisibility
+        }
         layerDialog = dialog
         dialog.start()
+        background.visibility = android.view.View.INVISIBLE
     }
 
     private fun closePage() {
