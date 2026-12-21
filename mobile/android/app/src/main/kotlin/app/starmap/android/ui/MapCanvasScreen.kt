@@ -97,6 +97,9 @@ private class StorageChannel {
         // At most one small, completed edit. The port still delivers every
         // reply, including any displaced by the next write on this session.
         val latest = AtomicReference<Receipt?>(null)
+        // Library looper only. At most one projection page is outstanding.
+        var awaiting: ((String) -> Unit)? = null
+        var timeout: Runnable? = null
     }
     private val current = AtomicReference<Session?>(null)
 
@@ -124,7 +127,7 @@ private class StorageChannel {
 
     fun connect(
         sender: WebView, receiver: Handler, replies: Handler, workspace: (JSONObject) -> String,
-        openTable: (JSONObject, (JSONObject) -> Unit) -> Unit,
+        openTable: (JSONObject, (Int, (String) -> Unit) -> Unit, (JSONObject) -> Unit) -> Unit,
     ) {
         if (sender.url != MAP_HOST_ASSET_URL || current.get() != null) return
         val ports = sender.createWebMessageChannel()
@@ -132,6 +135,10 @@ private class StorageChannel {
         val key = UUID.randomUUID().toString()
         fun receive(wire: String, editOnly: Boolean) {
             val session = current.get()?.takeIf { it.port === local } ?: return
+            if (!editOnly && wire.startsWith("starmap.rows.")) {
+                session.awaiting?.invoke(wire)
+                return
+            }
             runCatching {
                 val msg = JSONObject(wire)
                 if (editOnly && (msg.has("page") || msg.optJSONObject("change") == null)) return
@@ -140,7 +147,35 @@ private class StorageChannel {
                 if (!editOnly && msg.optString("type") == "native_table" && msg.optString("scope") == "local") {
                     replies.post {
                         if (current.get() !== session || sender.url != MAP_HOST_ASSET_URL) return@post
-                        openTable(msg) { result ->
+                        val pull: (Int, (String) -> Unit) -> Unit = { page, deliver ->
+                            // Execute on the same serial looper as SQLite and decoding.
+                            val key = "starmap.rows.$id.$page"
+                            session.timeout?.let { receiver.removeCallbacks(it) }
+                            val timeout = Runnable {
+                                session.timeout = null
+                                session.awaiting = null
+                                deliver("!")
+                            }
+                            session.timeout = timeout
+                            session.awaiting = { frame ->
+                                if (frame.startsWith("$key\n")) {
+                                    receiver.removeCallbacks(timeout)
+                                    session.timeout = null
+                                    session.awaiting = null
+                                    deliver(frame.substring(key.length + 1))
+                                }
+                            }
+                            receiver.postDelayed(timeout, 15_000)
+                            replies.post {
+                                if (current.get() === session) local.postMessage(WebMessage(key))
+                            }
+                        }
+                        openTable(msg, pull) { result ->
+                            receiver.post {
+                                session.timeout?.let { receiver.removeCallbacks(it) }
+                                session.timeout = null
+                                session.awaiting = null
+                            }
                             if (current.get() === session && sender.url == MAP_HOST_ASSET_URL) {
                                 val response = JSONObject().put("ok", true).put("data", result)
                                 local.postMessage(WebMessage("$id\n$response"))
@@ -174,7 +209,7 @@ private class StorageChannel {
             Uri.parse("https://$MAP_HOST_VIRTUAL_HOST"),
         )
         local.postMessage(WebMessage("starmap.edit.$key"))
-        local.postMessage(WebMessage("starmap.table.v1"))
+        local.postMessage(WebMessage("starmap.table.v2"))
     }
 }
 
@@ -207,7 +242,7 @@ fun MapCanvasScreen(
     workspaceHandler: Handler,
     replyHandler: Handler,
     onWorkspace: (JSONObject) -> String,
-    onTable: (JSONObject, (JSONObject) -> Unit) -> Unit,
+    onTable: (JSONObject, (Int, (String) -> Unit) -> Unit, (JSONObject) -> Unit) -> Unit,
     onPageClosed: () -> Unit,
     onChooseMedia: (android.webkit.ValueCallback<Array<android.net.Uri>>) -> Unit,
     onPhotoScriptConsumed: () -> Unit = {},

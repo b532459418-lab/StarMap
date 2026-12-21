@@ -38,6 +38,7 @@ internal class NativeLayerDialog(
     private val replies: Handler,
     private val storage: (JSONObject) -> String,
     private val cached: NativeLayerStore?,
+    private val pull: (Int, (String) -> Unit) -> Unit,
     private val finish: (NativeLayerStore?, JSONObject) -> Unit,
 ) : Dialog(activity, android.R.style.Theme_Material_NoActionBar) {
     private val light = request.optBoolean("light")
@@ -83,7 +84,11 @@ internal class NativeLayerDialog(
     }
 
     private val header = text(18).apply { typeface = Typeface.DEFAULT_BOLD }
-    internal val searchBox = input().apply { hint = "搜索记录或字段值"; imeOptions = EditorInfo.IME_ACTION_SEARCH }
+    internal val searchBox = input().apply {
+        hint = "搜索记录或字段值"
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_FILTER
+        imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+    }
     private val summary = text(13, muted)
     private val notice = text(13, accent)
     private val fieldButton = action("字段") { pickColumn() }
@@ -94,7 +99,11 @@ internal class NativeLayerDialog(
         dividerHeight = 1
         isVerticalScrollBarEnabled = true
     }
-    internal val editor = input()
+    // Keep the same input connection and viewport while switching modes.
+    private val editor get() = searchBox
+    private val cancelButton = action("取消") { endEdit() }
+    private var filterText = ""
+    private val searchInputType = searchBox.inputType
     private val saveButton = action("保存") { submit() }
     private val editBar = line()
     private var picker: AlertDialog? = null
@@ -135,7 +144,12 @@ internal class NativeLayerDialog(
         bar.cell(undoButton, 52)
         bar.cell(action("完整表格") { leave("table") }, 52)
         page.addView(bar)
-        page.addView(searchBox, -1, dp(48))
+        editBar.cell(cancelButton, 52)
+        editBar.cell(editor, 52, 1f)
+        editBar.cell(saveButton, 52)
+        cancelButton.visibility = View.GONE
+        saveButton.visibility = View.GONE
+        page.addView(editBar, -1, dp(52))
         val tools = line()
         tools.cell(filterButton, 46)
         tools.cell(summary, 46, 1f)
@@ -143,11 +157,6 @@ internal class NativeLayerDialog(
         page.addView(tools)
         page.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         page.addView(notice, -1, dp(38))
-        editBar.cell(action("取消") { endEdit() }, 52)
-        editBar.cell(editor, 52, 1f)
-        editBar.cell(saveButton, 52)
-        editBar.visibility = View.GONE
-        page.addView(editBar)
         setContentView(page)
         window?.apply {
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
@@ -174,17 +183,24 @@ internal class NativeLayerDialog(
         }
         list.adapter = adapter
         searchBox.isEnabled = false
-        searchBox.setText(request.optString("search"))
+        filterText = request.optString("search")
+        searchBox.setText(filterText)
         filterButton.text = filters[filter] ?: "全部状态"
         header.text = request.optString("name")
         notice.text = "正在读取本机图层…"
         searchBox.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) { refresh(true) }
+            override fun afterTextChanged(s: Editable?) {
+                if (editing != null) return
+                filterText = s.toString()
+                refresh(true)
+            }
         })
         editor.setOnEditorActionListener { _, action, event ->
-            if (action == EditorInfo.IME_ACTION_DONE || (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
+            if (editing == null) return@setOnEditorActionListener false
+            if (action == EditorInfo.IME_ACTION_DONE || action == EditorInfo.IME_ACTION_SEARCH ||
+                (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
                 submit()
                 true
             } else false
@@ -192,38 +208,52 @@ internal class NativeLayerDialog(
         show()
         window?.setLayout(-1, -1)
         disk.post {
+            if (cached != null) return@post ready(cached)
             val data = runCatching {
-                val layer = request.getString("layerId")
-                val version = request.getLong("version")
-                cached?.takeIf { it.layer == layer && it.version == version }
-                    ?: NativeLayerStore(layer, version, request.getJSONObject("tags")).also {
-                        it.load(storage, { disposed }) { first ->
-                            if (request.optString("search").isBlank() && filter == "all") {
-                                replies.post {
-                                    if (!disposed && store == null) {
-                                        list.adapter = Preview(first)
-                                        notice.text = "已显示首批记录，正在建立搜索索引…"
-                                    }
-                                }
-                            }
-                        }
-                    }
+                NativeLayerStore(request.getString("layerId"), request.getLong("version"),
+                    request.getJSONObject("tags")).also { it.begin(request.getJSONObject("projection")) }
             }.getOrNull()
-            replies.post ready@{
-                if (disposed) return@ready
-                if (data == null) {
-                    failed = true
-                    notice.text = "图层读取失败，请返回重新打开或使用完整表格"
-                } else {
-                    store = data
-                    header.text = data.name
-                    list.adapter = adapter
-                    searchBox.isEnabled = true
-                    field = data.columns.indexOfFirst { it.key != "f_title" && it.editable }.coerceAtLeast(0)
-                    showField()
-                    notice.text = "点按名称或右侧字段编辑 · 点击定位返回地图"
-                    refresh(true)
+            if (data == null) ready(null) else readPage(data, 0)
+        }
+    }
+
+    private fun readPage(data: NativeLayerStore, page: Int) {
+        if (disposed) return
+        pull(page) receive@{ raw ->
+            if (disposed) return@receive
+            val complete = runCatching { data.append(page, raw) }.getOrElse {
+                ready(null)
+                return@receive
+            }
+            if (complete) return@receive ready(data)
+            if (page == 0 && request.optString("search").isBlank() && filter == "all") {
+                val first = data.rows.take(16).map { it.title }
+                replies.post {
+                    if (!disposed && store == null && !failed) {
+                        list.adapter = Preview(first)
+                        notice.text = "已显示首批记录，正在建立搜索索引…"
+                    }
                 }
+            }
+            readPage(data, page + 1)
+        }
+    }
+
+    private fun ready(data: NativeLayerStore?) {
+        replies.post ready@{
+            if (disposed) return@ready
+            if (data == null) {
+                failed = true
+                notice.text = "图层读取失败，请返回重新打开或使用完整表格"
+            } else {
+                store = data
+                header.text = data.name
+                list.adapter = adapter
+                searchBox.isEnabled = true
+                field = data.columns.indexOfFirst { it.key != "f_title" && it.editable }.coerceAtLeast(0)
+                showField()
+                notice.text = "点按名称或右侧字段编辑 · 点击定位返回地图"
+                refresh(true)
             }
         }
     }
@@ -245,9 +275,10 @@ internal class NativeLayerDialog(
             .put("search", searchBox.text.toString()).put("filter", filter)
             .put("version", data?.version ?: request.getLong("version"))
         release()
+        if (data == null) return finish(null, result)
         disk.post {
             val changed = JSONArray()
-            if (data != null) for (row in edits.values) changed.put(row.wire(data.layer))
+            for (row in edits.values) changed.put(row.wire(data.layer))
             result.put("entries", changed)
             replies.post { finish(if (failed) null else data, result) }
         }
@@ -255,7 +286,7 @@ internal class NativeLayerDialog(
 
     private fun refresh(reset: Boolean) {
         val data = store ?: return
-        val query = searchBox.text.toString()
+        val query = filterText
         val bucket = filter
         val generation = ++ticket
         appliedQuery = null
@@ -386,9 +417,10 @@ internal class NativeLayerDialog(
             if (record === item && col === column) return
             record = item
             col = column
-            titleCell.text = item.title.ifBlank { "未命名" }
-            val value = labels.get(item) ?: column.display(JSONObject(item.json)).ifBlank { "—" }
-                .also { labels.put(item, it) }
+            val title = item.title.ifBlank { "未命名" }
+            if (titleCell.text != title) titleCell.text = title
+            val value = labels.get(item) ?: column.display(JSONObject(item.json))
+                .ifBlank { "—" }.also { labels.put(item, it) }
             if (valueCell.text != value) valueCell.text = value
             if (valueCell.contentDescription != column.title + " " + value) {
                 valueCell.contentDescription = column.title + " " + value
@@ -396,6 +428,14 @@ internal class NativeLayerDialog(
             val label = if (item.status == "unplaced") "待定位" else "定位"
             if (locate.text != label) locate.text = label
         }
+    }
+
+    // Changing text buffers restarts the keyboard even when the field type
+    // stays the same. End composition before reusing the current buffer.
+    private fun replaceInput(value: String) {
+        val text = editor.text
+        android.view.inputmethod.BaseInputConnection.removeComposingSpans(text)
+        text.replace(0, text.length, value)
     }
 
     private fun begin(draft: Draft) {
@@ -417,37 +457,43 @@ internal class NativeLayerDialog(
         editing = draft
         returnToSearch = searchBox.hasFocus() &&
             ViewCompat.getRootWindowInsets(searchBox)?.isVisible(WindowInsetsCompat.Type.ime()) == true
-        editBar.visibility = View.VISIBLE
+        cancelButton.visibility = View.VISIBLE
+        saveButton.visibility = View.VISIBLE
         notice.text = column.title + " · " + draft.row.title
         editor.hint = column.title
-        val type = when (column.kind) {
+        // While filtering, keep the already visible keyboard and validate
+        // the typed value on submit. A direct tap opens a field-specific IME.
+        val type = if (returnToSearch) searchInputType else when (column.kind) {
             "integer" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
             "number" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED or InputType.TYPE_NUMBER_FLAG_DECIMAL
             "url" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             else -> InputType.TYPE_CLASS_TEXT
         }
         if (editor.inputType != type) editor.inputType = type
-        editor.imeOptions = EditorInfo.IME_ACTION_DONE
         editor.error = null
-        editor.setText(previous)
+        replaceInput(previous)
         editor.selectAll()
         editor.requestFocus()
-        searchBox.isEnabled = false
         if (!returnToSearch) context.getSystemService(InputMethodManager::class.java)
             ?.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
     }
-    private fun endEdit(message: String = "点按字段编辑") {
+    private fun endEdit() {
         if (saving) return
-        editing = null
+        restoreSearch()
+        notice.text = if (failed) "未确认保存，请返回并重新打开" else "点按字段编辑"
+    }
+    private fun restoreSearch() {
         editor.error = null
-        searchBox.isEnabled = true
-        if (returnToSearch) {
-            searchBox.requestFocus()
-        } else {
+        editor.hint = "搜索记录或字段值"
+        if (editor.inputType != searchInputType) editor.inputType = searchInputType
+        replaceInput(filterText)
+        editor.setSelection(editor.length())
+        cancelButton.visibility = View.GONE
+        saveButton.visibility = View.GONE
+        editing = null
+        if (!returnToSearch) {
             context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(editor.windowToken, 0)
         }
-        editBar.visibility = View.GONE
-        notice.text = if (failed) "未确认保存，请返回并重新打开" else message
     }
     private fun submit() {
         val draft = editing ?: return
@@ -469,10 +515,10 @@ internal class NativeLayerDialog(
         ++ticket
         recent.evictAll()
         val sentText = editing?.let { editor.text.toString() }
-        val query = searchBox.text.toString()
+        val query = filterText
         val bucket = filter
-        // Submit before any IME, focus or layout work. Never remove the
-        // field or discard keystrokes while a durable write is in flight.
+        // Let the keyboard settle while SQLite commits. The captured draft
+        // remains recoverable, and newer searches must win over this result.
         val pending = Runnable { if (saving) notice.text = "保存中…" }
         disk.post {
             val updated = runCatching {
@@ -485,6 +531,10 @@ internal class NativeLayerDialog(
                 saving = false
                 replies.removeCallbacks(pending)
                 if (updated == null) {
+                    if (sentText != null) {
+                        begin(draft)
+                        editor.setText(sentText)
+                    }
                     failed = true
                     notice.text = "未确认保存，请复制草稿后返回重新打开"
                     return@acknowledge
@@ -495,20 +545,17 @@ internal class NativeLayerDialog(
                     undoButton.isEnabled = lastEdit != null
                     undoButton.alpha = if (lastEdit != null) 1f else 0.45f
                 }
-                if (editing != null && sentText != editor.text.toString()) {
-                    editing = draft.copy(row = updated)
-                    notice.text = "上一版已保存 · 新输入待保存"
-                } else {
-                    val message = if (undoing) "已撤销" else "已保存到本机"
-                    if (editing != null) endEdit(message) else notice.text = message
-                }
-                if (result != null && query == searchBox.text.toString() && bucket == filter) {
+                notice.text = if (undoing) "已撤销" else "已保存到本机"
+                if (result != null && query == filterText && bucket == filter) {
                     applyHits(result, query, false)
                 } else refresh(false)
             }
             data.flushIndex()
         }
-        replies.postDelayed(pending, 80)
+        if (sentText != null) {
+            restoreSearch()
+            notice.text = "保存中…"
+        } else replies.postDelayed(pending, 80)
     }
 
     private companion object {

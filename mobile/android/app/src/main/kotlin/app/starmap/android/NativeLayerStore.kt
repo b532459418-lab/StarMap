@@ -144,46 +144,81 @@ internal class NativeLayerStore(val layer: String, initial: Long, private val ta
         return LayerItem(id, entity, revision, values.toString(), title, status, fold(text))
     }
 
-    fun load(call: (JSONObject) -> String, cancelled: () -> Boolean, preview: (List<String>) -> Unit = {}) {
-        var previewSent = false
-        var cursor: String? = null
-        do {
-            if (cancelled()) throw InterruptedException()
-            val page = JSONObject()
-            if (cursor != null) page.put("version", version).put("after", cursor)
-            val data = invoke(call, JSONObject().put("page", page))
-            check(data.getLong("version") == version)
-            if (cursor == null) {
-                val layers = data.getJSONArray("layers")
-                schema((0 until layers.length()).map { layers.getJSONObject(it) }.first { it.getString("layerId") == layer })
-                state = data.optJSONObject("state") ?: JSONObject()
+    // The local workspace is already open. Decode its immutable projection
+    // without parsing the values of every record into a second object graph.
+    private var expectedRows = -1
+    private var building: LayerTextIndex? = null
+    private var nextPage = 0
+    private var seen: HashSet<String>? = HashSet()
+
+    fun begin(header: JSONObject) {
+        check(expectedRows < 0 && header.getLong("version") == version)
+        val definition = header.getJSONObject("definition")
+        check(definition.getString("layerId") == layer)
+        schema(definition)
+        state = header.getJSONObject("state")
+        expectedRows = header.getInt("count")
+        require(expectedRows >= 0)
+        rows.ensureCapacity(expectedRows.coerceAtMost(100_000))
+    }
+
+    // Each length counts UTF-16 code units, never bytes or Unicode scalars.
+    private class Frame(val raw: String) {
+        var offset = 1
+        fun field(): String {
+            var length = 0
+            val prefix = offset
+            while (offset < raw.length && raw[offset] != ':') {
+                val digit = raw[offset++] - '0'
+                require(digit in 0..9 && offset - prefix <= 9)
+                length = length * 10 + digit
             }
-            val records = data.getJSONArray("records")
-            for (i in 0 until records.length()) {
-                val row = records.getJSONArray(i)
-                val owner = row.getString(1)
-                for (col in links) if (col.target == owner) {
-                    col.choices[row.getString(0)] = row.getJSONObject(4).optString("f_title").ifBlank { "未命名记录" }
-                }
-                if (owner == layer) {
-                    rows.add(item(row.getString(0), if (row.isNull(2)) null else row.getString(2),
-                        row.getLong(3), row.getJSONObject(4)))
-                    if (!previewSent && rows.size == 16) {
-                        previewSent = true
-                        preview(rows.map { it.title })
-                    }
-                }
-            }
-            val next = if (data.isNull("next")) null else data.getString("next")
-            if (next != null) check(next != cursor && next == records.getJSONArray(records.length() - 1).getString(0))
-            cursor = next
-        } while (cursor != null)
-        // A related layer may have arrived after the records referring to it.
-        if (links.any { it.searchable && it.choices.isNotEmpty() }) for (i in rows.indices) {
-            val r = rows[i]
-            rows[i] = item(r.id, r.entity, r.revision, JSONObject(r.json))
+            require(offset > prefix && offset < raw.length)
+            val start = ++offset
+            require(length <= raw.length - start)
+            offset += length
+            return raw.substring(start, offset)
         }
-        textIndex = LayerTextIndex(rows)
+    }
+
+    fun append(page: Int, raw: String): Boolean {
+        check(expectedRows >= 0 && !::textIndex.isInitialized && page == nextPage)
+        require(raw.isNotEmpty() && (raw[0] == '1' || raw[0] == '0' && raw.length > 1))
+        val frame = Frame(raw)
+        while (frame.offset < raw.length) {
+            when (raw[frame.offset++]) {
+                'r' -> {
+                    val id = frame.field()
+                    check(rows.size < expectedRows && id.isNotEmpty() && seen!!.add(id))
+                    val entity = frame.field().ifEmpty { null }
+                    val rev = frame.field().toLong()
+                    val title = frame.field()
+                    val status = frame.field()
+                    val hay = frame.field()
+                    val json = frame.field()
+                    require(json.startsWith('{') && json.endsWith('}'))
+                    rows.add(LayerItem(id, entity, rev, json, title, status, hay))
+                }
+                'l' -> {
+                    val target = frame.field()
+                    val id = frame.field()
+                    val title = frame.field()
+                    for (column in links) if (column.target == target) column.choices[id] = title
+                }
+                else -> error("Invalid projection record")
+            }
+        }
+        if (expectedRows in 1024..400_000) {
+            val index = building ?: LayerTextIndex(expectedRows).also { building = it }
+            index.append(rows)
+        }
+        nextPage++
+        if (raw[0] == '0') return false
+        check(rows.size == expectedRows)
+        seen = null
+        textIndex = building ?: LayerTextIndex(rows)
+        building = null
+        return true
     }
 
     fun cachedHits(input: String, filter: String): LayerHits? {

@@ -27,15 +27,16 @@ final class LayerTextIndex {
     private final long[] candidates;
     private final int[] scratch;
 
+    private int built;
+
     LayerTextIndex(List<LayerItem> rows) {
-        int size = rows.size();
+        this(rows.size());
+        append(rows);
+    }
+
+    LayerTextIndex(int size) {
         textByRow = new String[size];
         statusByRow = new String[size];
-        for (int i = 0; i < size; i++) {
-            LayerItem row = rows.get(i);
-            textByRow[i] = row.getHay();
-            statusByRow[i] = row.getStatus();
-        }
         // Bound the extra memory to ~3.1 MiB for 100k rows, and skip the
         // directory entirely on small layers or very large imports.
         words = size < 1024 || size > 400000 ? 0 : ((size - 1) >> (SHIFT + 6)) + 1;
@@ -43,13 +44,27 @@ final class LayerTextIndex {
         candidates = new long[words];
         scratch = new int[size];
         sequence = new int[words == 0 ? 0 : size];
-        if (words != 0) {
-            selectCommon();
-            for (int i = 0; i < size; i++) {
+    }
+
+    // Consume each row once while the WebView prepares the following page.
+    // Only the directory of common keys is sampled. All matches stay exact.
+    void append(List<LayerItem> rows) {
+        int end = rows.size();
+        if (end < built || end > textByRow.length) throw new IllegalArgumentException();
+        if (words != 0 && built == 0) {
+            if (end < 16) return;
+            selectCommon(rows);
+        }
+        for (int i = built; i < end; i++) {
+            LayerItem row = rows.get(i);
+            textByRow[i] = row.getHay();
+            statusByRow[i] = row.getStatus();
+            if (words != 0) {
                 sequence[i] = i;
-                add(i, rows.get(i));
+                add(i, row);
             }
         }
+        built = end;
     }
 
     // Exact postings for recurring short substrings. A sample bounds the
@@ -58,10 +73,10 @@ final class LayerTextIndex {
         return (int) ((key * 0x9E3779B97F4A7C15L) >>> (64 - HASH_BITS));
     }
 
-    private void selectCommon() {
+    private void selectCommon(List<LayerItem> rows) {
         Map<Long, Integer> frequency = new HashMap<>();
         for (int i = 0; i < 16; i++) {
-            String text = textByRow[textByRow.length * i / 16];
+            String text = rows.get(rows.size() * i / 16).getHay();
             HashSet<Long> seen = new HashSet<>();
             for (int j = 0; j < Math.min(192, text.length()); j++) {
                 long key = 1;

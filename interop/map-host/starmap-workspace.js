@@ -367,6 +367,83 @@
     });
   }
 
+  // Android already supplied this workspace through the trusted page port.
+  // Return only the open layer, in bounded, pull-driven messages. UTF-16
+  // lengths work on both sides, including newlines and supplementary text.
+  function nativeLayerPages(source, def, rows, tags) {
+    if (source.scope!=='local' || !source.rows.layers.has(def.layerId)) throw Error('非本地图层');
+    const version=source.version, count=rows.length, snapshot=source.rows;
+    const columns=def.fields.filter(f=>!f.hidden);
+    const searchable=columns.filter(f=>f.searchable!==false).map(field=>{
+      const labels=new Map((field.options || []).map(o=>[String(optionId(o)),optionLabel(o)]));
+      if (field.key==='f_status' && !labels.size) {
+        labels.set('visited','已打卡').set('queued','想去收藏').set('revisit','值得二刷');
+      }
+      return {key:field.key,type:field.type,targetLayerId:field.targetLayerId,labels};
+    });
+    const targets=new Set(columns.filter(f=>f.type==='relation').map(f=>f.targetLayerId));
+    function related(field,key) {
+      const item=snapshot.entries.get(key);
+      return item?.layerId===field.targetLayerId ? item.values.f_title || '未命名记录' : '关联记录不可用';
+    }
+    function describe(values, state, raw) {
+      let text=raw+'\n'+(state==='unplaced'?'待定位':state==='wishlist'?'想去收藏':
+        raw==='revisit'?'值得二刷':'已打卡');
+      for (const f of searchable) {
+        const v=values[f.key];
+        if (v==null) continue;
+        let part;
+        if (f.type==='relation') part=related(f,v);
+        else if (f.key==='f_point') part=v.lat+', '+v.lon;
+        else if (f.labels.size) part=f.labels.get(String(v)) ?? valueLabel(f,v);
+        else part=valueLabel(f,v);
+        text+='\n'+part;
+        if (f.type==='boolean') text+='\n'+v;
+        if (f.key==='f_material') text+='\n'+(Object.hasOwn(tags,v)?tags[v]:'');
+      }
+      return fold(text);
+    }
+    function* project() {
+      for (const view of rows) {
+        const entry=snapshot.entries.get(view.entryId);
+        if (entry?.layerId!==def.layerId) throw Error('图层记录已变化');
+        const v=entry.values, point=v.f_point;
+        const status=String(v.f_status??'').toLowerCase();
+        const raw=status.trim()?status:'visited';
+        const state=typeof point?.lat!=='number'||typeof point?.lon!=='number' ? 'unplaced' :
+          ['visited','reviewed','revisit'].includes(raw)?'visited':'wishlist';
+        yield ['r',entry.entryId,entry.entityId??'',entry.revision,v.f_title??'',state,describe(v,state,raw),JSON.stringify(v)];
+      }
+      if (targets.size) for (const item of snapshot.entries.values()) {
+        if (targets.has(item.layerId)) yield ['l',item.layerId,item.entryId,item.values.f_title||'未命名记录'];
+      }
+    }
+    const it=project();
+    let sequence=0, done=false;
+    const valid=()=>source.scope==='local' && source.version===version && source.rows===snapshot && rows.length===count;
+    return {
+      header:{definition:def,count,version,state:{dirty:source.dirty,revision:source.revision}},
+      next(page) {
+        if (done || page!==sequence || !valid()) throw Error('图层快照已失效');
+        sequence++;
+        const parts=[];
+        let size=0;
+        const limit=page===0?64:2048;
+        for (let i=0;i<limit && size<512*1024;i++) {
+          const item=it.next();
+          if (item.done) {done=true;break;}
+          parts.push(item.value[0]);
+          for (let j=1;j<item.value.length;j++) {
+            const s=String(item.value[j]);
+            parts.push(s.length,':',s);
+            size+=s.length+8;
+          }
+        }
+        return (done?'1':'0')+parts.join('');
+      }
+    };
+  }
+
   class Workspace {
     constructor(scope, native) {
       this.scope = scope;
@@ -591,5 +668,5 @@
     }
   }
 
-  root.StarMapWorkspace = {instantiate, instantiateLayers, optionId, optionLabel, valueLabel, LayerIndex, batchTargets, windowRange, Workspace, fields, layer, entry, display, name, builtin, writeDocument};
+  root.StarMapWorkspace = {nativeLayerPages, instantiate, instantiateLayers, optionId, optionLabel, valueLabel, LayerIndex, batchTargets, windowRange, Workspace, fields, layer, entry, display, name, builtin, writeDocument};
 })(typeof window === 'object' ? window : globalThis);

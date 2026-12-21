@@ -125,14 +125,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openTable(msg: JSONObject, reply: (JSONObject) -> Unit) {
+    private fun openTable(
+        msg: JSONObject, pull: (Int, (String) -> Unit) -> Unit, reply: (JSONObject) -> Unit,
+    ) {
         if (isFinishing || isDestroyed || layerDialog != null) {
             reply(JSONObject().put("view", "table"))
             return
         }
         val cached = layerCache?.takeIf { it.layer == msg.optString("layerId") && it.version == msg.optLong("version") }
         layerCache = null
-        val dialog = NativeLayerDialog(this, msg, disk, replies, ::persistWorkspace, cached) { store, result ->
+        val dialog = NativeLayerDialog(this, msg, disk, replies, ::persistWorkspace, cached, pull) { store, result ->
             if (layerDialog != null && !isDestroyed) {
                 layerDialog = null
                 layerCache = store

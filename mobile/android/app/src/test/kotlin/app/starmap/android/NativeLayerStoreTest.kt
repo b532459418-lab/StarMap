@@ -5,26 +5,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeLayerStoreTest {
-    private fun load(): NativeLayerStore {
-        val first = """{"version":4,"state":{"revision":2},"layers":[{"layerId":"a","fields":[
+    private fun frame(vararg values: String) = values.joinToString("") { it.length.toString() + ":" + it }
+    private val header = JSONObject("""{"version":4,"state":{"revision":2},"count":2,
+        "definition":{"layerId":"a","fields":[
             {"key":"f_title"},{"key":"height","type":"integer"},
             {"key":"hidden","hidden":true},{"key":"skip","searchable":false},
             {"key":"kind","type":"select","options":[{"id":"m","label":"木材"}]},
             {"key":"ref","type":"relation","targetLayerId":"b"}
-        ]}],"records":[["e","a","entity",5,{"f_title":"Ａbc","height":0,"hidden":"secret","skip":"nope",
-            "kind":"m","ref":"r","f_point":{"lat":0,"lon":0}}]],"next":"e"}"""
-        val last = """{"version":4,"records":[["f","a",null,9,{"f_title":"ab"}],["r","b",null,1,{"f_title":"雀鸟"}]],"next":null}"""
+        ]}}""")
+    private val row = "r" + frame("e", "entity", "5", "Ａbc", "visited", "abc\n0\n木材\n雀鸟",
+        """{"f_title":"Ａbc","height":0,"hidden":"secret","skip":"nope","kind":"m","ref":"r","f_point":{"lat":0,"lon":0}}""")
+    private fun load(): NativeLayerStore {
         val model = NativeLayerStore("a", 4, JSONObject())
-        model.load({ request ->
-            assertEquals("local", request.getString("scope"))
-            val page = request.getJSONObject("page")
-            val result = if (!page.has("after")) first else {
-                assertEquals("e", page.getString("after"))
-                assertEquals(4, page.getLong("version"))
-                last
-            }
-            """{"ok":true,"data":$result}"""
-        }, { false })
+        model.begin(header)
+        assertFalse(model.append(0, "0$row"))
+        val second = "r" + frame("f", "", "9", "ab", "unplaced", "ab", """{"f_title":"ab"}""")
+        assertTrue(model.append(1, "1" + second + "l" + frame("b", "r", "雀鸟")))
+        assertEquals("雀鸟", model.columns.last().display(JSONObject(model.rows.first().json)))
         return model
     }
 
@@ -89,8 +86,23 @@ class NativeLayerStoreTest {
     @Test fun mixedRevisionsFailClosed() {
         val s = NativeLayerStore("a", 4, JSONObject())
         assertThrows(IllegalStateException::class.java) {
-            s.load({ """{"ok":true,"data":{"version":5}}""" }, { false })
+            s.begin(JSONObject(header.toString()).put("version", 5))
         }
+    }
+
+    @Test fun incompleteDuplicateOrOutOfOrderProjectionsCannotPublish() {
+        fun fresh() = NativeLayerStore("a", 4, JSONObject()).apply { begin(header) }
+        assertThrows(IllegalStateException::class.java) { fresh().append(0, "1$row") }
+        assertThrows(IllegalStateException::class.java) { fresh().append(0, "1$row$row") }
+        assertThrows(IllegalStateException::class.java) { fresh().append(1, "1$row") }
+        assertThrows(IllegalArgumentException::class.java) { fresh().append(0, "0r99:x") }
+        assertThrows(IllegalArgumentException::class.java) { fresh().append(0, "!") }
+        assertThrows(IllegalStateException::class.java) { load().append(2, "1") }
+        val empty = fresh()
+        assertFalse(empty.append(0, "0$row"))
+        val title = "岛:🗺\n" + "x".repeat(24000)
+        assertTrue(empty.append(1, "1r" + frame("g", "", "1", title, "visited", title, "{}")))
+        assertEquals(title, empty.rows[1].title)
     }
 
     @Test fun postingsMatchExactScanAcrossWordBoundariesAndEdits() {
@@ -98,7 +110,8 @@ class NativeLayerStoreTest {
             i.toString(), null, 1, "{}", text, if (i % 2 == 0) "visited" else "unplaced", text,
         )
         val rows = MutableList(4201) { i -> row(i, "作品 ${i % 77} / 编号 $i 🗺") }
-        val index = LayerTextIndex(rows)
+        val index = LayerTextIndex(rows.size)
+        for (end in listOf(1, 64, 117, rows.size)) index.append(rows.subList(0, end))
         fun verify(term: String, bucket: String = "all", prior: LayerHits? = null): LayerHits {
             val hits = index.find(term, bucket, prior) { false }
             val expected = rows.indices.filter { i ->

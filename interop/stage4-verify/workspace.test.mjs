@@ -381,3 +381,47 @@ test('overlapping wide searches are refreshed after consecutive changes to one r
   assert.equal(idx.query('观','all').length,5999)
   assert.deepEqual(idx.query('地点','all'),[rows[1]])
 })
+
+test('Android pulls only the selected layer and labels from the already opened local revision', () => {
+  const {nativeLayerPages}=globalThis.StarMapWorkspace
+  const def={layerId:'a',fields:[{key:'f_title'},{key:'f_note'},{key:'hidden',hidden:true},
+    {key:'ref',type:'relation',targetLayerId:'b'},{key:'flag',type:'boolean'},
+    {key:'height',type:'integer'},{key:'color',type:'select',options:[{id:'r',label:'朱红'}]},
+    {key:'style',type:'single_select',options:[{id:'s',label:{en:'Stone','zh-Hans':'石材'}}]}]}
+  const values={f_title:'Ａ🗺:x\n',f_note:'鸟'.repeat(270000),ref:'b1',flag:false,height:0,color:'r',style:'s',hidden:'secret'}
+  const rows=[{entryId:'a1',layerId:'a',revision:4,values},{entryId:'a2',layerId:'a',revision:1,values:{f_title:'木门'}}]
+  const others=[{entryId:'b1',layerId:'b',values:{f_title:'雀鸟',private:'other'}},
+    {entryId:'c1',layerId:'c',values:{f_title:'unrelated'}}]
+  const source={scope:'local',version:8,dirty:{entries:{missing:{layerId:'a'}}},revision:3,
+    rows:{layers:new Map([['a',def]]),entries:new Map([...rows,...others].map(r=>[r.entryId,r]))},
+    storage(){assert.fail('a snapshot must not open SQLite again')}}
+  const make=()=>nativeLayerPages(source,def,rows,{})
+  const pages=make()
+  assert.equal(pages.header.count,2)
+  assert.deepEqual(pages.header.state,{dirty:source.dirty,revision:3})
+  const first=pages.next(0)
+  assert.equal(first.slice(0,2),'0r')
+  let offset=2
+  const read=()=>{
+    const end=first.indexOf(':',offset),size=Number(first.slice(offset,end))
+    offset=end+1+size
+    return first.slice(end+1,offset)
+  }
+  assert.deepEqual(Array.from({length:5},read),['a1','','4',values.f_title,'unplaced'])
+  const text=read()
+  assert.match(text,/a🗺:x/)
+  assert.match(text,/雀鸟\n否\nfalse\n0\n朱红\n石材/)
+  assert(!text.includes('secret'))
+  assert.deepEqual(JSON.parse(read()),values)
+  assert.equal(first.length,offset)
+  const last=pages.next(1)
+  assert(last.startsWith('1r') && last.endsWith('l1:b2:b12:雀鸟'))
+  assert(!last.includes('other') && !last.includes('unrelated'))
+  assert.throws(()=>pages.next(2))
+  assert.throws(()=>make().next(1))
+  const stale=make()
+  source.version++
+  assert.throws(()=>stale.next(0))
+  source.scope='account'
+  assert.throws(make)
+})

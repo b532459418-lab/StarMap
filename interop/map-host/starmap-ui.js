@@ -704,7 +704,7 @@
 
 
 
-  let storagePort=null, editKey=null, nativeTable=false, tableOpen=false;
+  let storagePort=null, editKey=null, nativeTable=false, tableOpen=false, tableStream=null;
   // The Android UI looper may be busy drawing the keyboard or a new
   // table window. Check for an already committed edit without waiting
   // for a frame. The normal message port remains the reliable fallback.
@@ -2607,9 +2607,10 @@
       clearTimeout(viewportTimer);
       clearTimeout(declutterTimer);
       map?.stop();
-      const result=await nativeRequest({type:"native_table",scope:"local",layerId:layer.layerId,
+      const pages=model.nativeLayerPages(source,source.rows.layers.get(layer.layerId),getActiveRecords(),TAG_LABEL_MAP);
+      const result=await nativeRequest({type:"native_table",scope:"local",layerId:layer.layerId,projection:pages.header,
         version,search:appState.search,filter:appState.filter,name:layer.displayName,
-        light:appState.theme==="light",tags:TAG_LABEL_MAP});
+        light:appState.theme==="light",tags:TAG_LABEL_MAP},pages);
       if (source!==workspace) return;
       await source.tail;
       if (result.reload || source.version!==version || appState.activeLayerId!==layer.layerId) {
@@ -2650,7 +2651,7 @@
     } catch (err) {
       setView("table");
       failedWrite(err);
-    } finally { tableOpen=false; }
+    } finally { tableOpen=false; tableStream=null; }
   }
 
   function setView(viewKey) {
@@ -3104,7 +3105,22 @@
           if (port!==storagePort) return;
           if (typeof data==="string" && /^starmap\.edit\.[0-9a-f-]{36}$/.test(data)) {
             editKey=data.slice("starmap.edit.".length);
-          } else if (data==="starmap.table.v1") nativeTable=true;
+          } else if (data==="starmap.table.v2") nativeTable=true;
+          else if (tableStream && typeof data==="string" && data.startsWith(tableStream.prefix)) {
+            const page=Number(data.slice(tableStream.prefix.length));
+            // Keep at most three pages in flight. Preparation in V8 overlaps
+            // native decoding without queueing an entire library in the port.
+            while (!tableStream.done && tableStream.next < page+3) {
+              const seq=tableStream.next++;
+              let chunk="!";
+              try {
+                if (workspace===tableStream.source && calls.has(tableStream.id))
+                  chunk=tableStream.pages.next(seq);
+              } catch (_) { /* The native reader will discard partial data. */ }
+              tableStream.done=chunk[0]!=="0";
+              port.postMessage(tableStream.prefix+seq+"\n"+chunk);
+            }
+          }
           else receiveMessage(data);
         };
       } else receiveMessage(event.data);
@@ -3119,9 +3135,10 @@
       return await model.writeDocument(file, msg => nativeRequest({type:"document",id,...msg}), check);
     } finally { exporting=false; }
   }
-  function nativeRequest(payload) {
+  function nativeRequest(payload,pages) {
     return new Promise((resolve,reject)=>{
       const requestId = generateUuidV4();
+      if (pages) tableStream={pages,next:0,done:false,source:workspace,id:requestId,prefix:"starmap.rows."+requestId+"."};
       const timer = payload.action==="open" || payload.type==="native_table" ? null : setTimeout(()=>{
         calls.delete(requestId);
         reject(Error("未收到本机存储确认，请重新打开核对"));
