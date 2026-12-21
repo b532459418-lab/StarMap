@@ -53,6 +53,9 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+
     implementation("app.starmap.mobile:core-bridge") {
         // Android uses the JNA AAR below (which bundles libjnidispatch.so for arm64-v8a / x86_64);
         // exclude the desktop JVM JNA JAR from core-bridge to prevent duplicate com.sun.jna classes.

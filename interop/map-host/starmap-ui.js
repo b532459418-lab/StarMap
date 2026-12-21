@@ -704,7 +704,7 @@
 
 
 
-  let storagePort=null, editKey=null;
+  let storagePort=null, editKey=null, nativeTable=false, tableOpen=false;
   // The Android UI looper may be busy drawing the keyboard or a new
   // table window. Check for an already committed edit without waiting
   // for a frame. The normal message port remains the reliable fallback.
@@ -725,7 +725,7 @@
 
   function postToHost(payload) {
     try {
-      if (payload.type==="workspace" && storagePort) {
+      if ((payload.type==="workspace" || payload.type==="native_table") && storagePort) {
         const wire=JSON.stringify(payload);
         // Only bypass the inbound UI queue for small edits. An accepted
         // enqueue is never a save confirmation. Never resend an accepted edit.
@@ -2590,6 +2590,69 @@
     if (pop) pop.classList.remove("open");
   }
 
+  // Only the Android dock launches the native local editor. Existing tools
+  // still have a table view for schema, batch and account-backed workflows.
+  async function openTable() {
+    if (tableOpen) return;
+    if (!nativeTable || workspace?.scope!=="local" || failed) return setView("table");
+    tableOpen=true;
+    try {
+      const source=await getWorkspace();
+      const layer=getActiveLayer();
+      if (failed || !layer.layerId || !storagePort) return setView("table");
+      const version=source.version;
+      appState.view="native";
+      cancelAnimationFrame(pinFrame);
+      pinFrame=0;
+      clearTimeout(viewportTimer);
+      clearTimeout(declutterTimer);
+      map?.stop();
+      const result=await nativeRequest({type:"native_table",scope:"local",layerId:layer.layerId,
+        version,search:appState.search,filter:appState.filter,name:layer.displayName,
+        light:appState.theme==="light",tags:TAG_LABEL_MAP});
+      if (source!==workspace) return;
+      await source.tail;
+      if (result.reload || source.version!==version || appState.activeLayerId!==layer.layerId) {
+        // A separate writer invalidated the snapshot. Never replay a patch
+        // on top of a different revision.
+        await source.open(false);
+        applyWorkspace();
+        return setView("map");
+      }
+      const changed=result.entries || [];
+      if (changed.length) {
+        const active=layerIndex();
+        for (const entry of changed) {
+          const row=active.byId.get(entry.entryId)?.row;
+          if (!row || entry.layerId!==layer.layerId) throw Error("记录已变化，请重新打开");
+          firstScreenRows.delete(row);
+          Object.assign(row,model.display(cloneDeep(entry)));
+          active.update(row);
+          source.rows.entries.set(entry.entryId,entry);
+          delete source.dirty.entries[entry.entryId];
+        }
+        source.version=result.version;
+        appState.undoStack=[];
+        pinData=null;
+        window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+      }
+      appState.search=el("search-input").value=result.search ?? appState.search;
+      appState.filter=result.filter || appState.filter;
+      resetScope();
+      setView(result.view==="table" ? "table" : "map");
+      if (result.target) {
+        const row=getRecordById(result.target);
+        if (row) {
+          selectEntry(row.entryId,{openDetail:true,fly:isPlaced(row)});
+          if (!isPlaced(row)) setPickLocationMode(true);
+        }
+      }
+    } catch (err) {
+      setView("table");
+      failedWrite(err);
+    } finally { tableOpen=false; }
+  }
+
   function setView(viewKey) {
     appState.view = viewKey;
     closeMobileMenu();
@@ -3035,12 +3098,14 @@
       if (event.data==="starmap.workspace.v1" && event.ports.length===1) {
         storagePort?.close();
         editKey=null;
+        nativeTable=false;
         const port=storagePort=event.ports[0];
         port.onmessage=({data})=>{
           if (port!==storagePort) return;
           if (typeof data==="string" && /^starmap\.edit\.[0-9a-f-]{36}$/.test(data)) {
             editKey=data.slice("starmap.edit.".length);
-          } else receiveMessage(data);
+          } else if (data==="starmap.table.v1") nativeTable=true;
+          else receiveMessage(data);
         };
       } else receiveMessage(event.data);
     });
@@ -3057,7 +3122,7 @@
   function nativeRequest(payload) {
     return new Promise((resolve,reject)=>{
       const requestId = generateUuidV4();
-      const timer = payload.action==="open" ? null : setTimeout(()=>{
+      const timer = payload.action==="open" || payload.type==="native_table" ? null : setTimeout(()=>{
         calls.delete(requestId);
         reject(Error("未收到本机存储确认，请重新打开核对"));
       },30000);
@@ -3592,7 +3657,11 @@
     });
 
     document.querySelectorAll(".dock-item").forEach(function (btn) {
-      btn.addEventListener("click", function () { setView(btn.getAttribute("data-view")); });
+      btn.addEventListener("click", function () {
+        const view=btn.getAttribute("data-view");
+        if (view==="table") openTable();
+        else setView(view);
+      });
     });
     document.getElementById("btn-dock-checkin").addEventListener("click", function () { openCheckinModal(); });
     document.getElementById("btn-gallery-new").addEventListener("click", function () { openCheckinModal(); });

@@ -122,7 +122,10 @@ private class StorageChannel {
         return receipt.wire.takeIf { current.get() === session }
     }
 
-    fun connect(sender: WebView, receiver: Handler, replies: Handler, workspace: (JSONObject) -> String) {
+    fun connect(
+        sender: WebView, receiver: Handler, replies: Handler, workspace: (JSONObject) -> String,
+        openTable: (JSONObject, (JSONObject) -> Unit) -> Unit,
+    ) {
         if (sender.url != MAP_HOST_ASSET_URL || current.get() != null) return
         val ports = sender.createWebMessageChannel()
         val local = ports[0]
@@ -131,10 +134,22 @@ private class StorageChannel {
             val session = current.get()?.takeIf { it.port === local } ?: return
             runCatching {
                 val msg = JSONObject(wire)
-                if (msg.optString("type") != "workspace") return
                 if (editOnly && (msg.has("page") || msg.optJSONObject("change") == null)) return
                 val id = msg.getString("requestId")
                 if (id.length !in 1..64 || '\n' in id) return
+                if (!editOnly && msg.optString("type") == "native_table" && msg.optString("scope") == "local") {
+                    replies.post {
+                        if (current.get() !== session || sender.url != MAP_HOST_ASSET_URL) return@post
+                        openTable(msg) { result ->
+                            if (current.get() === session && sender.url == MAP_HOST_ASSET_URL) {
+                                val response = JSONObject().put("ok", true).put("data", result)
+                                local.postMessage(WebMessage("$id\n$response"))
+                            }
+                        }
+                    }
+                    return
+                }
+                if (msg.optString("type") != "workspace") return
                 val result = workspace(msg)
                 val message = "$id\n$result"
                 if (editOnly && message.length <= 4096) session.latest.set(Receipt(id, message))
@@ -159,6 +174,7 @@ private class StorageChannel {
             Uri.parse("https://$MAP_HOST_VIRTUAL_HOST"),
         )
         local.postMessage(WebMessage("starmap.edit.$key"))
+        local.postMessage(WebMessage("starmap.table.v1"))
     }
 }
 
@@ -191,6 +207,7 @@ fun MapCanvasScreen(
     workspaceHandler: Handler,
     replyHandler: Handler,
     onWorkspace: (JSONObject) -> String,
+    onTable: (JSONObject, (JSONObject) -> Unit) -> Unit,
     onPageClosed: () -> Unit,
     onChooseMedia: (android.webkit.ValueCallback<Array<android.net.Uri>>) -> Unit,
     onPhotoScriptConsumed: () -> Unit = {},
@@ -376,7 +393,7 @@ fun MapCanvasScreen(
                                             latestOnHostReady(vp)
                                             if (webViewRef === this) {
                                                 // The original bridge also serves older clients and the first page.
-                                                runCatching { channel.connect(this, workspaceHandler, replyHandler, onWorkspace) }
+                                                runCatching { channel.connect(this, workspaceHandler, replyHandler, onWorkspace, onTable) }
                                                     .onFailure { channel.reset() }
                                             }
                                         } else if (msg.optString("type") in listOf("workspace", "document")) {

@@ -42,6 +42,8 @@ import java.util.Locale
  */
 class MainActivity : ComponentActivity() {
 
+    private var layerDialog: NativeLayerDialog? = null
+    private var layerCache: NativeLayerStore? = null
     private var bridge: StarMapMobileBridge? = null
     private var controller: OfflineCaptureController? = null
     private var currentViewport: MapViewportState = MapViewportState(
@@ -105,14 +107,15 @@ class MainActivity : ComponentActivity() {
                     onRequest = { msg, reply ->
                         if (msg.optString("type") == "document") documentExport.handle(msg, reply)
                         else disk.post {
-                        val result = persistWorkspace(msg)
-                        replies.post { if (!isDestroyed) reply(result) }
-                    }
+                            val result = persistWorkspace(msg)
+                            replies.post { if (!isDestroyed) reply(result) }
+                        }
                     },
                     workspaceHandler = disk,
                     replyHandler = replies,
                     onWorkspace = ::persistWorkspace,
-                    onPageClosed = documentExport::reset,
+                    onTable = ::openTable,
+                    onPageClosed = ::closePage,
                     onPhotoScriptConsumed = {
                         mapUiState = mapUiState.copy(pendingPhotoScript = null)
                     },
@@ -122,13 +125,43 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openTable(msg: JSONObject, reply: (JSONObject) -> Unit) {
+        if (isFinishing || isDestroyed || layerDialog != null) {
+            reply(JSONObject().put("view", "table"))
+            return
+        }
+        val cached = layerCache?.takeIf { it.layer == msg.optString("layerId") && it.version == msg.optLong("version") }
+        layerCache = null
+        val dialog = NativeLayerDialog(this, msg, disk, replies, ::persistWorkspace, cached) { store, result ->
+            if (layerDialog != null && !isDestroyed) {
+                layerDialog = null
+                layerCache = store
+                reply(result)
+            }
+        }
+        layerDialog = dialog
+        dialog.start()
+    }
+
+    private fun closePage() {
+        layerDialog?.release()
+        layerDialog = null
+        layerCache = null
+        documentExport.reset()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        layerCache = null
+    }
+
     override fun onUserInteraction() {
         super.onUserInteraction()
         AttachmentPacing.noteInteraction()
     }
 
     override fun onDestroy() {
-        documentExport.reset()
+        closePage()
         exports.shutdown()
         disk.post {
             runCatching { controller?.close() }
