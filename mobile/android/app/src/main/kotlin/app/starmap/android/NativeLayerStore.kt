@@ -43,7 +43,12 @@ internal class LayerColumn(def: JSONObject) {
             val point = values.optJSONObject(key) ?: return "待定位"
             return point.optString("lat") + ", " + point.optString("lon")
         }
-        val raw = values.optString(key)
+        return displayScalar(values.optString(key))
+    }
+
+    fun displayScalar(value: Any?): String {
+        if (value == null || value === JSONObject.NULL) return ""
+        val raw = value.toString()
         return choices[raw] ?: if (kind == "relation") "关联记录不可用" else raw
     }
 

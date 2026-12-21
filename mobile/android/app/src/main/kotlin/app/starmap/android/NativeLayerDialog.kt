@@ -119,6 +119,7 @@ internal class NativeLayerDialog(
     private var editing: Draft? = null
     private var lastEdit: Draft? = null
     private var returnToSearch = false
+    private var showRequestedUntil = 0L
     private var saving = false
     private var failed = false
     @Volatile private var ticket = 0L
@@ -166,6 +167,7 @@ internal class NativeLayerDialog(
                 isAppearanceLightNavigationBars = light
             }
             ViewCompat.setOnApplyWindowInsetsListener(page) { view, insets ->
+                if (insets.isVisible(WindowInsetsCompat.Type.ime())) showRequestedUntil = 0L
                 val edge = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
                     WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
                 view.setPadding(edge.left, edge.top, edge.right, edge.bottom)
@@ -299,10 +301,8 @@ internal class NativeLayerDialog(
         }
         val local = if (!saving) recent.get(query) else null
         if (local != null) {
-            // Coalesce IME composition events without waiting on SQLite.
-            replies.post {
-                if (!disposed && generation == ticket) applyHits(local, query, reset)
-            }
+            // Already on the UI thread. Bind before the input frame is drawn.
+            applyHits(local, query, reset)
             return
         }
         disk.post {
@@ -334,7 +334,8 @@ internal class NativeLayerDialog(
             }
         }
         if (!saving && editing == null && !failed && edits.isEmpty()) {
-            notice.text = if (hits.count == 0) "没有匹配的记录，请调整搜索或筛选" else "点按名称或右侧字段编辑 · 点击定位返回地图"
+            val hint = if (hits.count == 0) "没有匹配的记录，请调整搜索或筛选" else "点按名称或右侧字段编辑 · 点击定位返回地图"
+            if (notice.text != hint) notice.text = hint
         }
     }
 
@@ -432,10 +433,18 @@ internal class NativeLayerDialog(
 
     // Changing text buffers restarts the keyboard even when the field type
     // stays the same. End composition before reusing the current buffer.
-    private fun replaceInput(value: String) {
-        val text = editor.text
-        android.view.inputmethod.BaseInputConnection.removeComposingSpans(text)
-        text.replace(0, text.length, value)
+    private fun replaceInput(value: String, select: Boolean) {
+        // Send one consistent text/selection update to the IME. In particular
+        // do not restart composition between restoring a filter and its caret.
+        editor.beginBatchEdit()
+        try {
+            val text = editor.text
+            android.view.inputmethod.BaseInputConnection.removeComposingSpans(text)
+            if (!TextUtils.equals(text, value)) text.replace(0, text.length, value)
+            if (select) editor.selectAll() else editor.setSelection(text.length)
+        } finally {
+            editor.endBatchEdit()
+        }
     }
 
     private fun begin(draft: Draft) {
@@ -455,14 +464,16 @@ internal class NativeLayerDialog(
             return
         }
         editing = draft
-        returnToSearch = searchBox.hasFocus() &&
-            ViewCompat.getRootWindowInsets(searchBox)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        val visible = ViewCompat.getRootWindowInsets(editor)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        // A filtered edit continues the search session. An IME may take
+        // several frames to appear, especially after opening a field picker.
+        returnToSearch = searchBox.hasFocus() && (visible || filterText.isNotBlank())
         cancelButton.visibility = View.VISIBLE
         saveButton.visibility = View.VISIBLE
         notice.text = column.title + " · " + draft.row.title
         editor.hint = column.title
-        // While filtering, keep the already visible keyboard and validate
-        // the typed value on submit. A direct tap opens a field-specific IME.
+        // Do not restart the search keyboard for every filtered cell.
+        // A direct tap outside a search still opens a field-specific IME.
         val type = if (returnToSearch) searchInputType else when (column.kind) {
             "integer" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
             "number" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED or InputType.TYPE_NUMBER_FLAG_DECIMAL
@@ -471,11 +482,16 @@ internal class NativeLayerDialog(
         }
         if (editor.inputType != type) editor.inputType = type
         editor.error = null
-        replaceInput(previous)
-        editor.selectAll()
+        replaceInput(previous, select = true)
         editor.requestFocus()
-        if (!returnToSearch) context.getSystemService(InputMethodManager::class.java)
-            ?.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!visible && now >= showRequestedUntil) {
+            val ime = context.getSystemService(InputMethodManager::class.java)
+            if (ime?.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT) == true) {
+                // Bound retries if a hardware keyboard suppresses the request.
+                showRequestedUntil = now + 750L
+            }
+        }
     }
     private fun endEdit() {
         if (saving) return
@@ -486,12 +502,12 @@ internal class NativeLayerDialog(
         editor.error = null
         editor.hint = "搜索记录或字段值"
         if (editor.inputType != searchInputType) editor.inputType = searchInputType
-        replaceInput(filterText)
-        editor.setSelection(editor.length())
+        replaceInput(filterText, select = false)
         cancelButton.visibility = View.GONE
         saveButton.visibility = View.GONE
         editing = null
         if (!returnToSearch) {
+            showRequestedUntil = 0L
             context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(editor.windowToken, 0)
         }
     }
@@ -517,45 +533,61 @@ internal class NativeLayerDialog(
         val sentText = editing?.let { editor.text.toString() }
         val query = filterText
         val bucket = filter
-        // Let the keyboard settle while SQLite commits. The captured draft
-        // remains recoverable, and newer searches must win over this result.
+        val visibleColumn = data.columns[field]
+        // Keep the editor in place while the write is in flight. Restore
+        // the filter and bind the committed row in a single traversal.
         val pending = Runnable { if (saving) notice.text = "保存中…" }
         disk.post {
             val updated = runCatching {
                 data.save(draft.index, draft.row, draft.column, value, storage)
             }.getOrNull()
+            // A decimal may be normalized by serialization. In that case use
+            // the stored representation just like a row bound after scrolling.
+            val display = if (updated !== draft.row && updated != null &&
+                visibleColumn === draft.column && value !is Double) {
+                visibleColumn.displayScalar(value).ifBlank { "—" }
+            } else null
             // A changed title may invalidate a broad search. Deliver the receipt first.
             val result = if (updated != null) data.cachedHits(query, bucket) else null
-            replies.post acknowledge@{
+            // Only one edit can be outstanding. Deliver its confirmed value
+            // before a pending layout pass, without reordering storage work.
+            replies.postAtFrontOfQueue acknowledge@{
                 if (disposed) return@acknowledge
                 saving = false
                 replies.removeCallbacks(pending)
                 if (updated == null) {
-                    if (sentText != null) {
-                        begin(draft)
-                        editor.setText(sentText)
-                    }
                     failed = true
                     notice.text = "未确认保存，请复制草稿后返回重新打开"
                     return@acknowledge
                 }
                 if (updated !== draft.row) {
+                    if (data.columns[field] === visibleColumn) {
+                        display?.let { labels.put(updated, it) }
+                    }
                     edits[updated.id] = updated
                     lastEdit = if (undoing) null else draft
-                    undoButton.isEnabled = lastEdit != null
-                    undoButton.alpha = if (lastEdit != null) 1f else 0.45f
+                    if (undoButton.isEnabled != (lastEdit != null)) {
+                        undoButton.isEnabled = lastEdit != null
+                        undoButton.alpha = if (lastEdit != null) 1f else 0.45f
+                    }
                 }
-                notice.text = if (undoing) "已撤销" else "已保存到本机"
+                // The IME may have delivered more input after Done. Keep
+                // that text and base the next save on the confirmed revision.
+                val continued = sentText != null && !TextUtils.equals(editor.text, sentText)
+                if (continued) editing = draft.copy(row = updated)
+                else if (sentText != null) restoreSearch()
+                notice.text = when {
+                    continued -> "已保留新输入，请再次保存"
+                    undoing -> "已撤销"
+                    else -> "已保存到本机"
+                }
                 if (result != null && query == filterText && bucket == filter) {
                     applyHits(result, query, false)
                 } else refresh(false)
             }
             data.flushIndex()
         }
-        if (sentText != null) {
-            restoreSearch()
-            notice.text = "保存中…"
-        } else replies.postDelayed(pending, 80)
+        replies.postDelayed(pending, 80)
     }
 
     private companion object {

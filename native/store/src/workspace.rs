@@ -175,7 +175,8 @@ impl V5Store {
             tx.execute("INSERT INTO change_log(op_kind,target_id,library_revision,payload_json) VALUES('layer.upsert',?1,?2,?3)",
                 params![def.layer_id,revision as i64,raw.to_string()]).map_err(storage_error)?;
         }
-        for raw in rows("entries")? {
+        let entries = rows("entries")?;
+        for raw in entries {
             let id = raw["entryId"]
                 .as_str()
                 .filter(|id| !id.is_empty())
@@ -192,22 +193,47 @@ impl V5Store {
                         .map_err(storage_error)?
                         .validate()?;
                 }
-                tx.execute("INSERT INTO entries(entry_id,layer_id,entity_id,revision,values_json) VALUES(?1,?2,?3,?4,?5)
-                  ON CONFLICT(entry_id) DO UPDATE SET layer_id=excluded.layer_id, entity_id=excluded.entity_id,
-                  revision=excluded.revision,values_json=excluded.values_json",
-                    params![id,entry.layer_id,entry.entity_id,i64::try_from(entry.revision).map_err(storage_error)?,raw["values"].to_string()]).map_err(storage_error)?;
+                let row_revision = i64::try_from(entry.revision).map_err(storage_error)?;
+                let values = raw["values"].to_string();
+                let args = params![id, entry.layer_id, entry.entity_id, row_revision, values];
+                // A cell edit need not dirty either secondary index. Check both
+                // keys inside the write transaction, including NULL entity IDs.
+                let edited = entries.len() == 1
+                    && tx.prepare_cached(
+                        "UPDATE entries SET revision=?4, values_json=?5
+                         WHERE entry_id=?1 AND layer_id=?2 AND entity_id IS ?3",
+                    )
+                    .and_then(|mut stmt| stmt.execute(args))
+                    .map_err(storage_error)? == 1;
+                if !edited {
+                    tx.prepare_cached(
+                        "INSERT INTO entries(entry_id,layer_id,entity_id,revision,values_json)
+                         VALUES(?1,?2,?3,?4,?5)
+                         ON CONFLICT(entry_id) DO UPDATE SET layer_id=excluded.layer_id,
+                         entity_id=excluded.entity_id, revision=excluded.revision,
+                         values_json=excluded.values_json",
+                    )
+                    .and_then(|mut stmt| stmt.execute(args))
+                    .map_err(storage_error)?;
+                }
                 "entry.upsert"
             };
-            tx.execute("INSERT INTO change_log(op_kind,target_id,library_revision,payload_json) VALUES(?1,?2,?3,?4)",
-                params![kind,id,revision as i64,raw.to_string()]).map_err(storage_error)?;
+            tx.prepare_cached(
+                "INSERT INTO change_log(op_kind,target_id,library_revision,payload_json)
+                 VALUES(?1,?2,?3,?4)",
+            )
+            .and_then(|mut stmt| stmt.execute(params![kind, id, revision as i64, raw.to_string()]))
+            .map_err(storage_error)?;
         }
         if !change["state"].is_object() {
             return Err(storage_error("missing state"));
         }
-        tx.execute(
-            "INSERT OR REPLACE INTO meta VALUES ('workspace_state',?1)",
-            [change["state"].to_string()],
+        tx.prepare_cached(
+            "INSERT INTO meta(key,value) VALUES ('workspace_state',?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value
+             WHERE meta.value IS NOT excluded.value",
         )
+        .and_then(|mut stmt| stmt.execute([change["state"].to_string()]))
         .map_err(storage_error)?;
         tx.commit().map_err(storage_error)?;
         Ok(json!({"version":revision}))
@@ -265,6 +291,62 @@ mod tests {
         assert_eq!(rest.records.len(), 1);
         assert_eq!(rest.records[0].0, "entry-4096");
         assert!(rest.next.is_none());
+    }
+
+    #[test]
+    fn cell_edits_preserve_indexed_keys_and_log_moves_atomically() {
+        let mut db = V5Store::open_in_memory().unwrap();
+        let layer = |id: &str| json!({"layerId":id,"name":{"en":"Places"},
+            "definitionRevision":1,"fields":[],"spatialMapping":{"mode":"direct_or_binding",
+            "primaryGeometryField":"f_point","allowUnplaced":true}});
+        let mut edit = json!({"expected":1,"layers":[layer("a"),layer("b")],"state":{"revision":7},
+            "entries":[{"entryId":"x","layerId":"a","revision":1,"values":{"year":2000}}]});
+        db.workspace("local", Some(edit.clone())).unwrap();
+        db.conn.execute_batch(
+            "CREATE TEMP TABLE touched(kind TEXT);
+             CREATE TEMP TRIGGER keys_written AFTER UPDATE OF layer_id,entity_id ON entries
+             BEGIN INSERT INTO touched VALUES('keys'); END;
+             CREATE TEMP TRIGGER state_written AFTER UPDATE ON meta WHEN NEW.key='workspace_state'
+             BEGIN INSERT INTO touched VALUES('state'); END;",
+        ).unwrap();
+        edit["layers"] = json!([]);
+        edit["expected"] = json!(2);
+        edit["entries"][0]["revision"] = json!(2);
+        edit["entries"][0]["values"]["year"] = json!(2026);
+        db.workspace("local", Some(edit.clone())).unwrap();
+        let count = |db: &V5Store| db.conn.query_row(
+            "SELECT count(*) FROM touched", [], |r| r.get::<_, i64>(0),
+        ).unwrap();
+        assert_eq!(count(&db), 0);
+        let before = db.workspace("local", None).unwrap();
+        assert_eq!(before["entries"][0]["values"]["year"], 2026);
+        assert!(db.workspace("local", Some(edit.clone())).is_err());
+        edit["expected"] = json!(3);
+        edit["state"] = Value::Null;
+        edit["entries"][0]["values"]["year"] = json!(2030);
+        assert!(db.workspace("local", Some(edit.clone())).is_err());
+        assert_eq!(db.workspace("local", None).unwrap(), before);
+        edit["state"] = json!({"revision":8});
+        edit["entries"][0]["layerId"] = json!("b");
+        edit["entries"][0]["entityId"] = json!("building");
+        edit["entries"][0]["revision"] = json!(3);
+        db.workspace("local", Some(edit.clone())).unwrap();
+        assert_eq!(count(&db), 2);
+        edit["expected"] = json!(4);
+        edit["entries"][0]["entityId"] = Value::Null;
+        edit["entries"][0]["revision"] = json!(4);
+        db.workspace("local", Some(edit)).unwrap();
+        assert_eq!(count(&db), 3);
+        let after = db.workspace("local", None).unwrap();
+        assert_eq!(after["entries"][0]["layerId"], "b");
+        assert!(after["entries"][0]["entityId"].is_null());
+        assert_eq!(after["state"]["revision"], 8);
+        let versions: String = db.conn.query_row(
+            "SELECT group_concat(library_revision) FROM
+             (SELECT library_revision FROM change_log WHERE target_id='x' ORDER BY seq)",
+            [], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(versions, "2,3,4,5");
     }
 
     #[test]

@@ -83,6 +83,20 @@ class NativeLayerStoreTest {
         assertEquals("m", select.parse("m"))
     }
 
+    @Test fun confirmedScalarLabelsMatchBindingAfterScrolling() {
+        val model = load()
+        fun check(key: String, raw: Any?) {
+            val column = model.columns.first { it.key == key }
+            val stored = JSONObject(JSONObject().put(key, raw).toString())
+            assertEquals(column.display(stored), column.displayScalar(raw))
+        }
+        check("height", 0L)
+        check("height", JSONObject.NULL)
+        check("kind", "m")
+        check("kind", null)
+        check("f_title", "建筑 🗺")
+    }
+
     @Test fun mixedRevisionsFailClosed() {
         val s = NativeLayerStore("a", 4, JSONObject())
         assertThrows(IllegalStateException::class.java) {

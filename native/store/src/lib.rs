@@ -284,20 +284,17 @@ impl V5Store {
 
     fn bump_revision(tx: &rusqlite::Transaction<'_>) -> Result<u64, DomainError> {
         let cur: u64 = tx
-            .query_row(
-                "SELECT value FROM meta WHERE key = 'library_revision'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .map_err(storage_error)?.parse().map_err(storage_error)?;
+            .prepare_cached("SELECT value FROM meta WHERE key = 'library_revision'")
+            .and_then(|mut stmt| stmt.query_row([], |row| row.get::<_, String>(0)))
+            .map_err(storage_error)?
+            .parse()
+            .map_err(storage_error)?;
         let next = cur + 1;
-        tx.execute(
-            "INSERT OR REPLACE INTO meta(key, value) VALUES ('library_revision', ?1)",
-            params![next.to_string()],
-        )
-        .map_err(|e| DomainError::InvalidRequest {
-            message: format!("bump revision failed: {e}"),
-        })?;
+        tx.prepare_cached("UPDATE meta SET value=?1 WHERE key='library_revision'")
+            .and_then(|mut stmt| stmt.execute([next.to_string()]))
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("bump revision failed: {e}"),
+            })?;
         Ok(next)
     }
 
