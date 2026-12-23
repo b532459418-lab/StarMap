@@ -6,9 +6,10 @@
 
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const copy = x => JSON.parse(JSON.stringify(x));
+  const reservedIds=new Set(['prototype',...Object.getOwnPropertyNames(Object.prototype)]);
   function id(value) {
     if (typeof value !== 'string' || !value.trim() || value !== value.trim() ||
-        value === 'prototype' || value in Object.prototype) throw Error('无效标识符');
+        reservedIds.has(value)) throw Error('无效标识符');
     return value;
   }
   const keys = { layers: 'layerId', entries: 'entryId' };
@@ -38,6 +39,244 @@
     return def;
   }
 
+  // Instantiate a fresh, editable schema. Template revisions are provenance,
+  // never a pointer to a mutable definition shared by several workspaces.
+  const templates = {
+    blank: { title: '名称', fields: [] },
+    architecture: { title: '建筑', fields: [
+      ['f_material','材料'], ['f_year','建成年份','number'], ['designer','建筑师'],
+      ['building_type','建筑用途','select',['公共建筑','住宅','商业','工业遗产','其他']]
+    ] },
+    birding: { title: '物种名称', fields: [
+      ['observed_on','观测日期','date'], ['bird_count','数量','integer'],
+      ['habitat','生境','select',['湿地','林地','草地','海岸','城市','其他']],
+      ['season','迁徙季','select',['春迁','夏繁','秋迁','越冬','留鸟']]
+    ] },
+    cinema: { title: '取景地', fields: [
+      ['production','影片名称'], ['camera','机位'], ['tone','胶片色调'],
+      ['watchlist','片单'], ['reference','参考链接','url']
+    ] },
+    travel: { title:'地点', fields: [
+      ['route','路线'], ['category','类别','select',['咖啡馆','书店','餐厅','展馆','其他']],
+      ['visit_on','到访日期','date'], ['budget','预算','number']
+    ] }
+  };
+  function instantiate(raw, templateKey) {
+    if (!own(templates,templateKey)) throw Error('未知图层模板');
+    const spec=templates[templateKey];
+    const field=(key,label,type='text',options)=>({
+      key, label:{'zh-Hans':label}, type, required:key==='f_title',
+      ...(options ? {options:options.map((label,i)=>({id:key+'_'+i,label}))} : {})
+    });
+    const fields=[field('f_title',spec.title), ...spec.fields.map(args=>field(...args)),
+      field('f_status','状态'), field('f_point','坐标','point'), field('f_note','笔记')];
+    const panelKeys=fields.filter(f=>!builtin.has(f.key)).map(f=>f.key);
+    return layer({...raw,templateKey,templateVersion:1,fields,
+      views:[{id:'map',geometryField:'f_point',default:true},{id:'table',columns:fields.map(f=>f.key)}],
+      panels:[{id:'place',titleField:'f_title',fieldKeys:panelKeys}]
+    });
+  }
+
+  // Keep linked templates in one schema transaction. A species has a stable
+  // identity, so two observations can point to it even after a rename.
+  function instantiateLayers(raw, templateKey) {
+    const main=instantiate(raw,templateKey);
+    if (templateKey!=='birding') return [main];
+    const species=instantiate({layerId:main.layerId+':species',displayName:main.displayName+' · 物种'},'blank');
+    species.templateKey='birding_species';
+    species.fields[0].label['zh-Hans']='物种名';
+    species.reverseLink={sourceLayerId:main.layerId,fieldKey:'species_ref'};
+    main.fields[0].label['zh-Hans']='观测名称';
+    main.fields.splice(1,0,{key:'species_ref',type:'relation',label:{'zh-Hans':'关联物种'},
+      required:false,targetLayerId:species.layerId});
+    main.panels[0].fieldKeys.unshift('species_ref');
+    main.views[1].columns.splice(1,0,'species_ref');
+    return [main,species];
+  }
+
+  const optionId=o=>typeof o==='object' ? o.id : o;
+  const optionLabel=o=>typeof o!=='object' ? String(o) :
+    typeof o.label==='string' ? o.label : name(o.label) || String(o.id);
+  function valueLabel(field,value) {
+    if (value == null) return '';
+    if (typeof value==='boolean') return value ? '是' : '否';
+    if (field.type==='select' && Array.isArray(field.options)) {
+      const item=field.options.find(o=>String(optionId(o))===String(value));
+      if (item!=null) return optionLabel(item);
+    }
+    return typeof value==='object' ? JSON.stringify(value) : String(value);
+  }
+
+  const fold=value=>String(value).normalize('NFKC').toLowerCase();
+  // One layer per index. Only declared, searchable columns contribute text.
+  // Missing values, zero and false have distinct display and query semantics.
+  const blockSize=128;
+  // 1 KiB per 128 rows. A missing trigram safely rules out the whole
+  // block. Hash collisions, separators and Unicode boundaries are always
+  // resolved by the same exact string check as a small layer.
+  function trigram(text,i) {
+    return (text.charCodeAt(i)*12769 + text.charCodeAt(i+1)*113 + text.charCodeAt(i+2)) & 8191;
+  }
+  function refreshBlock(block) {
+    const text=block.text=block.group.map(item=>item.hay).join("\0");
+    const bits=block.bits;
+    bits.fill(0);
+    for (let i=0;i<text.length-2;i++) {
+      const hash=trigram(text,i);
+      bits[hash>>>5] |= 1<<(hash&31);
+    }
+  }
+  class LayerIndex {
+    constructor(def,rows,describe,label=valueLabel) {
+      this.label=label;
+      this.rows=rows;
+      this.byId=new Map();
+      this.recent=[];
+      this.columns=fields(def).filter(f=>f.searchable!==false && !f.hidden);
+      this.describe=describe;
+      this.counts={visited:0,wishlist:0,unplaced:0};
+      // Keep search strings in display order. Lookups by ID are for edits;
+      // a keystroke should not perform 100,000 Map lookups.
+      this.ordered=[];
+      this.blocks=[];
+      this.appendRange(0);
+    }
+    // During a cold read the next page is already in flight. Only use
+    // this on the unpublished index, before its first query or edit.
+    appendRange(start) {
+      for (let i=start;i<this.rows.length;i++) {
+        const row=this.rows[i], item=this.describeItem(row);
+        this.byId.set(row.entryId,item);
+        this.counts[item.state]++;
+        this.ordered.push(item);
+      }
+      this.packSearchBlocks();
+    }
+    // Skip entire groups using a native substring scan. Still check matching
+    // rows individually: adjacent values can never make a cross-row match.
+    packSearchBlocks() {
+      if (this.ordered.length<4096) {
+        // A deletion can also move a previously packed layer below the threshold.
+        for (const item of this.ordered) item.block=null;
+        return;
+      }
+      // Extend alongside page reads. Only the final partial group can grow.
+      const tail=this.blocks.at(-1);
+      if (tail && tail.group.length<blockSize) this.blocks.pop();
+      for (let start=this.blocks.length*blockSize;start<this.ordered.length;start+=blockSize) {
+        const group=this.ordered.slice(start,start+blockSize);
+        const block={group,text:null,bits:new Uint32Array(256)};
+        refreshBlock(block);
+        for (const item of group) item.block=block;
+        this.blocks.push(block);
+      }
+    }
+    describeItem(row) {
+      const {state,text}=this.describe(row);
+      let hay=text;
+      for (const f of this.columns) {
+        const value=row.values?.[f.key];
+        if (value==null) continue;
+        hay+="\n"+this.label(f,value);
+        if (typeof value==='boolean') hay+="\n"+String(value);
+      }
+      return {row,state,hay:fold(hay),block:null};
+    }
+    update(row,remove=false) {
+      const prev=this.byId.get(row.entryId);
+      if (prev) this.counts[prev.state]--;
+      if (remove || !prev) {
+        this.recent.length=0;
+        this.ordered=null;
+        this.blocks=[];
+      }
+      if (remove) {
+        this.byId.delete(row.entryId);
+        return;
+      }
+      const item=this.describeItem(row);
+      this.counts[item.state]++;
+      if (!prev) {
+        this.byId.set(row.entryId,item);
+        return;
+      }
+      // Preserve results through unrelated edits, but invalidate every search
+      // whose membership or row reference changes, including an older prefix.
+      for (let i=this.recent.length-1;i>=0;i--) {
+        const {term,filter}=this.recent[i];
+        const matches=x=>(filter==='all'||x.state===filter) && x.hay.includes(term);
+        if (prev.row!==row || matches(prev)!==matches(item)) this.recent.splice(i,1);
+      }
+      if (prev.block && item.hay!==prev.hay) prev.block.text=null;
+      // The packed group owns prev. Keep its link across every edit.
+      item.block=prev.block;
+      Object.assign(prev,item);
+    }
+    query(search,filter) {
+      const term=fold(search.trim());
+      if (!term && filter==='all') return this.rows;
+      let narrow=null;
+      for (const hit of this.recent) {
+        if (hit.filter!==filter) continue;
+        if (hit.term===term) return hit.rows;
+        if (hit.rows.length<=16384 && term.includes(hit.term) &&
+            (!narrow || hit.rows.length<narrow.length)) narrow=hit.rows;
+      }
+      if (!this.ordered) {
+        this.ordered=this.rows.map(row=>this.byId.get(row.entryId));
+        this.packSearchBlocks();
+      }
+      const rows=[];
+      const collect=items=>{
+        for (const item of items) {
+          if (filter!=='all' && item.state!==filter) continue;
+          if (!term || item.hay.includes(term)) rows.push(item.row);
+        }
+      };
+      if (narrow) {
+        for (const row of narrow) {
+          if (this.byId.get(row.entryId).hay.includes(term)) rows.push(row);
+        }
+      } else if (term && this.blocks.length) {
+        // Probe the suffix first. Cap work even for a pasted paragraph.
+        const probes=[];
+        for (let i=term.length-3;i>=0 && probes.length<8;i--) probes.push(trigram(term,i));
+        blocks: for (const block of this.blocks) {
+          if (block.text===null) refreshBlock(block);
+          for (const hash of probes) {
+            if (!(block.bits[hash>>>5] & (1<<(hash&31)))) continue blocks;
+          }
+          if (block.text.includes(term)) collect(block.group);
+        }
+      } else collect(this.ordered);
+      // Keep common prefixes for backspace and retyping. Bound both the
+      // number of keys and total retained row references, except for the
+      // current result which the view itself needs.
+      this.recent.unshift({term,filter,rows});
+      let retained=rows.length;
+      for (let i=1;i<this.recent.length;i++) {
+        retained+=this.recent[i].rows.length;
+        if (i===16 || retained>400000) {
+          this.recent.length=i;
+          break;
+        }
+      }
+      return rows;
+    }
+  }
+
+  // The same collection backs rendering, selection and confirmation. Never
+  // resolve a filtered operation against the full layer at commit time.
+  function batchTargets(visible,selection) {
+    return visible.filter(row=>(!selection.size || selection.has(row.entryId)) && row.status!=='visited');
+  }
+  function windowRange(count,scroll,height,stride,ahead=6) {
+    const first=Math.min(Math.max(0,count-1),Math.floor(Math.max(0,scroll)/stride));
+    const start=Math.max(0,first-5);
+    const end=Math.min(count,first+Math.ceil(height/stride)+ahead);
+    return {start,end,top:start*stride,bottom:(count-end)*stride};
+  }
+
   function entry(row) {
     const values = {...row.values};
     const prior = row.values ? display({values}) : null;
@@ -56,7 +295,7 @@
 
   function display(e) {
     const v = e.values, p = v.f_point;
-    return {...e, title:v.f_title ?? '', material:v.f_material ?? '', year:v.f_year ?? null,
+    return {entryId:e.entryId,layerId:e.layerId,entityId:e.entityId,revision:e.revision,values:v, title:v.f_title ?? '', material:v.f_material ?? '', year:v.f_year ?? null,
       status:v.f_status || 'visited', note:v.f_note ?? '', city:v.f_city ?? '', artKey:v.f_art_key ?? null,
       lat:p?.lat ?? null, lon:p?.lon ?? null, precision:p?.precision || 'exact'};
   }
@@ -128,6 +367,83 @@
     });
   }
 
+  // Android already supplied this workspace through the trusted page port.
+  // Return only the open layer, in bounded, pull-driven messages. UTF-16
+  // lengths work on both sides, including newlines and supplementary text.
+  function nativeLayerPages(source, def, rows, tags) {
+    if (source.scope!=='local' || !source.rows.layers.has(def.layerId)) throw Error('非本地图层');
+    const version=source.version, count=rows.length, snapshot=source.rows;
+    const columns=def.fields.filter(f=>!f.hidden);
+    const searchable=columns.filter(f=>f.searchable!==false).map(field=>{
+      const labels=new Map((field.options || []).map(o=>[String(optionId(o)),optionLabel(o)]));
+      if (field.key==='f_status' && !labels.size) {
+        labels.set('visited','已打卡').set('queued','想去收藏').set('revisit','值得二刷');
+      }
+      return {key:field.key,type:field.type,targetLayerId:field.targetLayerId,labels};
+    });
+    const targets=new Set(columns.filter(f=>f.type==='relation').map(f=>f.targetLayerId));
+    function related(field,key) {
+      const item=snapshot.entries.get(key);
+      return item?.layerId===field.targetLayerId ? item.values.f_title || '未命名记录' : '关联记录不可用';
+    }
+    function describe(values, state, raw) {
+      let text=raw+'\n'+(state==='unplaced'?'待定位':state==='wishlist'?'想去收藏':
+        raw==='revisit'?'值得二刷':'已打卡');
+      for (const f of searchable) {
+        const v=values[f.key];
+        if (v==null) continue;
+        let part;
+        if (f.type==='relation') part=related(f,v);
+        else if (f.key==='f_point') part=v.lat+', '+v.lon;
+        else if (f.labels.size) part=f.labels.get(String(v)) ?? valueLabel(f,v);
+        else part=valueLabel(f,v);
+        text+='\n'+part;
+        if (f.type==='boolean') text+='\n'+v;
+        if (f.key==='f_material') text+='\n'+(Object.hasOwn(tags,v)?tags[v]:'');
+      }
+      return fold(text);
+    }
+    function* project() {
+      for (const view of rows) {
+        const entry=snapshot.entries.get(view.entryId);
+        if (entry?.layerId!==def.layerId) throw Error('图层记录已变化');
+        const v=entry.values, point=v.f_point;
+        const status=String(v.f_status??'').toLowerCase();
+        const raw=status.trim()?status:'visited';
+        const state=typeof point?.lat!=='number'||typeof point?.lon!=='number' ? 'unplaced' :
+          ['visited','reviewed','revisit'].includes(raw)?'visited':'wishlist';
+        yield ['r',entry.entryId,entry.entityId??'',entry.revision,v.f_title??'',state,describe(v,state,raw),JSON.stringify(v)];
+      }
+      if (targets.size) for (const item of snapshot.entries.values()) {
+        if (targets.has(item.layerId)) yield ['l',item.layerId,item.entryId,item.values.f_title||'未命名记录'];
+      }
+    }
+    const it=project();
+    let sequence=0, done=false;
+    const valid=()=>source.scope==='local' && source.version===version && source.rows===snapshot && rows.length===count;
+    return {
+      header:{definition:def,count,version,state:{dirty:source.dirty,revision:source.revision}},
+      next(page) {
+        if (done || page!==sequence || !valid()) throw Error('图层快照已失效');
+        sequence++;
+        const parts=[];
+        let size=0;
+        const limit=page===0?64:2048;
+        for (let i=0;i<limit && size<512*1024;i++) {
+          const item=it.next();
+          if (item.done) {done=true;break;}
+          parts.push(item.value[0]);
+          for (let j=1;j<item.value.length;j++) {
+            const s=String(item.value[j]);
+            parts.push(s.length,':',s);
+            size+=s.length+8;
+          }
+        }
+        return (done?'1':'0')+parts.join('');
+      }
+    };
+  }
+
   class Workspace {
     constructor(scope, native) {
       this.scope = scope;
@@ -138,22 +454,52 @@
       this.rows = {layers:new Map(),entries:new Map()};
       this.revision = 0;
     }
-    async storage(change) {
-      return this.native ? this.native(this.scope, change) : browser(await this.db, change);
+    async storage(change, page) {
+      return this.native ? this.native(this.scope, change, page) : browser(await this.db, change);
     }
     run(fn) {
       const next = this.tail.then(()=>fn());
       this.tail = next.catch(()=>{});
       return next;
     }
-    async open() {
-      const data = await this.storage();
-      this.version = data.version;
-      this.revision = data.state.revision || 0;
-      this.dirty = data.state.dirty || this.dirty;
-      for (const row of data.layers) this.rows.layers.set(id(row.layerId), layer(row));
-      for (const row of data.entries) this.rows.entries.set(id(row.entryId), entry(row));
-      return this.snapshot();
+    async open(snapshot=true,preparePage=null) {
+      // Work off to the side until the last cursor arrives. A revision change,
+      // truncated reply or duplicate ID must never expose a partial library.
+      let page=await this.storage(undefined, {});
+      const {version,state}=page, layers=new Map(), entries=new Map();
+      for (const row of page.layers) layers.set(id(row.layerId),layer(row));
+      if (Array.isArray(page.entries)) {
+        // IndexedDB and older hosts still provide the original snapshot.
+        for (const row of page.entries) entries.set(id(row.entryId),entry(row));
+      } else {
+        for (;;) {
+          if (page.version!==version || !Array.isArray(page.records)) throw Error("资料库版本已变化，请重新打开");
+          if (page.next!==null && (!page.next || page.records.at(-1)?.[0]!==page.next)) {
+            throw Error("记录分页位置不正确");
+          }
+          // Let the native disk thread prepare one more page while JS indexes
+          // this one. Nothing becomes visible until the entire read succeeds.
+          const following=page.next===null ? null : this.storage(undefined,{version,after:page.next});
+          following?.catch(()=>{}); // This page may fail validation before the await.
+          const batch=preparePage ? [] : null;
+          for (const [entryId,layerId,entityId,revision,values] of page.records) {
+            if (!layers.has(layerId) || entries.has(entryId) || !values ||
+                typeof values!=="object" || Array.isArray(values)) throw Error("记录分页数据不完整");
+            id(entryId);
+            const record={entryId,layerId,entityId,revision,values};
+            entries.set(entryId,record);
+            if (batch) batch.push(record);
+          }
+          if (preparePage) preparePage(batch,layers,entries.size);
+          if (!following) break;
+          page=await following;
+        }
+      }
+      this.version=version;
+      this.revision=state.revision || 0;
+      this.dirty=state.dirty || {layers:{},entries:{}};
+      this.rows={layers,entries};
+      if (snapshot) return this.snapshot();
     }
     snapshot() {
       return {layers:[...this.rows.layers.values()].map(copy), entries:[...this.rows.entries.values()].map(e=>display(copy(e)))};
@@ -322,5 +668,33 @@
     }
   }
 
-  root.StarMapWorkspace = {Workspace, fields, layer, entry, display, name, builtin, writeDocument};
+  // Default search only scans the current layer. Cross-layer search ("我的资料")
+  // is explicit, attributes each hit to its owning layer, and filters by authorized layers.
+  function searchLayers(indexesByLayerId, options = {}) {
+    const {
+      currentLayerId = null,
+      scope = 'current',
+      query = '',
+      filter = 'all',
+      authorizedLayerIds = null,
+    } = options;
+    const allowed = authorizedLayerIds ? new Set(authorizedLayerIds) : null;
+    const isAllowed = layerId => !allowed || allowed.has(layerId);
+    const hits = [];
+    if (scope === 'current') {
+      if (!currentLayerId || !isAllowed(currentLayerId)) return hits;
+      const idx = indexesByLayerId.get(currentLayerId);
+      if (!idx) return hits;
+      for (const row of idx.query(query, filter)) hits.push({ layerId: currentLayerId, row });
+      return hits;
+    }
+    if (scope !== 'my_library') throw Error('未知搜索范围');
+    for (const [layerId, idx] of indexesByLayerId.entries()) {
+      if (!isAllowed(layerId)) continue;
+      for (const row of idx.query(query, filter)) hits.push({ layerId, row });
+    }
+    return hits;
+  }
+
+  root.StarMapWorkspace = {nativeLayerPages, instantiate, instantiateLayers, optionId, optionLabel, valueLabel, LayerIndex, searchLayers, batchTargets, windowRange, Workspace, fields, layer, entry, display, name, builtin, writeDocument};
 })(typeof window === 'object' ? window : globalThis);

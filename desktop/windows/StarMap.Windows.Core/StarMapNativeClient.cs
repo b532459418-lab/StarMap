@@ -71,6 +71,9 @@ public sealed class StarMapNativeClient : IDisposable
         return new StarMapNativeClient(opened.Handle, opened, dbPath);
     }
 
+    public string WorkspacePage(string scope, JsonElement page) =>
+        CallInvokeRaw(new { op = "workspace_page", scope, page });
+
     public string Workspace(string scope, JsonElement? change) =>
         CallInvokeRaw(new { op = "workspace", scope, change });
 

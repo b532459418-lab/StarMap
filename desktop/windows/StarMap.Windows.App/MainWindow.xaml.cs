@@ -233,13 +233,17 @@ public sealed partial class MainWindow : Window
         {
             var scope = request.GetProperty("scope").GetString()!;
             JsonElement? change = request.TryGetProperty("change", out var delta) ? delta : null;
-            result = await Task.Run(() => _viewModel.Client.Workspace(scope, change));
+            result = request.TryGetProperty("page", out var cursor)
+                ? await Task.Run(() => _viewModel.Client.WorkspacePage(scope, cursor))
+                : await Task.Run(() => _viewModel.Client.Workspace(scope, change));
         }
         catch (Exception)
         {
             result = "{\"ok\":false}";
         }
-        await ExecuteScriptAsync($"window.StarMapApp?.receiveStorage({JsonSerializer.Serialize(token)}, JSON.parse({JsonSerializer.Serialize(result)}));");
+        // Navigation or teardown may race the SQLite reply.
+        if (!_webViewReady || MapWebView.CoreWebView2 is not { } core || core.Source != HostUrl) return;
+        core.PostWebMessageAsString($"{token}\n{result}");
     }
 
     private void HandleProjectionChanged(JsonElement root)

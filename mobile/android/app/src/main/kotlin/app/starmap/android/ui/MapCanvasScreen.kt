@@ -1,6 +1,7 @@
 package app.starmap.android.ui
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -10,6 +11,8 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebMessage
+import android.webkit.WebMessagePort
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -41,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
+import app.starmap.android.work.AttachmentPacing
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.util.UUID
@@ -84,10 +88,142 @@ data class MapCanvasUiState(
     val lastActionBanner: String? = null,
 )
 
+// One channel per trusted page. Receive off the UI queue (which can be
+// occupied by keyboard and layout work). Only touch the port on the UI
+// thread when sending. No capability survives navigation or renderer replacement.
+private class StorageChannel {
+    private class Receipt(val id: String, val wire: String)
+    private class Session(val port: WebMessagePort, val key: String, val submit: (String) -> Boolean) {
+        // At most one small, completed edit. The port still delivers every
+        // reply, including any displaced by the next write on this session.
+        val latest = AtomicReference<Receipt?>(null)
+        // Library looper only. At most one projection page is outstanding.
+        var awaiting: ((String) -> Unit)? = null
+        var timeout: Runnable? = null
+    }
+    private val current = AtomicReference<Session?>(null)
+
+    fun reset() {
+        current.getAndSet(null)?.port?.close()
+    }
+
+    // Called on the JavaScript bridge thread. Never wait for disk or UI.
+    // Only this document has the key delivered over its private port.
+    fun enqueueEdit(key: String, wire: String): Boolean {
+        val session = current.get() ?: return false
+        if (key != session.key || wire.length > 16384) return false
+        return session.submit(wire)
+    }
+
+    // This synchronous bridge method only inspects memory. It never queues
+    // work, reads SQLite, retries the write or waits for an in-flight edit.
+    fun takeEditReceipt(key: String, id: String): String? {
+        val session = current.get() ?: return null
+        if (key != session.key) return null
+        val receipt = session.latest.get() ?: return null
+        if (receipt.id != id || !session.latest.compareAndSet(receipt, null)) return null
+        return receipt.wire.takeIf { current.get() === session }
+    }
+
+    fun connect(
+        sender: WebView, receiver: Handler, replies: Handler, workspace: (JSONObject) -> String,
+        openTable: (JSONObject, (Int, (String) -> Unit) -> Unit, (JSONObject) -> Unit) -> Unit,
+    ) {
+        if (sender.url != MAP_HOST_ASSET_URL || current.get() != null) return
+        val ports = sender.createWebMessageChannel()
+        val local = ports[0]
+        val key = UUID.randomUUID().toString()
+        fun receive(wire: String, editOnly: Boolean) {
+            val session = current.get()?.takeIf { it.port === local } ?: return
+            if (!editOnly && wire.startsWith("starmap.rows.")) {
+                session.awaiting?.invoke(wire)
+                return
+            }
+            runCatching {
+                val msg = JSONObject(wire)
+                if (editOnly && (msg.has("page") || msg.optJSONObject("change") == null)) return
+                val id = msg.getString("requestId")
+                if (id.length !in 1..64 || '\n' in id) return
+                if (!editOnly && msg.optString("type") == "native_table" && msg.optString("scope") == "local") {
+                    replies.post {
+                        if (current.get() !== session || sender.url != MAP_HOST_ASSET_URL) return@post
+                        val pull: (Int, (String) -> Unit) -> Unit = { page, deliver ->
+                            // Execute on the same serial looper as SQLite and decoding.
+                            val key = "starmap.rows.$id.$page"
+                            session.timeout?.let { receiver.removeCallbacks(it) }
+                            val timeout = Runnable {
+                                session.timeout = null
+                                session.awaiting = null
+                                deliver("!")
+                            }
+                            session.timeout = timeout
+                            session.awaiting = { frame ->
+                                if (frame.startsWith("$key\n")) {
+                                    receiver.removeCallbacks(timeout)
+                                    session.timeout = null
+                                    session.awaiting = null
+                                    deliver(frame.substring(key.length + 1))
+                                }
+                            }
+                            receiver.postDelayed(timeout, 15_000)
+                            replies.post {
+                                if (current.get() === session) local.postMessage(WebMessage(key))
+                            }
+                        }
+                        openTable(msg, pull) { result ->
+                            receiver.post {
+                                session.timeout?.let { receiver.removeCallbacks(it) }
+                                session.timeout = null
+                                session.awaiting = null
+                            }
+                            if (current.get() === session && sender.url == MAP_HOST_ASSET_URL) {
+                                val response = JSONObject().put("ok", true).put("data", result)
+                                local.postMessage(WebMessage("$id\n$response"))
+                            }
+                        }
+                    }
+                    return
+                }
+                if (msg.optString("type") != "workspace") return
+                val result = workspace(msg)
+                val message = "$id\n$result"
+                if (editOnly && message.length <= 4096) session.latest.set(Receipt(id, message))
+                replies.post {
+                    if (current.get() === session && sender.url == MAP_HOST_ASSET_URL) {
+                        local.postMessage(WebMessage(message))
+                    }
+                }
+            }.onFailure { Log.w(MAP_CANVAS_TAG, "Workspace message unavailable") }
+        }
+        current.set(Session(local, key) { wire -> receiver.post { receive(wire, true) } })
+        local.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+            override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                val wire = message.data ?: return
+                if (wire == "starmap.search") {
+                    if (current.get()?.port === local) AttachmentPacing.noteInteraction()
+                } else receive(wire, false)
+            }
+        }, receiver)
+        sender.postWebMessage(
+            WebMessage("starmap.workspace.v1", arrayOf(ports[1])),
+            Uri.parse("https://$MAP_HOST_VIRTUAL_HOST"),
+        )
+        local.postMessage(WebMessage("starmap.edit.$key"))
+        local.postMessage(WebMessage("starmap.table.v2"))
+    }
+}
+
 private class StarMapAndroidJsBridge(
+    private val channel: StorageChannel,
     private val mainHandler: Handler,
     private val onMessageOnMainThread: (String) -> Unit,
 ) {
+    @JavascriptInterface
+    fun enqueueEdit(key: String, wire: String): Boolean = channel.enqueueEdit(key, wire)
+
+    @JavascriptInterface
+    fun takeEditReceipt(key: String, id: String): String? = channel.takeEditReceipt(key, id)
+
     @JavascriptInterface
     fun postMessage(payload: String) {
         mainHandler.post {
@@ -103,6 +239,10 @@ fun MapCanvasScreen(
     onHostReady: (MapViewportState) -> Unit,
     onAppMessage: (JSONObject) -> Unit,
     onRequest: (JSONObject, (String) -> Unit) -> Unit,
+    workspaceHandler: Handler,
+    replyHandler: Handler,
+    onWorkspace: (JSONObject) -> String,
+    onTable: (JSONObject, (Int, (String) -> Unit) -> Unit, (JSONObject) -> Unit) -> Unit,
     onPageClosed: () -> Unit,
     onChooseMedia: (android.webkit.ValueCallback<Array<android.net.Uri>>) -> Unit,
     onPhotoScriptConsumed: () -> Unit = {},
@@ -147,6 +287,7 @@ fun MapCanvasScreen(
     ) {
         if (webViewErrorMessage == null) {
             key(webViewRetryNonce) {
+                val channel = remember { StorageChannel() }
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { context ->
@@ -195,6 +336,7 @@ fun MapCanvasScreen(
                             webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                                     grant.set(null)
+                                    channel.reset()
                                     if (webViewRef === view) latestOnPageClosed()
                                 }
 
@@ -268,6 +410,7 @@ fun MapCanvasScreen(
                                         MAP_CANVAS_TAG,
                                         "WebView render process gone (didCrash=${detail?.didCrash()})",
                                     )
+                                    channel.reset()
                                     hostReady = false
                                     if (webViewRef === view) webViewRef = null
                                     webViewErrorMessage = "地图渲染进程意外中断，点击下方按钮即可重新加载"
@@ -276,20 +419,28 @@ fun MapCanvasScreen(
                             }
 
                             addJavascriptInterface(
-                                StarMapAndroidJsBridge(mainHandler) { rawPayload ->
+                                StarMapAndroidJsBridge(channel, mainHandler) { rawPayload ->
                                     runCatching {
                                         val msg = JSONObject(rawPayload)
                                         if (msg.optString("type") == "ready") {
                                             hostReady = true
                                             val vp = parseViewport(msg.optJSONObject("viewport"))
                                             latestOnHostReady(vp)
+                                            if (webViewRef === this) {
+                                                // The original bridge also serves older clients and the first page.
+                                                runCatching { channel.connect(this, workspaceHandler, replyHandler, onWorkspace, onTable) }
+                                                    .onFailure { channel.reset() }
+                                            }
                                         } else if (msg.optString("type") in listOf("workspace", "document")) {
                                             val sender = this
-                                            val id = JSONObject.quote(msg.getString("requestId"))
+                                            val id = msg.getString("requestId")
                                             if (webViewRef === sender && sender.url == MAP_HOST_ASSET_URL) latestOnRequest(msg) { result ->
                                                 if (webViewRef === sender && sender.url == MAP_HOST_ASSET_URL) {
-                                                    val data = JSONObject.quote(result)
-                                                    sender.evaluateJavascript("window.StarMapApp?.receiveStorage($id,JSON.parse($data))", null)
+                                                    // Never quote the database into JavaScript source on the UI thread.
+                                                    sender.postWebMessage(
+                                                        WebMessage("$id\n$result"),
+                                                        Uri.parse("https://$MAP_HOST_VIRTUAL_HOST"),
+                                                    )
                                                 }
                                             }
                                         } else {
@@ -311,6 +462,7 @@ fun MapCanvasScreen(
                     // during its first recomposition. Release only the outgoing view.
                     onReset = null,
                     onRelease = { webView ->
+                        channel.reset()
                         if (webViewRef === webView) {
                             latestOnPageClosed()
                             webViewRef = null

@@ -5,6 +5,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
@@ -22,6 +25,7 @@ import androidx.compose.ui.Modifier
 import app.starmap.android.ui.MapCanvasScreen
 import app.starmap.android.ui.MapCanvasUiState
 import app.starmap.android.ui.MapViewportState
+import app.starmap.android.work.AttachmentPacing
 import app.starmap.mobile.OfflineCaptureController
 import app.starmap.mobile.SqliteRuntimeAudit
 import app.starmap.mobile.StarMapMobileBridge
@@ -38,16 +42,28 @@ import java.util.Locale
  */
 class MainActivity : ComponentActivity() {
 
+    private var layerDialog: NativeLayerDialog? = null
+    private var layerCache: NativeLayerStore? = null
     private var bridge: StarMapMobileBridge? = null
     private var controller: OfflineCaptureController? = null
     private var currentViewport: MapViewportState = MapViewportState(
         projection = StarMapMobileBridge.PROJECTION_GLOBE_3D,
     )
     private var sqliteVersionLabel: String = "离线"
-    private var activeLayerId: String = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID
     private var mediaCallback: android.webkit.ValueCallback<Array<Uri>>? = null
-    private val disk = java.util.concurrent.Executors.newSingleThreadExecutor()
-    private val documentExport = DocumentExport(this, disk)
+    // Receive messages directly on the serial SQLite looper. A slow
+    // document provider must not sit ahead of a foreground edit.
+    private val libraryThread = HandlerThread(
+        "StarMap library", android.os.Process.THREAD_PRIORITY_FOREGROUND,
+    ).apply { start() }
+    private val disk = Handler(libraryThread.looper)
+    private val exports = java.util.concurrent.Executors.newSingleThreadExecutor()
+    // A committed edit should not wait behind the next layout traversal.
+    // The WebView API still runs on the main looper.
+    private val replies = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        Handler.createAsync(Looper.getMainLooper())
+    } else Handler(Looper.getMainLooper())
+    private val documentExport = DocumentExport(this, exports)
     private var nextScriptNonce: Long = 0L
 
     private var mapUiState by mutableStateOf(
@@ -73,7 +89,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Queue open, bridge calls and close in order, without blocking the first frame.
-        disk.execute { initializeOfflineLibrary() }
+        disk.post { initializeOfflineLibrary() }
 
         setContent {
             MaterialTheme {
@@ -90,9 +106,16 @@ class MainActivity : ComponentActivity() {
                     onAppMessage = { msg -> handleWebAppMessage(msg) },
                     onRequest = { msg, reply ->
                         if (msg.optString("type") == "document") documentExport.handle(msg, reply)
-                        else persistWorkspace(msg, reply)
+                        else disk.post {
+                            val result = persistWorkspace(msg)
+                            replies.post { if (!isDestroyed) reply(result) }
+                        }
                     },
-                    onPageClosed = documentExport::reset,
+                    workspaceHandler = disk,
+                    replyHandler = replies,
+                    onWorkspace = ::persistWorkspace,
+                    onTable = ::openTable,
+                    onPageClosed = ::closePage,
                     onPhotoScriptConsumed = {
                         mapUiState = mapUiState.copy(pendingPhotoScript = null)
                     },
@@ -102,14 +125,60 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onDestroy() {
+    private fun openTable(
+        msg: JSONObject, pull: (Int, (String) -> Unit) -> Unit, reply: (JSONObject) -> Unit,
+    ) {
+        if (isFinishing || isDestroyed || layerDialog != null) {
+            reply(JSONObject().put("view", "table"))
+            return
+        }
+        val cached = layerCache?.takeIf { it.layer == msg.optString("layerId") && it.version == msg.optLong("version") }
+        layerCache = null
+        val dialog = NativeLayerDialog(this, msg, disk, replies, ::persistWorkspace, cached, pull) { store, result ->
+            if (layerDialog != null && !isDestroyed) {
+                layerDialog = null
+                layerCache = store
+                reply(result)
+            }
+        }
+        // The editor has its own window. Keep the map and its message
+        // port alive, but exclude the covered activity from IME redraws.
+        val background = findViewById<android.view.View>(android.R.id.content)
+        val previousVisibility = background.visibility
+        dialog.setOnDismissListener {
+            if (layerDialog == null || layerDialog === dialog) background.visibility = previousVisibility
+        }
+        layerDialog = dialog
+        dialog.start()
+        background.visibility = android.view.View.INVISIBLE
+    }
+
+    private fun closePage() {
+        layerDialog?.release()
+        layerDialog = null
+        layerCache = null
         documentExport.reset()
-        disk.execute {
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        layerCache = null
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        AttachmentPacing.noteInteraction()
+    }
+
+    override fun onDestroy() {
+        closePage()
+        exports.shutdown()
+        disk.post {
             runCatching { controller?.close() }
             controller = null
             bridge = null
         }
-        disk.shutdown()
+        libraryThread.quitSafely()
         super.onDestroy()
     }
 
@@ -133,10 +202,6 @@ class MainActivity : ComponentActivity() {
             )
 
             ensureStarterWorkspaceSeeded(nativeBridge, captureController)
-            captureController.ensureDefaultMapDocument(
-                layerId = activeLayerId,
-                includeObservationLayer = false,
-            )
         } catch (t: Throwable) {
             Log.w(TAG, "Native storage unavailable; refusing unconfirmed edits", t)
             runCatching { controller?.close() }
@@ -150,14 +215,10 @@ class MainActivity : ComponentActivity() {
         nativeBridge: StarMapMobileBridge,
         captureController: OfflineCaptureController,
     ) {
-        val persistedLayers = runCatching { captureController.listLayers() }.getOrDefault(emptyList())
-        if (persistedLayers.isNotEmpty()) {
-            activeLayerId = persistedLayers
-                .firstOrNull { it.layerId == OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID }
-                ?.layerId
-                ?: persistedLayers.first().layerId
-            return
-        }
+        // A map upsert advances the library revision even if nothing changed.
+        // Only seed a new workspace. Never replace an existing user's map,
+        // or treat a failed read as permission to create sample content.
+        if (captureController.listLayers().isNotEmpty()) return
 
         val handle = captureController.sessionHandle
         val archLayer = JSONObject().apply {
@@ -185,11 +246,11 @@ class MainActivity : ComponentActivity() {
             )
         }
         nativeBridge.createLayer(handle, archLayer)
-        activeLayerId = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID
 
         seedBuilding(nativeBridge, handle, RIVERBEND_ENTITY_ID, "河湾图书馆", "concrete", 2018, "revisit", "rec-android-riverbend", 35.6812, 139.7671)
         seedBuilding(nativeBridge, handle, TIMBER_ENTITY_ID, "木屋展亭", "timber", 2021, "visited", "rec-android-timber", 47.3769, 8.5417)
         seedBuilding(nativeBridge, handle, NORTH_WHARF_ENTITY_ID, "北岸旧仓", "brick", 1954, "queued", "rec-android-northbank", null, null)
+        captureController.ensureDefaultMapDocument()
     }
 
     private fun seedBuilding(
@@ -270,22 +331,20 @@ class MainActivity : ComponentActivity() {
 
     // Storage replies cannot share the one-shot toast slot. Each write has its
     // own completion, delivered back to the same WebView that requested it.
-    private fun persistWorkspace(msg: JSONObject, reply: (String) -> Unit) {
-        disk.execute {
-            val handle = controller?.sessionHandle
-            val live = bridge
-            val result = runCatching {
-                check(handle != null && live != null)
-                val command = JSONObject()
-                    .put("op", "workspace")
-                    .put("scope", msg.getString("scope"))
-                    .put("change", msg.optJSONObject("change"))
-                live.invokeRaw(handle, command.toString())
-            }.getOrElse { """{"ok":false}""" }
-            runOnUiThread {
-                if (!isDestroyed) reply(result)
-            }
-        }
+    private fun persistWorkspace(msg: JSONObject): String {
+        AttachmentPacing.noteInteraction()
+        val handle = controller?.sessionHandle
+        val live = bridge
+        return runCatching {
+            check(handle != null && live != null)
+            val page = msg.optJSONObject("page")
+            val command = JSONObject()
+                .put("op", if (page == null) "workspace" else "workspace_page")
+                .put("scope", msg.getString("scope"))
+            if (page != null) command.put("page", page)
+            else command.put("change", msg.optJSONObject("change"))
+            live.invokeRaw(handle, command.toString())
+        }.getOrElse { """{"ok":false}""" }
     }
 
     private fun notifyWebToast(message: String) {

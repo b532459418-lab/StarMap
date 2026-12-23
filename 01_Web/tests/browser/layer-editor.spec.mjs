@@ -1,0 +1,283 @@
+// Exercise the same bundled workspace used by both native shells. The origin,
+// stored records and all responses are isolated from the personal application.
+import { test, expect } from '@playwright/test'
+import { fileURLToPath } from 'node:url'
+
+const assets = new URL('../../../interop/map-host/', import.meta.url)
+const url = 'https://layers.invalid/starmap-map-host.html'
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/*', route => {
+    const request = new URL(route.request().url())
+    if (request.origin !== 'https://layers.invalid' || !/^\/(vendor\/)?[\w.-]+$/.test(request.pathname)) {
+      return route.abort()
+    }
+    return route.fulfill({ path: fileURLToPath(new URL(request.pathname.slice(1), assets)) })
+  })
+  await page.goto(url)
+  await page.waitForFunction(() => window.StarMapApp && !document.body.inert)
+})
+
+const settled = page => page.evaluate(async () => { await window.StarMapApp.getWorkspace() })
+
+test('editable templates, custom search, filtered status and undo survive restart', async ({page}) => {
+  const definitions = await page.evaluate(async () => {
+    const app = window.StarMapApp
+    const ws = await app.getWorkspace()
+    const results = []
+    for (const key of ['blank','architecture','cinema','travel','birding']) {
+      app.openNewLayerModal()
+      document.querySelector('[data-tpl="' + key + '"]').click()
+      document.querySelector('#new-layer-name').value = key
+      document.querySelector('#form-layer').requestSubmit()
+      await app.getWorkspace()
+      const def = [...ws.rows.layers.values()].find(layer => layer.displayName === key)
+      results.push([def.templateKey, def.fields.map(field => field.key)])
+    }
+    app.setView('table')
+    return results
+  })
+  expect(new Set(definitions.map(([,keys]) => keys.join(','))).size).toBe(5)
+  expect(definitions.map(([key]) => key)).toEqual(['blank','architecture','cinema','travel','birding'])
+  for (const [title, habitat] of [['Alpha','湿地'],['Bravo','林地'],['Charlie','林地']]) {
+    await page.locator('#btn-table-new').click()
+    await page.locator('#new-rec-title').fill(title)
+    await page.locator('#new-rec-status').selectOption('queued')
+    await page.locator('#new-rec-coord').fill('31, 121')
+    await page.locator('#new-fields [data-field-key=habitat]').selectOption({ label:habitat })
+    await page.locator('#form-checkin [type=submit]').click()
+    await settled(page)
+  }
+
+  const statuses = () => page.evaluate(async () => {
+    const ws = await window.StarMapApp.getWorkspace()
+    const layer = [...ws.rows.layers.values()].find(l => l.displayName === 'birding')
+    return Object.fromEntries([...ws.rows.entries.values()].filter(e => e.layerId === layer.layerId)
+      .map(e => [e.values.f_title, e.values.f_status]))
+  })
+  const rows = page.locator('#pro-table-body tr[data-entry-id]')
+  const search = page.locator('#search-input')
+  const action = page.locator('#btn-table-batch')
+  const initial = { Alpha:'queued', Bravo:'queued', Charlie:'queued' }
+  await rows.first().locator('input').check()
+  await search.fill('absent')
+  await expect(action).toBeDisabled()
+  await search.fill('林地')
+  await expect(rows).toHaveCount(2)
+  await expect(page.locator('.select-row:checked')).toHaveCount(0)
+  await rows.filter({hasText:'Bravo'}).locator('.select-row').check()
+  await action.click()
+  await expect(page.locator('#batch-apply')).toContainText('1')
+  await page.locator('#batch-cancel').click()
+  expect(await statuses()).toEqual(initial)
+  await action.click()
+  await page.locator('#batch-apply').click()
+  expect(await statuses()).toEqual({...initial, Bravo:'visited'})
+  await page.locator('#btn-table-undo').click()
+  expect(await statuses()).toEqual(initial)
+  await search.fill('湿地')
+  await expect(rows).toHaveCount(1)
+  await rows.locator('[data-edit=bird_count]').click()
+  await page.locator('.cell-input').fill('81')
+  await page.locator('.cell-input').press('Enter')
+  await search.fill('81')
+  await expect(rows).toHaveCount(1)
+  await expect(rows).toContainText('Alpha')
+  await action.click()
+  await page.locator('#batch-apply').click()
+  await settled(page)
+  await page.reload()
+  await page.waitForFunction(() => window.StarMapApp && !document.body.inert)
+  expect(await statuses()).toEqual({...initial, Alpha:'visited'})
+})
+
+test('large layer keeps the map rail and table bounded while scrolling and filtering', async ({page}) => {
+  await page.evaluate(async () => {
+    const app = window.StarMapApp
+    const ws = await app.getWorkspace()
+    const layer = window.StarMapWorkspace.instantiate({layerId:'bench',displayName:'Bench'},'architecture')
+    ws.rows.layers.clear()
+    ws.rows.entries.clear()
+    ws.rows.layers.set(layer.layerId, layer)
+    for (let i=0; i<10000; i++) {
+      ws.rows.entries.set('item'+i, {entryId:'item'+i,layerId:'bench',values:{f_title:'Item '+i,designer:'D'+i}})
+    }
+    app.applyWorkspace()
+  })
+  const rail = page.locator('#place-list .place-mini')
+  await expect(rail.first()).toHaveAttribute('data-entry-id','item0')
+  await page.locator('#place-list').evaluate(list => { list.scrollTop = list.scrollHeight })
+  await expect(rail.last()).toHaveAttribute('data-entry-id','item9999')
+  expect(await rail.count()).toBeLessThan(80)
+  await page.evaluate(() => window.StarMapApp.setView('table'))
+  const rows = page.locator('#pro-table-body tr[data-entry-id]')
+  await expect(rows.first()).toHaveAttribute('data-entry-id','item0')
+  const shared=page.locator('#pro-table-body tr[data-entry-id=item8]')
+  await shared.evaluate(el => { el.dataset.stillVisible = 'yes' })
+  await page.locator('#table-scroll').evaluate(list => { list.scrollTop = 420 })
+  await expect(rows.first()).toHaveAttribute('data-entry-id','item2')
+  await expect(shared).toHaveAttribute('data-still-visible','yes')
+  await page.locator('#table-scroll').evaluate(list => { list.scrollTop = list.scrollHeight })
+  await expect(rows.last()).toHaveAttribute('data-entry-id','item9999')
+  expect(await rows.count()).toBeLessThan(80)
+  await page.locator('#search-input').fill('d5000')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toHaveAttribute('data-entry-id','item5000')
+  await page.setViewportSize({width:390,height:844})
+  await expect(rows.locator('.place-thumb')).toHaveCount(0)
+  await rows.locator('[data-edit=f_title]').click()
+  await page.locator('.cell-input').fill('Draft')
+  await page.setViewportSize({width:390,height:500})
+  await expect(page.locator('.cell-input')).toHaveValue('Draft')
+  await page.locator('.cell-input').press('Escape')
+  await expect(rows).toContainText('Item 5000')
+
+  // Returning to the cached first screen must not revive selection, old
+  // cell contents or an editor detached while the filter was active.
+  const search=page.locator('#search-input')
+  const first=rows.first()
+  await search.fill('Item')
+  const second=rows.nth(1)
+  await expect(second).toHaveAttribute('aria-rowindex','3')
+  await second.evaluate(el=>{ el.dataset.windowCheck='retained' })
+  await search.fill('Item 1')
+  await expect(first).toHaveAttribute('data-entry-id','item1')
+  await expect(first).toHaveAttribute('aria-rowindex','2')
+  await expect(first).toHaveAttribute('data-window-check','retained')
+  await expect(page.locator('#pro-table-body').locator('..')).toHaveAttribute('aria-rowcount','1112')
+  await search.clear()
+  await expect(second).toHaveAttribute('aria-rowindex','3')
+  await expect(second).toHaveAttribute('data-window-check','retained')
+  const back=async()=>{
+    await search.fill('d5000')
+    await expect(rows).toHaveCount(1)
+    await search.clear()
+    await expect(first).toHaveAttribute('data-entry-id','item0')
+  }
+  await search.clear()
+  await first.locator('.select-row').check()
+  await back()
+  await expect(first.locator('.select-row')).not.toBeChecked()
+  await first.locator('[data-edit=f_title]').click()
+  await page.locator('.cell-input').fill('Changed')
+  await page.locator('.cell-input').press('Enter')
+  await settled(page)
+  await back()
+  await expect(first.locator('[data-edit=f_title]')).toContainText('Changed')
+  await page.locator('#btn-table-undo').click()
+  await settled(page)
+  await back()
+  await expect(first.locator('[data-edit=f_title]')).toContainText('Item 0')
+  await expect(page.locator('.cell-input')).toHaveCount(0)
+
+  // Returning from a search must not resurrect the rail's old scroll
+  // position. The viewport can also change while the keyboard is open.
+  await page.setViewportSize({width:390,height:844})
+  await page.locator('#table-scroll').evaluate(list => { list.scrollTop=list.scrollHeight })
+  await expect(rows.last()).toHaveAttribute('data-entry-id','item9999')
+  await search.fill('D3')
+  await expect(first).toHaveAttribute('data-entry-id','item3')
+  await expect.poll(() => page.locator('#table-scroll').evaluate(list => list.scrollTop)).toBe(0)
+  await search.fill('D3999')
+  await expect(rows).toHaveCount(1)
+  await search.clear()
+  await expect.poll(() => rows.count()).toBeGreaterThan(8)
+  const scroll=page.locator('#table-scroll')
+  await scroll.evaluate(list => { list.scrollLeft=280; list.scrollTop=360 })
+  // The label and its header must travel together, even while the virtual
+  // window is moving. Compare the actual boxes, independent of CSS classes.
+  await expect.poll(() => scroll.evaluate(list => {
+    const box=list.getBoundingClientRect()
+    const header=list.querySelector('thead th:nth-child(2)').getBoundingClientRect()
+    const label=list.querySelector('tr[data-entry-id] td:nth-child(2)').getBoundingClientRect()
+    return list.scrollLeft>100 && Math.abs(header.left-box.left)<3 &&
+      Math.abs(header.top-box.top)<3 && Math.abs(label.left-header.left)<2
+  })).toBe(true)
+  await scroll.evaluate(list => { list.scrollLeft=0; list.scrollTop=0 })
+  await expect(first).toHaveAttribute('data-entry-id','item0')
+  await page.evaluate(() => window.StarMapApp.setView('map'))
+  await expect(rail.first()).toHaveAttribute('data-entry-id','item0')
+})
+
+test('observations reference a species by ID and field preferences survive a reload',async({page})=>{
+  const ids=await page.evaluate(async()=>{
+    const A=window.StarMapApp, w=await A.getWorkspace()
+    A.openNewLayerModal()
+    document.querySelector('[data-tpl=birding]').click()
+    document.querySelector('#new-layer-name').value='Fen'
+    document.querySelector('#form-layer').requestSubmit()
+    await A.getWorkspace()
+    const primary=[...w.rows.layers.values()].find(l=>l.displayName==='Fen')
+    const target=primary.fields.find(f=>f.key==='species_ref').targetLayerId
+    await w.save([],[{entryId:'birdA',layerId:target,values:{f_title:'Crested ibis'}}])
+    A.applyWorkspace()
+    A.setView('table')
+    return [primary.layerId,target]
+  })
+  await page.locator('#btn-table-new').click()
+  await page.locator('#new-rec-title').fill('Spring observation')
+  await page.locator('#new-fields [data-field-key=species_ref]').selectOption({label:'Crested ibis'})
+  await page.locator('#form-checkin [type=submit]').click()
+  await settled(page)
+  const search=page.locator('#search-input'), rows=page.locator('#pro-table-body tr[data-entry-id]')
+  await search.fill('ibis')
+  await expect(rows).toHaveCount(1)
+  await page.locator('[data-column=species_ref]').click()
+  await page.locator('#form-field [name=searchable]').uncheck()
+  await page.locator('#form-field [name=onCard]').uncheck()
+  await page.locator('#form-field [type=submit]').click()
+  await settled(page)
+  await expect(rows).toHaveCount(0)
+  await search.fill('')
+  await expect(rows).toContainText('Crested ibis')
+  await page.reload()
+  await page.waitForFunction(()=>window.StarMapApp && !document.body.inert)
+  const saved=await page.evaluate(async([primary,target])=>{
+    const w=await window.StarMapApp.getWorkspace(), layer=w.rows.layers.get(primary)
+    const [obs]=[...w.rows.entries.values()].filter(r=>r.layerId===primary)
+    return [obs.values.species_ref,w.rows.layers.get(target).reverseLink.sourceLayerId,
+      layer.panels[0].fieldKeys.includes('species_ref'),layer.fields.find(f=>f.key==='species_ref').searchable]
+  },ids)
+  expect(saved).toEqual(['birdA',ids[0],false,false])
+})
+
+test('an Android save reply cannot close a newer draft or steal focus', async ({page}) => {
+  await page.evaluate(async () => {
+    const app = window.StarMapApp
+    const ws = await app.getWorkspace()
+    const layer = window.StarMapWorkspace.instantiate({layerId:'draft',displayName:'Draft'},'architecture')
+    await ws.save([layer],[{entryId:'a',layerId:'draft',values:{f_title:'Initial'}}])
+    app.applyWorkspace()
+    document.querySelector('#layer-pills [data-layer-id="draft"]').click()
+    app.setView('table')
+    // Keep IndexedDB, but hold its first successful acknowledgement so the
+    // next input can be delivered deterministically during an Android save.
+    window.StarMapAndroidBridge = {postMessage() {}}
+    const store = ws.storage.bind(ws)
+    const held = new Promise(resolve => { window.releaseCommit = resolve })
+    ws.storage = async (...args) => {
+      ws.storage = store
+      const result = await store(...args)
+      await held
+      return result
+    }
+  })
+  const cell = page.locator('#pro-table-body [data-entry-id=a] [data-edit=f_title]')
+  const editor = page.locator('.cell-input')
+  await cell.click()
+  await editor.fill('Committed')
+  await editor.press('Enter')
+  await expect(editor).toBeFocused()
+  await editor.fill('New draft')
+  await page.evaluate(() => window.releaseCommit())
+  await settled(page)
+  await expect(editor).toBeFocused()
+  await expect(editor).toHaveValue('New draft')
+  await editor.press('Enter')
+  await settled(page)
+  await expect(cell).toContainText('New draft')
+  await expect(editor).toHaveCount(0)
+  const saved = await page.evaluate(async () =>
+    (await window.StarMapApp.getWorkspace()).rows.entries.get('a').values.f_title)
+  expect(saved).toBe('New draft')
+})

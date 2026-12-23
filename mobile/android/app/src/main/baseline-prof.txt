@@ -1,0 +1,18 @@
+# Local layer editor. Keep the hot set independent of the map renderer.
+Lapp/starmap/android/NativeLayerDialog;
+HPLapp/starmap/android/NativeLayerDialog;->**(**)**
+Lapp/starmap/android/NativeLayerStore;
+HPLapp/starmap/android/NativeLayerStore;->**(**)**
+Lapp/starmap/android/LayerTextIndex;
+HPLapp/starmap/android/LayerTextIndex;->**(**)**
+Lapp/starmap/android/LayerColumn;
+HPLapp/starmap/android/LayerColumn;->**(**)**
+Lapp/starmap/android/LayerItem;
+HPLapp/starmap/android/LayerItem;->**(**)**
+Lapp/starmap/android/LayerHits;
+HPLapp/starmap/android/LayerHits;->**(**)**
+HPLapp/starmap/android/NativeLayerDialog$**;->**(**)**
+HPLapp/starmap/android/NativeLayerStore$**;->**(**)**
+HPLapp/starmap/android/MainActivity;->persistWorkspace(Lorg/json/JSONObject;)Ljava/lang/String;
+HPLapp/starmap/mobile/StarMapMobileBridge;->invokeRaw(JLjava/lang/String;)Ljava/lang/String;
+HPLapp/starmap/mobile/StarMapMobileBridge;->consume(**)**

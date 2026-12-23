@@ -1,4 +1,5 @@
 mod workspace;
+pub use workspace::{WorkspaceCursor, WorkspacePage};
 mod portable;
 use workspace::storage_error;
 use rusqlite::{params, Connection, OpenFlags};
@@ -143,6 +144,13 @@ impl V5Store {
                     message: format!("pragma journal_mode=WAL failed: {e}"),
                 })?;
         }
+        // Large workspace scans on 64-bit Android otherwise copy thousands
+        // of pages through the emulator/device filesystem. This is only a
+        // read hint. SQLite can cap or disable it and still use its pager.
+        #[cfg(all(target_os = "android", target_pointer_width = "64"))]
+        if !is_memory {
+            let _ = conn.pragma_update(None, "mmap_size", 128_i64 * 1024 * 1024);
+        }
         conn.pragma_update(None, "synchronous", "FULL")
             .map_err(|e| DomainError::InvalidRequest {
                 message: format!("pragma synchronous=FULL failed: {e}"),
@@ -276,20 +284,17 @@ impl V5Store {
 
     fn bump_revision(tx: &rusqlite::Transaction<'_>) -> Result<u64, DomainError> {
         let cur: u64 = tx
-            .query_row(
-                "SELECT value FROM meta WHERE key = 'library_revision'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .map_err(storage_error)?.parse().map_err(storage_error)?;
+            .prepare_cached("SELECT value FROM meta WHERE key = 'library_revision'")
+            .and_then(|mut stmt| stmt.query_row([], |row| row.get::<_, String>(0)))
+            .map_err(storage_error)?
+            .parse()
+            .map_err(storage_error)?;
         let next = cur + 1;
-        tx.execute(
-            "INSERT OR REPLACE INTO meta(key, value) VALUES ('library_revision', ?1)",
-            params![next.to_string()],
-        )
-        .map_err(|e| DomainError::InvalidRequest {
-            message: format!("bump revision failed: {e}"),
-        })?;
+        tx.prepare_cached("UPDATE meta SET value=?1 WHERE key='library_revision'")
+            .and_then(|mut stmt| stmt.execute([next.to_string()]))
+            .map_err(|e| DomainError::InvalidRequest {
+                message: format!("bump revision failed: {e}"),
+            })?;
         Ok(next)
     }
 

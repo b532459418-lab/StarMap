@@ -53,6 +53,9 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+
     implementation("app.starmap.mobile:core-bridge") {
         // Android uses the JNA AAR below (which bundles libjnidispatch.so for arm64-v8a / x86_64);
         // exclude the desktop JVM JNA JAR from core-bridge to prevent duplicate com.sun.jna classes.
@@ -61,6 +64,9 @@ dependencies {
 
     // JNA Android AAR supplies libjnidispatch.so for arm64-v8a / x86_64.
     implementation("net.java.dev.jna:jna:5.15.0@aar")
+
+    // Install the editor baseline profile on API 35 as well as older Android releases.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.0")
 
     // Jetpack Compose Material 3
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")

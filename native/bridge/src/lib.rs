@@ -93,6 +93,7 @@ fn default_chunk_size() -> usize {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum BridgeCommand {
+    WorkspacePage { scope: String, page: starmap_application::WorkspaceCursor },
     Workspace { scope: String, change: Option<serde_json::Value> },
     CreateLayer { layer: LayerDef },
     DescribeLayer {
@@ -167,6 +168,11 @@ pub extern "C" fn starmap_bridge_version() -> u32 {
     BRIDGE_CONTRACT_VERSION
 }
 
+/// Frees a C string previously returned by this bridge library.
+///
+/// # Safety
+/// `ptr` must be either null or a pointer returned by a `starmap_*` bridge call
+/// that has not already been freed.
 #[no_mangle]
 pub unsafe extern "C" fn starmap_string_free(ptr: *mut c_char) {
     if !ptr.is_null() {
@@ -174,6 +180,11 @@ pub unsafe extern "C" fn starmap_string_free(ptr: *mut c_char) {
     }
 }
 
+/// Opens a StarMap library session from a UTF-8 JSON [`OpenLibraryRequest`].
+///
+/// # Safety
+/// `req_json` must be either null or a valid, NUL-terminated UTF-8 C string.
+/// The returned pointer must be freed once via [`starmap_string_free`].
 #[no_mangle]
 pub unsafe extern "C" fn starmap_open_library(req_json: *const c_char) -> *mut c_char {
     catch_ffi_panic(|| {
@@ -189,7 +200,7 @@ pub unsafe extern "C" fn starmap_open_library(req_json: *const c_char) -> *mut c
                 }));
             }
         };
-        let session = match LibrarySession::open(req) {
+        let session = match LibrarySession::open_for_bridge(req) {
             Ok(s) => s,
             Err(e) => return to_c_json::<serde_json::Value>(Err(e)),
         };
@@ -207,6 +218,11 @@ pub unsafe extern "C" fn starmap_open_library(req_json: *const c_char) -> *mut c
     })
 }
 
+/// Invokes a JSON-encoded [`BridgeCommand`] against an open library handle.
+///
+/// # Safety
+/// `cmd_json` must be either null or a valid, NUL-terminated UTF-8 C string.
+/// The returned pointer must be freed once via [`starmap_string_free`].
 #[no_mangle]
 pub unsafe extern "C" fn starmap_invoke(handle: u64, cmd_json: *const c_char) -> *mut c_char {
     catch_ffi_panic(|| {
@@ -236,7 +252,18 @@ pub unsafe extern "C" fn starmap_invoke(handle: u64, cmd_json: *const c_char) ->
             None => return to_c_json::<serde_json::Value>(Err(DomainError::LibraryClosed)),
         };
 
+        // Everything except these storage/metadata operations sees a fully
+        // populated domain session, including future commands by default.
+        if !matches!(&cmd, BridgeCommand::WorkspacePage { .. } | BridgeCommand::Workspace { .. }
+            | BridgeCommand::ListLayers | BridgeCommand::RuntimeAudit | BridgeCommand::DescribeLayer { .. }
+            | BridgeCommand::UpsertMapDocument { .. }) {
+            if let Err(err) = session.materialize_entries() {
+                return to_c_json::<serde_json::Value>(Err(err));
+            }
+        }
+
         let result: Result<serde_json::Value, DomainError> = match cmd {
+            BridgeCommand::WorkspacePage { scope, page } => return to_c_json(session.workspace_page(&scope, page)),
             BridgeCommand::Workspace { scope, change } => session.workspace(&scope,change),
             BridgeCommand::CreateLayer { layer } => session
                 .create_layer(layer)
@@ -513,12 +540,28 @@ mod tests {
         let reopened = call_and_free(unsafe { starmap_open_library(open_req.as_ptr()) });
         assert_eq!(reopened["ok"], true);
         let h2 = reopened["data"]["handle"].as_u64().unwrap();
+        // Reading the page should not materialize a second 100k-entry graph.
+        // A later domain query must still see all intervening disk edits.
+        let page = invoke_val(h2, serde_json::json!({
+            "op": "workspace_page", "scope": "local", "page": {}
+        }));
+        assert_eq!(page["ok"], true, "{page}");
+        assert_eq!(page["data"]["records"][0][4]["f_title"], "Row 0");
+        let deleted = invoke_val(h2, serde_json::json!({
+            "op": "workspace", "scope": "local",
+            "change": {
+                "expected": page["data"]["version"], "state": {}, "layers": [],
+                "entries": [{"entryId": "bulk-000", "deleted": true}]
+            }
+        }));
+        assert_eq!(deleted["ok"], true, "{deleted}");
+
         let view = invoke_val(
             h2,
             serde_json::json!({"op": "query_view", "layer_id": "custom:architecture"}),
         );
         assert_eq!(view["ok"], true);
-        assert_eq!(view["data"]["totalCount"], 10);
+        assert_eq!(view["data"]["totalCount"], 9);
         assert_eq!(call_and_free(starmap_close_library(h2))["ok"], true);
 
         let _ = std::fs::remove_file(&db_path);
