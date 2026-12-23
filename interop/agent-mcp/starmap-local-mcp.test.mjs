@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { createLocalAgentHost, MCP_PROTOCOL_VERSION } from './starmap-local-mcp.mjs'
+import { createLocalAgentHost, invokeSqliteBridge, MCP_PROTOCOL_VERSION, openSqliteBackedAgentHost } from './starmap-local-mcp.mjs'
 import { runLocalCli } from './starmap-local-cli.mjs'
 
 function makeSampleWorkspace() {
@@ -176,4 +176,141 @@ test('N16: Local MCP re-checks revocation mid-batch and separates completed, rej
   assert.equal(res.rejected.length, 1)
   assert.equal(res.rejected[0].errorCode, 'STARMAP_AGENT_GRANT_REVOKED')
   assert.equal(res.unexecuted.length, 1)
+})
+
+test('N15/N16 SQLite v5: Local MCP & CLI read, preview, commit, and reopen a real Rust Format v5 SQLite library offline', (t) => {
+  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../..')
+  const libNames = process.platform === 'win32'
+    ? ['starmap_bridge.dll']
+    : process.platform === 'darwin'
+      ? ['libstarmap_bridge.dylib']
+      : ['libstarmap_bridge.so']
+  let bridgePath = process.env.STARMAP_BRIDGE_PATH || null
+  if (!bridgePath) {
+    for (const profile of ['release', 'debug']) {
+      for (const name of libNames) {
+        const candidate = path.join(repoRoot, 'native', 'target', profile, name)
+        if (fs.existsSync(candidate)) {
+          bridgePath = candidate
+          break
+        }
+      }
+      if (bridgePath) break
+    }
+  }
+  if (!bridgePath) {
+    t.skip('Compiled starmap_bridge shared library not present in native/target/{release,debug}')
+    return
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'starmap-mcp-sqlite-'))
+  try {
+    const dbPath = path.join(tmpDir, 'offline_library_v5.db')
+    const grantFile = path.join(tmpDir, 'grant.json')
+
+    const initialRead = invokeSqliteBridge({ action: 'read', dbPath, bridgePath })
+    assert.equal(initialRead.ok, true)
+
+    const seedRes = invokeSqliteBridge({
+      action: 'write',
+      dbPath,
+      bridgePath,
+      input: {
+        expected: initialRead.version,
+        layers: [
+          {
+            layerId: 'arch',
+            name: { 'zh-Hans': '电影里的建筑', en: 'Architecture' },
+            definitionRevision: 1,
+            spatialMapping: { mode: 'direct_or_binding', primaryGeometryField: 'f_point', allowUnplaced: true },
+            fields: [
+              { key: 'f_title', label: { 'zh-Hans': '名称' }, type: 'text', required: true },
+              { key: 'f_status', label: { 'zh-Hans': '状态' }, type: 'text', required: false },
+              { key: 'f_note', label: { 'zh-Hans': '笔记' }, type: 'text', required: false },
+            ],
+          },
+          {
+            layerId: 'readonly-pub',
+            name: { 'zh-Hans': '公开只读层', en: 'Public Readonly' },
+            definitionRevision: 1,
+            spatialMapping: { mode: 'direct_or_binding', primaryGeometryField: 'f_point', allowUnplaced: true },
+            fields: [
+              { key: 'f_title', label: { 'zh-Hans': '名称' }, type: 'text', required: true },
+            ],
+          },
+        ],
+        entries: [
+          {
+            entryId: 'e1',
+            layerId: 'arch',
+            revision: 1,
+            values: { f_title: '河湾图书馆', f_status: 'queued', f_note: '旧版手记' },
+          },
+          {
+            entryId: 'pub-1',
+            layerId: 'readonly-pub',
+            revision: 1,
+            values: { f_title: '公开坐标' },
+          },
+        ],
+        state: { revision: 1 },
+      },
+    })
+    assert.equal(seedRes.ok, true)
+
+    fs.writeFileSync(grantFile, JSON.stringify({
+      grantId: 'g-sqlite-cli',
+      allowedLayers: ['arch', 'readonly-pub'],
+      readOnlyLayers: ['readonly-pub'],
+      allowedFieldsByLayer: { arch: ['f_status'] },
+      allowedOps: ['read', 'write_field'],
+    }), 'utf8')
+
+    const listed = runLocalCli(['--db', dbPath, '--bridge', bridgePath, '--grant', grantFile, 'list-layers'])
+    assert.equal(listed.exitCode, 0)
+    assert.equal(listed.output.layers.length, 2)
+
+    const searched = runLocalCli([
+      '--db', dbPath, '--bridge', bridgePath, '--grant', grantFile,
+      'search', JSON.stringify({ scope: 'current', layerId: 'arch', query: '河湾' }),
+    ])
+    assert.equal(searched.exitCode, 0)
+    assert.equal(searched.output.hits.length, 1)
+
+    const applied = runLocalCli([
+      '--db', dbPath, '--bridge', bridgePath, '--grant', grantFile,
+      'apply-changes',
+      JSON.stringify({ operations: [{ opId: 'db1', kind: 'write_field', layerId: 'arch', entryId: 'e1', fieldKey: 'f_status', value: 'visited' }] }),
+    ])
+    assert.equal(applied.exitCode, 0)
+    assert.equal(applied.output.officialAiCreditsCharged, 0)
+    assert.equal(applied.output.completed.length, 1)
+
+    const roBlocked = runLocalCli([
+      '--db', dbPath, '--bridge', bridgePath, '--grant', grantFile,
+      'apply-changes',
+      JSON.stringify({ operations: [{ opId: 'ro1', kind: 'write_field', layerId: 'readonly-pub', entryId: 'pub-1', fieldKey: 'f_title', value: 'hack' }] }),
+    ])
+    assert.equal(roBlocked.exitCode, 1)
+    assert.equal(roBlocked.output.rejected[0].errorCode, 'STARMAP_LAYER_READ_ONLY')
+
+    const reopened = openSqliteBackedAgentHost({
+      dbPath,
+      bridgePath,
+      grant: { grantId: 'g-verify', allowedLayers: ['arch'], allowedOps: ['read'] },
+    })
+    assert.equal(reopened.getVersion(), seedRes.version + 1)
+    const verified = reopened.verifyRecords({ layerId: 'arch', entryIds: ['e1'] })
+    assert.equal(verified.ok, true)
+    assert.equal(verified.records[0].values.f_status, 'visited')
+    assert.equal(verified.records[0].values.f_note, '旧版手记')
+    assert.equal(verified.records[0].revision, 2)
+
+    const audit = reopened.auditRuntime()
+    assert.equal(audit.ok, true)
+    assert.equal(audit.data.journalMode, 'wal')
+    assert.equal(audit.data.synchronousLevel, 2)
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
 })

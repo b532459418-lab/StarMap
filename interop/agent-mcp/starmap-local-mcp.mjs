@@ -8,8 +8,13 @@
  * - Never calls network services; explicitly rejects hosted-only actions (`official_ai`, `hosted_automation`)
  */
 
+import { execFileSync } from 'node:child_process'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 const copy = value => JSON.parse(JSON.stringify(value))
 const fold = value => String(value ?? '').normalize('NFKC').toLowerCase()
+const BRIDGE_HELPER_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'starmap-sqlite-bridge.py')
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26'
 
@@ -236,6 +241,9 @@ export function createLocalAgentHost({ workspace, grant, onPersist = null }) {
     const unexecuted = []
     let halted = false
 
+    const changedEntries = []
+    const changedSet = new Set()
+
     for (let i = 0; i < operations.length; i++) {
       const op = operations[i]
       const opId = op.opId || `op-${i}`
@@ -255,6 +263,10 @@ export function createLocalAgentHost({ workspace, grant, onPersist = null }) {
       res.entry.values = res.entry.values || {}
       res.entry.values[op.fieldKey] = copy(op.value)
       res.entry.revision = (res.entry.revision || 1) + 1
+      if (!changedSet.has(res.entry.entryId)) {
+        changedSet.add(res.entry.entryId)
+        changedEntries.push(res.entry)
+      }
       completed.push({
         index: i,
         opId,
@@ -266,7 +278,7 @@ export function createLocalAgentHost({ workspace, grant, onPersist = null }) {
     }
 
     if (completed.length > 0 && typeof onPersist === 'function') {
-      onPersist(workspace)
+      onPersist(workspace, changedEntries)
     }
 
     return {
@@ -350,5 +362,80 @@ export function createLocalAgentHost({ workspace, grant, onPersist = null }) {
     verifyRecords,
     callTool,
     handleJsonRpc,
+  }
+}
+
+function defaultPythonBin() {
+  return process.env.STARMAP_PYTHON || (process.platform === 'win32' ? 'python' : 'python3')
+}
+
+export function invokeSqliteBridge({ action, dbPath, scope = 'local', bridgePath = null, pythonBin = defaultPythonBin(), input = null }) {
+  const args = [BRIDGE_HELPER_PATH, action, '--db', path.resolve(dbPath)]
+  if (action !== 'audit') args.push('--scope', scope)
+  if (bridgePath) args.push('--bridge', path.resolve(bridgePath))
+  const stdout = execFileSync(pythonBin, args, {
+    input: input == null ? undefined : JSON.stringify(input),
+    encoding: 'utf8',
+    env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
+    windowsHide: true,
+  })
+  return JSON.parse(stdout)
+}
+
+/**
+ * Opens an offline Format v5 SQLite library directly via the Rust `starmap_bridge` C-ABI
+ * and returns a local MCP Agent host whose mutations commit atomically with WAL + FULL.
+ */
+export function openSqliteBackedAgentHost({ dbPath, grant = null, scope = 'local', bridgePath = null, pythonBin = defaultPythonBin() }) {
+  const absDb = path.resolve(dbPath)
+  const loaded = invokeSqliteBridge({ action: 'read', dbPath: absDb, scope, bridgePath, pythonBin })
+  if (!loaded.ok) {
+    const err = new Error(loaded.errorCode || 'STARMAP_SQLITE_READ_FAILED')
+    err.detail = loaded
+    throw err
+  }
+  let currentVersion = Number(loaded.version || 0)
+  const workspaceState = loaded.state && typeof loaded.state === 'object' ? loaded.state : {}
+  const workspace = {
+    layers: Array.isArray(loaded.layers) ? loaded.layers : [],
+    entries: Array.isArray(loaded.entries) ? loaded.entries : [],
+  }
+
+  const host = createLocalAgentHost({
+    workspace,
+    grant,
+    onPersist(_updated, changedEntries) {
+      const committed = invokeSqliteBridge({
+        action: 'write',
+        dbPath: absDb,
+        scope,
+        bridgePath,
+        pythonBin,
+        input: {
+          expected: currentVersion,
+          layers: [],
+          entries: changedEntries.map(e => ({
+            entryId: e.entryId,
+            layerId: e.layerId,
+            entityId: e.entityId ?? null,
+            revision: e.revision || 1,
+            values: e.values || {},
+          })),
+          state: workspaceState,
+        },
+      })
+      if (!committed.ok) {
+        const err = new Error(committed.errorCode || 'STARMAP_SQLITE_WRITE_FAILED')
+        err.detail = committed
+        throw err
+      }
+      currentVersion = Number(committed.version)
+    },
+  })
+
+  return {
+    ...host,
+    getVersion: () => currentVersion,
+    auditRuntime: () => invokeSqliteBridge({ action: 'audit', dbPath: absDb, bridgePath, pythonBin }),
   }
 }
