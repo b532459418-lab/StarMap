@@ -1,7 +1,8 @@
 # StarMap editions and licenses
 
-StarMap is one product line with three parts. Each part has its own license and
-its own repository. This page is the single place that says which is which.
+This guide explains where a feature belongs and which license covers it.
+It describes the boundaries between editions. For availability on a particular
+platform, check the release notes for that build.
 
 | Edition | Repository | License | What it is |
 | --- | --- | --- | --- |
@@ -16,100 +17,60 @@ The test is deliberately simple:
 > Can a user, without creating an account and without a network connection,
 > complete their whole personal world graph with local StarMap?
 
-If the answer is "this capability belongs to the complete local experience", it
-goes into the MIT repository. The open-source edition is a product worth using
-on its own; paid editions sell *more convenience, more intelligence, and
-connectivity*, never the user's own local features.
+A capability needed to manage a personal world graph locally belongs in
+Core. Local data stays usable without a subscription. Optional local
+extensions belong in Plus. StarMap runs hosted services in Cloud.
 
 **Stays in StarMap (MIT), and keeps growing:**
 
 - World Graph Core, Layer Engine, Layer registry, adapters
 - Journey fundamentals, local editor, local data management
-- Import / export, public schemas
-- Cesium globe capabilities and map interaction improvements
-- Basic search, basic media management
+- Import, export, public schemas, local backups and recovery
+- Map and globe interaction, local search and media management
+- Local fields, content blocks, templates, views and public interfaces for
+  user-provided agents
 - Plugin / Layer SDK
 - Bug fixes, performance, accessibility, internationalization, UI improvements
 
 **StarMap Plus (PolyForm Perimeter 1.0.1):**
 
-- Advanced local AI, for example turning a folder of photos into a journey, or
-  recognizing places, people, and events automatically
-- Cross-layer intelligence across travel, film, music, places, and people
-- Semantic search and embedding-based retrieval
-- AI recommendations
-- Advanced visualization such as story mode, timeline movies, generated yearly
-  maps, and graph visualization
+- Optional local extensions and compatibility with data they produce
+- The existing World Graph Loop and Custom Layers & Schema extensions
+- Commercial licensing inquiries for use cases that need additional rights
 
 **StarMap Cloud (proprietary):**
 
-- Accounts and authentication, cloud sync, multi-device
-- Friends, sharing permissions, collaboration
-- Hosted media, activity feed, notifications
-- Cloud AI and recommendation services
-- Team and enterprise features, permissions, audit
-- Subscription and billing
+- Accounts, multi-device sync and media storage
+- Sharing, scoped collaboration, follows and public discovery
+- Remote access for user-provided agents, with permission checks
+- Hosted AI, automation, metered map services and billing
 
-## Planned V0.7 launch
+## Local data and optional services
 
-The first launch plans one StarMap desktop app for Windows.
-The desktop app is intended to support account-free local editing, backup, and
-import/export. Users can sign in within the same app and choose a library to
-sync after previewing and confirming what will be uploaded. Membership applies
-to the account in the same app. Installable macOS, Android, and iOS clients are
-planned for later releases. The desktop app is for organizing your library.
-Phone apps focus on recording on the go and viewing your trips.
+Local layers have no subscription limit. Cloud quotas apply to layers the
+account owns and selects for sync. A bookmark or an invitation to collaborate
+does not transfer ownership. Creating a personal layer on someone else's map
+uses a slot when that layer syncs. Edits made as a collaborator count toward
+the map owner's storage.
 
-The free online account is planned to include ongoing sync, standard maps,
-travel records, and 100 MB of cloud storage. The planned personal membership
-includes 5 GB at USD 10 per quarter or USD 30 per year. Original artwork and
-photos stay on the device. The app creates smaller copies for cloud browsing.
-Live Photos can include their paired motion clips. Standalone video uploads
-are deferred. Canceling renewal keeps the current term's benefits. After
-membership ends, existing friends, layers, and structured records stay in place
-without a required retention choice. Over-limit layers become read-only in the
-cloud, and new friends and media uploads are subject to free-tier limits. Local
-editing and export remain available. After a 30-day grace period, cleanup removes
-only the owner's R2 media copies needed to return to the free storage limit.
-Users can export copies scheduled for cleanup during the grace period.
+Viewing a shared map, forwarding a link and making a copy require different
+permissions. A link only grants access to the permitted view. A copy that the
+owner allows you to keep can become an independent layer in your library.
+See [R15 data exchange](data-exchange.md) for the local export and import
+workflow.
 
-Free accounts with 180 days of no qualifying cloud activity may enter an
-inactivity cleanup process. Reminder emails with local sync and export options
-are scheduled 30 and seven days before cleanup. Signing in, using an active
-cloud session, or syncing before cleanup resets the inactivity clock and
-cancels the scheduled action.
+A user-provided agent can work within the access its user grants. Remote
+operations also depend on the user's current map permissions and service
+entitlements. Hosted AI and paid map services are separate from running
+your own model.
 
-For online maps in a self-hosted build, the deployer configures the provider
-credentials and pays for their usage. The bundled offline basemap remains
-available. The official installer plans to offer an explicit option to use your
-own key. Platform-funded high-resolution satellite imagery and photorealistic
-city 3D are planned membership features with a monthly point allowance. When
-the available points are used up, the app switches to the standard map. The
-features will follow separate provider authorization and metering checks.
+If a subscription ends, users retain local editing, export and retrieval of
+their own data. A quota can pause new uploads or synced layers. A subscription
+ending alone does not trigger deletion of originals.
 
-Plus commercial licensing remains available by project. The inquiry is based on
-the proposed product, delivery model, and rights the customer needs.
-
-## Planned V0.8 sharing
-
-Open a valid share link in a browser to see the routes, places, photos, and
-trip notes the author has shared. Free accounts can create five links per
-month, each valid for one, three, or seven days. Members can create 30 links
-per month and can also choose one month or three months. Friends-only shares
-require sign-in and permission. Private layers remain visible to their
-creators, who can invite people to shared layers. The reading page uses the
-standard map. Browser editing is a later option, based on how people use the
-reading page and what they repeatedly try to edit.
-
-Before public sharing opens, V0.8 plans registration and publishing safeguards,
-request limits for free-account uploads and sharing, a public reporting entry,
-and takedown controls for share pages and their media.
-
-Free accounts can create 25 online layers. Personal members can create 300.
-System layers and layers joined as a guest are exempt from these counts. The
-later friends release plans limits of 100 mutual friends for free accounts
-and 500 for personal members. Authorized members of shared layers will be
-able to rate and comment.
+Plus commercial licensing is separate from a hosted subscription. See the
+[Plus commercial guide](https://github.com/b532459418-lab/StarMap-Plus/blob/main/COMMERCIAL.md)
+for project-specific inquiries.
 
 ## What the licenses actually mean
 
