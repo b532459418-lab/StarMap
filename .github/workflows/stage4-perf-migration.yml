@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "interop/map-host/**"
+      - "interop/agent-mcp/**"
       - "native/application/**"
       - "native/store/**"
       - "native/render/**"
@@ -16,6 +17,7 @@ on:
       - "feat/v15-stage4-*"
     paths:
       - "interop/map-host/**"
+      - "interop/agent-mcp/**"
       - "native/application/**"
       - "native/store/**"
       - "native/render/**"
@@ -40,8 +42,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Verify workspace durability
-        run: node --test interop/stage4-verify/workspace.test.mjs
+      - name: Verify workspace durability, BETA_EDIT (N9-N12), and local MCP/CLI (N15/N16)
+        run: node --test interop/stage4-verify/workspace.test.mjs interop/stage4-verify/beta-edit.test.mjs interop/agent-mcp/starmap-local-mcp.test.mjs
       - name: Run Rust unit tests and build release cdylib
         run: |
           cargo test --manifest-path native/Cargo.toml
