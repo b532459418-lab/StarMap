@@ -281,3 +281,72 @@ test('an Android save reply cannot close a newer draft or steal focus', async ({
     (await window.StarMapApp.getWorkspace()).rows.entries.get('a').values.f_title)
   expect(saved).toBe('New draft')
 })
+
+test('Beta P1: detail field blocks sync with table, remove keeps values, block templates use 0 layers, and label styles reject unsafe input', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.StarMapApp
+    const ws = await app.getWorkspace()
+    const arch = window.StarMapWorkspace.instantiate({ layerId: 'beta-arch', displayName: '建筑实测' }, 'architecture')
+    const blank = window.StarMapWorkspace.instantiate({ layerId: 'beta-blank', displayName: '空白图层' }, 'blank')
+    await ws.save([arch, blank], [
+      { entryId: 'rec-1', layerId: 'beta-arch', values: { f_title: '光之教堂', designer: '安藤忠雄', f_point: { lat: 34.81, lon: 135.53 } } },
+    ])
+    app.applyWorkspace()
+    document.querySelector('#layer-pills [data-layer-id="beta-arch"]').click()
+    app.selectEntry('rec-1', true)
+  })
+
+  // N10: Field block inside detail card edits single source of truth synced to table view
+  const designerInput = page.locator('#detail-field-blocks [data-panel-field-key="designer"]')
+  await expect(designerInput).toHaveValue('安藤忠雄')
+  await designerInput.fill('Tadao Ando')
+  await designerInput.dispatchEvent('change')
+  await settled(page)
+
+  // N11: Save composite block group template -> consumes 0 layers & strips private values
+  const layerCountBefore = await page.evaluate(async () => (await window.StarMapApp.getWorkspace()).rows.layers.size)
+  await page.locator('#btn-save-block-template').click()
+  const templates = await page.evaluate(() => window.StarMapApp.listBlockGroupTemplates())
+  expect(templates.length).toBe(1)
+  expect(templates[0].consumesLayerSlot).toBe(false)
+  expect(JSON.stringify(templates[0])).not.toContain('PRIVATE_STRIPPED')
+
+  // N10: Removing field block from panel hides it on card while preserving value in table/workspace
+  await page.locator('#detail-field-blocks [data-remove-panel-field="designer"]').click()
+  await settled(page)
+  await expect(page.locator('#detail-field-blocks [data-panel-field-key="designer"]')).toHaveCount(0)
+  const storedValue = await page.evaluate(async () =>
+    (await window.StarMapApp.getWorkspace()).rows.entries.get('rec-1').values.designer)
+  expect(storedValue).toBe('Tadao Ando')
+
+  // N11: Insert saved composite block group into another layer -> 0 new layers & missing-field warning
+  const insertRes = await page.evaluate(async () => {
+    document.querySelector('#layer-pills [data-layer-id="beta-blank"]').click()
+    const res = window.StarMapApp.insertBlockGroupTemplate()
+    await window.StarMapApp.getWorkspace()
+    return {
+      res,
+      layerCountAfter: (await window.StarMapApp.getWorkspace()).rows.layers.size,
+    }
+  })
+  expect(insertRes.res.ok).toBe(true)
+  expect(insertRes.res.consumesLayerSlot).toBe(false)
+  expect(insertRes.res.missingFields).toContain('designer')
+  expect(insertRes.layerCountAfter).toBe(layerCountBefore)
+
+  // N12: Unsafe label style rejected; valid label style preserved across viewer theme switch
+  const styleCheck = await page.evaluate(async () => {
+    const app = window.StarMapApp
+    const rejected = app.updateLabelStyle({ color: 'javascript:alert(1)' }, 'co_editor')
+    const accepted = app.updateLabelStyle({ color: '#0284c7', size: 'lg' }, 'co_editor')
+    await app.getWorkspace()
+    app.setTheme('light')
+    const ws = await app.getWorkspace()
+    const layer = ws.rows.layers.get('beta-blank')
+    return { rejected, accepted, labelStyle: layer.labelStyle }
+  })
+  expect(styleCheck.rejected.ok).toBe(false)
+  expect(styleCheck.rejected.errorCode).toBe('STARMAP_UNSAFE_STYLE_REJECTED')
+  expect(styleCheck.accepted.ok).toBe(true)
+  expect(styleCheck.labelStyle.color).toBe('#0284c7')
+})

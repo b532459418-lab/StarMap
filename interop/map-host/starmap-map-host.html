@@ -213,6 +213,11 @@
 
       <div id="detail-tags" class="tag-row"></div>
       <div id="detail-story" class="story-box"></div>
+      <div id="detail-field-blocks" class="detail-field-blocks" aria-label="地点字段块"></div>
+      <div id="detail-template-bar" class="detail-template-bar">
+        <button id="btn-save-block-template" class="mini-action-btn" type="button">存为组合块模板</button>
+        <button id="btn-insert-block-template" class="mini-action-btn" type="button">插入组合块</button>
+      </div>
 
       <div class="coord-box">
         <div>
@@ -402,9 +407,13 @@
         <label><input type="checkbox" name="searchable" checked> 参与搜索</label>
         <label><input type="checkbox" name="onCard" checked> 地点面板显示</label>
       </div>
+      <div id="field-impact-preview" class="field-impact-preview" hidden></div>
       <div class="field-row-2">
-        <button class="btn-ghost" id="btn-cancel-field" type="button">取消</button>
-        <button class="btn-primary" type="submit">保存字段</button>
+        <button class="btn-danger-ghost" id="btn-delete-field" type="button" hidden>删除字段</button>
+        <div style="display:flex;gap:8px;justify-content:flex-end;flex:1;">
+          <button class="btn-ghost" id="btn-cancel-field" type="button">取消</button>
+          <button class="btn-primary" type="submit">保存字段</button>
+        </div>
       </div>
     </form>
   </div>
@@ -516,6 +525,7 @@
   <script defer src="vendor/world-countries-110m.js"></script>
   <script defer src="vendor/maplibre-gl.js"></script>
   <script src="starmap-workspace.js"></script>
+  <script src="starmap-beta-edit.js"></script>
   <script src="starmap-ui.js"></script>
 </body>
 </html>

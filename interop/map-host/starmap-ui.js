@@ -14,6 +14,7 @@
   var STORAGE_NOTES_KEY = "starmap_2026_notes_v1";
   var STORAGE_PHOTOS_KEY = "starmap_2026_photos_v1";
   var STORAGE_FAVS_KEY = "starmap_2026_favs_v1";
+  var STORAGE_BLOCK_TEMPLATES_KEY = "starmap_beta_block_templates_v1";
   var WEBGL_PIN_THRESHOLD = 40;
   var WEBGL_PINS_SOURCE_ID = "starmap-webgl-pins";
   var WEBGL_CLUSTERS_LAYER_ID = "starmap-webgl-clusters";
@@ -1722,6 +1723,7 @@
       const p=document.createElement("div"); p.textContent=value;
       document.getElementById("detail-story").appendChild(p);
     }
+    renderDetailFieldBlocks(layer, rec);
     document.getElementById("detail-coord-text").textContent = isPlaced(rec)
       ? rec.lat.toFixed(4) + ", " + rec.lon.toFixed(4)
       : "尚未定位（点击上方「点图落点」）";
@@ -3440,6 +3442,7 @@
     const form = document.getElementById("form-field");
     form.reset();
     form.dataset.key = f?.key || "";
+    form.dataset.deleteArmed = "";
     form.elements.fieldName.value = f ? fieldLabel(f) : "";
     form.elements.kind.value = f?.type || "text";
     form.elements.kind.disabled = !!f;
@@ -3451,8 +3454,309 @@
     form.elements.searchable.checked=f?.searchable!==false;
     const keys=getActiveLayer().panels?.find(p=>p.id==="place")?.fieldKeys;
     form.elements.onCard.checked=!f || !keys || keys.includes(f.key);
+    const previewEl = document.getElementById("field-impact-preview");
+    const deleteBtn = document.getElementById("btn-delete-field");
+    if (previewEl) { previewEl.hidden = true; previewEl.textContent = ""; }
+    if (deleteBtn) {
+      const canDelete = Boolean(f && !String(f.key || "").startsWith("f_"));
+      deleteBtn.hidden = !canDelete;
+      deleteBtn.textContent = "删除字段";
+    }
     box.classList.add("open");
     form.elements.fieldName.focus();
+  }
+
+  /* ========================================================================
+     Public Beta P1 (N9–N12): Field Blocks, Reusable Block Group Templates & Safe Schema Ops
+     ======================================================================== */
+  var betaEditApi = window.StarMapBetaEdit || null;
+  var savedBlockTemplates = (function () {
+    try {
+      var raw = localStorage.getItem(STORAGE_BLOCK_TEMPLATES_KEY);
+      var parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) { return []; }
+  })();
+
+  function persistBlockTemplates() {
+    try { localStorage.setItem(STORAGE_BLOCK_TEMPLATES_KEY, JSON.stringify(savedBlockTemplates)); } catch (_) {}
+  }
+
+  function buildBetaSnapshotRuntime() {
+    if (!betaEditApi) return null;
+    const rt = betaEditApi.createEditRuntime();
+    for (const layer of (appState.layers || [])) {
+      betaEditApi.registerLayer(rt, {
+        layerId: layer.layerId,
+        ownerId: "local",
+        displayName: layer.displayName || layer.layerId,
+        templateKey: layer.templateKey || "blank",
+        templateVersion: layer.templateVersion || 1,
+        definitionRevision: layer.definitionRevision || 1,
+        fields: layer.fields || [],
+        views: layer.views || [],
+        panels: layer.panels || [],
+        labelStyle: layer.labelStyle || undefined,
+      });
+      for (const rec of recordsFor(layer.layerId)) {
+        betaEditApi.upsertEntry(rt, {
+          layerId: layer.layerId,
+          entryId: rec.entryId,
+          ownerId: "local",
+          values: rec.values || {},
+          blocks: Array.isArray(rec.blocks) ? rec.blocks : [],
+        });
+      }
+    }
+    for (const tpl of savedBlockTemplates) {
+      rt.blockGroupTemplates.set(tpl.templateId, cloneDeep(tpl));
+    }
+    return rt;
+  }
+
+  function removePanelFieldBlock(fieldKey) {
+    const l = getActiveLayer();
+    if (!l || !l.layerId || !fieldKey) return { ok: false, errorCode: "STARMAP_LAYER_NOT_FOUND" };
+    const def = model.layer(l);
+    const panels = def.panels = (def.panels || []).slice();
+    let idx = panels.findIndex(p => p.id === "place");
+    const existingKeys = idx >= 0 && Array.isArray(panels[idx].fieldKeys)
+      ? panels[idx].fieldKeys.slice()
+      : custom().map(c => c.key);
+    const nextKeys = existingKeys.filter(k => k !== fieldKey);
+    if (idx >= 0) panels[idx] = { ...panels[idx], fieldKeys: nextKeys };
+    else panels.push({ id: "place", titleField: "f_title", fieldKeys: nextKeys });
+    def.definitionRevision++;
+    Object.assign(l, def);
+    persist([l], [], "已从面板移出字段块（表格与原值已保留）");
+    renderAll();
+    return { ok: true, removedFromPanel: fieldKey, fieldValuePreserved: true };
+  }
+
+  function renderDetailFieldBlocks(layer, rec) {
+    const host = document.getElementById("detail-field-blocks");
+    if (!host || !layer || !rec) return;
+    host.textContent = "";
+    const panelKeys = layer.panels?.find(p => p.id === "place")?.fieldKeys;
+    const fields = custom().filter(f => !panelKeys || panelKeys.includes(f.key));
+    for (const f of fields) {
+      const row = document.createElement("div");
+      row.className = "detail-field-block";
+      row.dataset.fieldBlockKey = f.key;
+
+      const meta = document.createElement("div");
+      meta.className = "detail-field-block-meta";
+
+      const lbl = document.createElement("label");
+      lbl.className = "detail-field-block-label";
+      lbl.textContent = fieldLabel(f);
+      meta.appendChild(lbl);
+
+      const input = document.createElement(f.type === "select" ? "select" : "input");
+      input.className = "detail-field-block-input";
+      input.dataset.panelFieldKey = f.key;
+      input.setAttribute("aria-label", fieldLabel(f));
+      const curVal = rec.values?.[f.key];
+      if (f.type === "select") {
+        const emptyOpt = document.createElement("option");
+        emptyOpt.value = "";
+        emptyOpt.textContent = "—";
+        input.appendChild(emptyOpt);
+        for (const opt of (f.options || [])) {
+          const o = document.createElement("option");
+          o.value = opt.id || opt;
+          o.textContent = model.optionLabel(opt);
+          input.appendChild(o);
+        }
+        input.value = curVal == null ? "" : String(curVal);
+      } else {
+        input.type = (f.type === "number" || f.type === "integer") ? "number" : "text";
+        input.value = curVal == null ? "" : String(curVal);
+      }
+      input.addEventListener("change", function () {
+        const raw = input.value;
+        let nextVal = raw === "" ? null : raw;
+        if (nextVal !== null && (f.type === "integer" || f.type === "number")) {
+          const num = Number(raw);
+          if (!Number.isFinite(num) || (f.type === "integer" && !Number.isInteger(num))) {
+            showToast("请输入有效的数值");
+            input.value = curVal == null ? "" : String(curVal);
+            return;
+          }
+          nextVal = num;
+        }
+        rememberRow(rec);
+        rec.values = Object.assign({}, rec.values || {});
+        if (nextVal === null) delete rec.values[f.key];
+        else rec.values[f.key] = nextVal;
+        saveRow(rec, "字段块已同步更新");
+        renderAll();
+      });
+      meta.appendChild(input);
+      row.appendChild(meta);
+
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "mini-action-btn";
+      removeBtn.textContent = "移出面板";
+      removeBtn.dataset.removePanelField = f.key;
+      removeBtn.addEventListener("click", function () {
+        removePanelFieldBlock(f.key);
+      });
+      row.appendChild(removeBtn);
+      host.appendChild(row);
+    }
+  }
+
+  function saveBlockGroupTemplate(customName) {
+    const l = getActiveLayer();
+    if (!l || !l.layerId) return { ok: false, errorCode: "STARMAP_LAYER_NOT_FOUND" };
+    const panelKeys = l.panels?.find(p => p.id === "place")?.fieldKeys;
+    const activeCustom = custom().filter(f => !panelKeys || panelKeys.includes(f.key));
+    const sourceBlocks = activeCustom.map(f => ({
+      type: "field_block",
+      heading: fieldLabel(f),
+      fieldKey: f.key,
+      value: "PRIVATE_STRIPPED",
+      attachments: ["PRIVATE_STRIPPED"],
+    }));
+    const name = String(customName || (l.displayName + " 组合块模板")).trim();
+    if (betaEditApi) {
+      const rt = buildBetaSnapshotRuntime();
+      const res = betaEditApi.saveBlockGroupTemplate(rt, {
+        templateId: "bgt-" + Date.now() + "-" + (savedBlockTemplates.length + 1),
+        name,
+        blocks: sourceBlocks,
+      });
+      if (!res.ok) return res;
+      const savedTpl = Object.assign({ consumesLayerSlot: false }, rt.blockGroupTemplates.get(res.templateId));
+      savedBlockTemplates.push(savedTpl);
+      persistBlockTemplates();
+      showToast("已保存组合块模板「" + savedTpl.name + "」（0 图层占用）");
+      return { ok: true, template: cloneDeep(savedTpl), consumesLayerSlot: false };
+    }
+    const tpl = {
+      templateId: "bgt-" + Date.now(),
+      name,
+      consumesLayerSlot: false,
+      blocks: sourceBlocks.map(b => ({ type: b.type, heading: b.heading, fieldKey: b.fieldKey })),
+    };
+    savedBlockTemplates.push(tpl);
+    persistBlockTemplates();
+    showToast("已保存组合块模板「" + tpl.name + "」（0 图层占用）");
+    return { ok: true, template: cloneDeep(tpl), consumesLayerSlot: false };
+  }
+
+  function insertBlockGroupTemplate(templateId) {
+    const tpl = templateId
+      ? savedBlockTemplates.find(t => t.templateId === templateId)
+      : savedBlockTemplates[savedBlockTemplates.length - 1];
+    if (!tpl) {
+      showToast("暂无已保存的组合块模板");
+      return { ok: false, errorCode: "STARMAP_TEMPLATE_NOT_FOUND" };
+    }
+    const l = getActiveLayer();
+    if (!l || !l.layerId) return { ok: false, errorCode: "STARMAP_LAYER_NOT_FOUND" };
+    const fieldSet = new Set((l.fields || []).map(f => f.key));
+    const missingFields = [];
+    const matchedKeys = [];
+    for (const blk of (tpl.blocks || [])) {
+      if (blk.fieldKey) {
+        if (fieldSet.has(blk.fieldKey)) matchedKeys.push(blk.fieldKey);
+        else missingFields.push(blk.fieldKey);
+      }
+    }
+    const def = model.layer(l);
+    const panels = def.panels = (def.panels || []).slice();
+    let idx = panels.findIndex(p => p.id === "place");
+    const existingKeys = idx >= 0 && Array.isArray(panels[idx].fieldKeys)
+      ? panels[idx].fieldKeys.slice()
+      : custom().map(c => c.key);
+    for (const key of matchedKeys) {
+      if (!existingKeys.includes(key)) existingKeys.push(key);
+    }
+    if (idx >= 0) panels[idx] = { ...panels[idx], fieldKeys: existingKeys };
+    else panels.push({ id: "place", titleField: "f_title", fieldKeys: existingKeys });
+    def.definitionRevision++;
+    Object.assign(l, def);
+    const msg = missingFields.length
+      ? ("已插入组合块（0 新图层），缺少字段：" + missingFields.join("、"))
+      : "已插入组合块模板（0 新图层）";
+    persist([l], [], msg);
+    renderAll();
+    return { ok: true, templateId: tpl.templateId, consumesLayerSlot: false, matchedKeys, missingFields };
+  }
+
+  function previewFieldDelete(fieldKey) {
+    const l = getActiveLayer();
+    if (!l || !l.layerId) return { ok: false, errorCode: "STARMAP_LAYER_NOT_FOUND" };
+    if (betaEditApi) {
+      const rt = buildBetaSnapshotRuntime();
+      return betaEditApi.previewDeleteField(rt, { layerId: l.layerId, fieldKey });
+    }
+    const affectedRecords = recordsFor(l.layerId).filter(r => r.values && r.values[fieldKey] != null && r.values[fieldKey] !== "").length;
+    return { ok: true, fieldKey, affectedRecords, requiresConfirmation: true };
+  }
+
+  function handleDeleteFieldClick() {
+    const form = document.getElementById("form-field");
+    const fieldKey = form?.dataset.key;
+    const l = getActiveLayer();
+    if (!fieldKey || !l || !l.layerId) return;
+    const previewEl = document.getElementById("field-impact-preview");
+    const deleteBtn = document.getElementById("btn-delete-field");
+    if (form.dataset.deleteArmed !== fieldKey) {
+      const impact = previewFieldDelete(fieldKey);
+      form.dataset.deleteArmed = fieldKey;
+      if (previewEl) {
+        previewEl.hidden = false;
+        previewEl.textContent = "删除该字段将影响当前图层中 " + (impact.affectedRecords || 0) + " 条已有记录的数据。再次点击「确认删除字段」执行，或点击取消保留原值。";
+      }
+      if (deleteBtn) deleteBtn.textContent = "确认删除字段";
+      return;
+    }
+    const def = model.layer(l);
+    def.fields = (def.fields || []).filter(f => f.key !== fieldKey);
+    if (Array.isArray(def.panels)) {
+      def.panels = def.panels.map(p => p.id === "place" && Array.isArray(p.fieldKeys)
+        ? { ...p, fieldKeys: p.fieldKeys.filter(k => k !== fieldKey) }
+        : p);
+    }
+    if (Array.isArray(def.views)) {
+      def.views = def.views.map(v => v.id === "table" && Array.isArray(v.columns)
+        ? { ...v, columns: v.columns.filter(k => k !== fieldKey) }
+        : v);
+    }
+    def.definitionRevision++;
+    Object.assign(l, def);
+    persist([l], [], "字段已删除");
+    document.getElementById("modal-field").classList.remove("open");
+    renderAll();
+  }
+
+  function updateActiveLayerLabelStyle(patch, actorRole) {
+    const l = getActiveLayer();
+    if (!l || !l.layerId) return { ok: false, errorCode: "STARMAP_LAYER_NOT_FOUND" };
+    if (betaEditApi) {
+      const rt = buildBetaSnapshotRuntime();
+      const res = betaEditApi.updateLabelStyle(rt, {
+        layerId: l.layerId,
+        actorRole: actorRole || "owner",
+        patch: patch || {},
+      });
+      if (!res.ok) {
+        showToast("标签样式校验未通过：" + res.errorCode);
+        return res;
+      }
+      const def = model.layer(l);
+      def.labelStyle = res.labelStyle;
+      def.definitionRevision++;
+      Object.assign(l, def);
+      persist([l], [], "标签样式已更新");
+      renderAll();
+      return res;
+    }
+    return { ok: false, errorCode: "STARMAP_BETA_EDIT_UNAVAILABLE" };
   }
   function saveField(ev) {
     ev.preventDefault();
@@ -3534,6 +3838,12 @@
     document.getElementById("btn-add-field").onclick=()=>editField(null);
     document.getElementById("btn-cancel-field").onclick=()=>document.getElementById("modal-field").classList.remove("open");
     document.getElementById("form-field").onsubmit=saveField;
+    var btnDeleteField = document.getElementById("btn-delete-field");
+    if (btnDeleteField) btnDeleteField.onclick = handleDeleteFieldClick;
+    var btnSaveTpl = document.getElementById("btn-save-block-template");
+    if (btnSaveTpl) btnSaveTpl.onclick = function () { saveBlockGroupTemplate(); };
+    var btnInsertTpl = document.getElementById("btn-insert-block-template");
+    if (btnInsertTpl) btnInsertTpl.onclick = function () { insertBlockGroupTemplate(); };
     document.getElementById("btn-brand-home").addEventListener("click", function () {
       setView("map");
       appState.detailOpen = false;
@@ -3758,7 +4068,14 @@
     openNewLayerModal: openNewLayerModal,
     setPickLocationMode: setPickLocationMode,
     fitAll: function () { fitGlobeToPlaced(true); },
-    showToast: showToast
+    showToast: showToast,
+    saveBlockGroupTemplate: saveBlockGroupTemplate,
+    listBlockGroupTemplates: function () { return cloneDeep(savedBlockTemplates); },
+    insertBlockGroupTemplate: insertBlockGroupTemplate,
+    removePanelFieldBlock: removePanelFieldBlock,
+    previewFieldDelete: previewFieldDelete,
+    updateLabelStyle: updateActiveLayerLabelStyle,
+    getBetaEditApi: function () { return betaEditApi; }
   };
 
   window.StarMapCanvas = {

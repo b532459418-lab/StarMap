@@ -124,6 +124,7 @@ internal class NativeLayerDialog(
     private var failed = false
     @Volatile private var ticket = 0L
     @Volatile private var disposed = false
+    private var pendingFlush: Runnable? = null
 
     private data class Draft(val index: Int, val row: LayerItem, val column: LayerColumn)
     internal var hits = LayerHits(null, 0)
@@ -262,6 +263,10 @@ internal class NativeLayerDialog(
 
     fun release() {
         disposed = true
+        disk.post {
+            pendingFlush?.let { disk.removeCallbacks(it) }
+            pendingFlush = null
+        }
         picker?.dismiss()
         dismiss()
     }
@@ -508,7 +513,12 @@ internal class NativeLayerDialog(
         editing = null
         if (!returnToSearch) {
             showRequestedUntil = 0L
-            context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(editor.windowToken, 0)
+            editor.post {
+                if (!disposed && editing == null && !returnToSearch) {
+                    context.getSystemService(InputMethodManager::class.java)
+                        ?.hideSoftInputFromWindow(editor.windowToken, 0)
+                }
+            }
         }
     }
     private fun submit() {
@@ -541,11 +551,14 @@ internal class NativeLayerDialog(
             val updated = runCatching {
                 data.save(draft.index, draft.row, draft.column, value, storage)
             }.getOrNull()
-            // A decimal may be normalized by serialization. In that case use
-            // the stored representation just like a row bound after scrolling.
-            val display = if (updated !== draft.row && updated != null &&
-                visibleColumn === draft.column && value !is Double) {
-                visibleColumn.displayScalar(value).ifBlank { "—" }
+            // Pre-compute the visible column label off the UI thread so Row.bind
+            // never parses JSONObject(item.json) during the commit frame.
+            val display = if (updated !== draft.row && updated != null) {
+                if (visibleColumn === draft.column && value !is Double) {
+                    visibleColumn.displayScalar(value).ifBlank { "—" }
+                } else {
+                    visibleColumn.display(JSONObject(updated.json)).ifBlank { "—" }
+                }
             } else null
             // A changed title may invalidate a broad search. Deliver the receipt first.
             val result = if (updated != null) data.cachedHits(query, bucket) else null
@@ -585,7 +598,11 @@ internal class NativeLayerDialog(
                     applyHits(result, query, false)
                 } else refresh(false)
             }
-            data.flushIndex()
+            // Defer index maintenance past the commit frame; search() flushes on demand if needed sooner.
+            pendingFlush?.let { disk.removeCallbacks(it) }
+            val task = Runnable { if (!disposed) data.flushIndex() }
+            pendingFlush = task
+            disk.postDelayed(task, 50)
         }
         replies.postDelayed(pending, 80)
     }
