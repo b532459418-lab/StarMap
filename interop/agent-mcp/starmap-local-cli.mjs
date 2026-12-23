@@ -3,7 +3,7 @@
  * StarMap Core Offline Local Agent CLI (MIT Public Core).
  *
  * Usage:
- *   node interop/agent-mcp/starmap-local-cli.mjs --workspace <workspace.json> [--grant <grant.json>] <command> [argsJson]
+ *   node interop/agent-mcp/starmap-local-cli.mjs (--workspace <workspace.json> | --db <library.db> [--bridge <lib>]) [--grant <grant.json>] <command> [argsJson]
  *
  * Commands:
  *   list-layers
@@ -17,16 +17,25 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createLocalAgentHost } from './starmap-local-mcp.mjs'
+import { createLocalAgentHost, openSqliteBackedAgentHost } from './starmap-local-mcp.mjs'
 
 export function runLocalCli(argv) {
   let workspacePath = null
+  let dbPath = null
+  let bridgePath = null
+  let scope = 'local'
   let grantPath = null
   const positional = []
 
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--workspace') {
       workspacePath = argv[++i]
+    } else if (argv[i] === '--db') {
+      dbPath = argv[++i]
+    } else if (argv[i] === '--bridge') {
+      bridgePath = argv[++i]
+    } else if (argv[i] === '--scope') {
+      scope = argv[++i]
     } else if (argv[i] === '--grant') {
       grantPath = argv[++i]
     } else {
@@ -34,7 +43,7 @@ export function runLocalCli(argv) {
     }
   }
 
-  if (!workspacePath) {
+  if (!workspacePath && !dbPath) {
     return { exitCode: 2, output: { ok: false, errorCode: 'STARMAP_CLI_WORKSPACE_REQUIRED' } }
   }
   const command = positional[0]
@@ -42,18 +51,23 @@ export function runLocalCli(argv) {
     return { exitCode: 2, output: { ok: false, errorCode: 'STARMAP_CLI_COMMAND_REQUIRED' } }
   }
 
-  const absWorkspace = path.resolve(workspacePath)
-  const workspace = JSON.parse(fs.readFileSync(absWorkspace, 'utf8'))
   const grant = grantPath ? JSON.parse(fs.readFileSync(path.resolve(grantPath), 'utf8')) : null
   const args = positional[1] ? JSON.parse(positional[1]) : {}
 
-  const host = createLocalAgentHost({
-    workspace,
-    grant,
-    onPersist(updated) {
-      fs.writeFileSync(absWorkspace, JSON.stringify(updated, null, 2) + '\n', 'utf8')
-    },
-  })
+  let host
+  if (dbPath) {
+    host = openSqliteBackedAgentHost({ dbPath, grant, scope, bridgePath })
+  } else {
+    const absWorkspace = path.resolve(workspacePath)
+    const workspace = JSON.parse(fs.readFileSync(absWorkspace, 'utf8'))
+    host = createLocalAgentHost({
+      workspace,
+      grant,
+      onPersist(updated) {
+        fs.writeFileSync(absWorkspace, JSON.stringify(updated, null, 2) + '\n', 'utf8')
+      },
+    })
+  }
 
   if (command === 'mcp-rpc') {
     const rpcRes = host.handleJsonRpc(args)
