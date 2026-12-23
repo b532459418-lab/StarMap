@@ -54,14 +54,9 @@ export default defineConfig(async ({ mode, command, isPreview }): Promise<UserCo
   // @ts-expect-error Node-only Vite plugin is outside the browser TypeScript project.
   const { cesiumStatic } = await import('./scripts/cesium-static-plugin.mjs')
   const profile = mode === 'personal' ? 'personal' : 'public'
-  const desktopBuild = command === 'build' && profile === 'personal' && process.env.STARMAP_DESKTOP_BUILD === '1'
   const privatePaths = getPrivatePaths()
-  const envDir = profile === 'personal' && !desktopBuild ? privatePaths.configRoot : false
-  const personalEnv = profile === 'personal' && !desktopBuild ? loadEnv(mode, envDir, '') : {}
-  const desktopPlugins: Plugin[] = desktopBuild
-    // @ts-expect-error Node-only Vite plugin is outside the browser TypeScript project.
-    ? [(await import('./scripts/desktop-build-plugin.mjs')).desktopBuildPlugin({ srcRoot: path.resolve(import.meta.dirname, 'src') })]
-    : []
+  const envDir = profile === 'personal' ? privatePaths.configRoot : false
+  const personalEnv = profile === 'personal' ? loadEnv(mode, envDir, '') : {}
 
   return {
     ...(hardening.preview ? { preview: hardening.preview } : {}),
@@ -72,14 +67,13 @@ export default defineConfig(async ({ mode, command, isPreview }): Promise<UserCo
     },
     plugins: [
       ...hardening.plugins,
-      ...desktopPlugins,
-      ...(desktopBuild ? [] : [travelAtlasLocalEditor({
+      travelAtlasLocalEditor({
         profile,
         privateRoot: privatePaths.root,
         cesiumAccessToken: personalEnv.VITE_CESIUM_ION_TOKEN,
         mapSource: personalEnv.VITE_MAP_SOURCE,
         forceSample: (personalEnv.VITE_TRAVEL_ATLAS_DATA_MODE ?? process.env.VITE_TRAVEL_ATLAS_DATA_MODE) === 'sample',
-      })]),
+      }),
       react(),
       tailwindcss(),
       cesiumStatic({ baseUrl: cesiumBaseUrl, sourceRoot: cesiumBuildRoot }),

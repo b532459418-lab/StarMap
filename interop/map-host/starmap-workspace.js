@@ -668,5 +668,33 @@
     }
   }
 
-  root.StarMapWorkspace = {nativeLayerPages, instantiate, instantiateLayers, optionId, optionLabel, valueLabel, LayerIndex, batchTargets, windowRange, Workspace, fields, layer, entry, display, name, builtin, writeDocument};
+  // Default search only scans the current layer. Cross-layer search ("我的资料")
+  // is explicit, attributes each hit to its owning layer, and filters by authorized layers.
+  function searchLayers(indexesByLayerId, options = {}) {
+    const {
+      currentLayerId = null,
+      scope = 'current',
+      query = '',
+      filter = 'all',
+      authorizedLayerIds = null,
+    } = options;
+    const allowed = authorizedLayerIds ? new Set(authorizedLayerIds) : null;
+    const isAllowed = layerId => !allowed || allowed.has(layerId);
+    const hits = [];
+    if (scope === 'current') {
+      if (!currentLayerId || !isAllowed(currentLayerId)) return hits;
+      const idx = indexesByLayerId.get(currentLayerId);
+      if (!idx) return hits;
+      for (const row of idx.query(query, filter)) hits.push({ layerId: currentLayerId, row });
+      return hits;
+    }
+    if (scope !== 'my_library') throw Error('未知搜索范围');
+    for (const [layerId, idx] of indexesByLayerId.entries()) {
+      if (!isAllowed(layerId)) continue;
+      for (const row of idx.query(query, filter)) hits.push({ layerId, row });
+    }
+    return hits;
+  }
+
+  root.StarMapWorkspace = {nativeLayerPages, instantiate, instantiateLayers, optionId, optionLabel, valueLabel, LayerIndex, searchLayers, batchTargets, windowRange, Workspace, fields, layer, entry, display, name, builtin, writeDocument};
 })(typeof window === 'object' ? window : globalThis);

@@ -392,4 +392,51 @@ mod tests {
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn n1_local_store_supports_200_layers_without_cap_across_reopen() {
+        let dir = std::env::temp_dir().join(format!(
+            "starmap-n1-200-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("local200.db");
+        {
+            let mut store = V5Store::open_file(&path).unwrap();
+            let layers: Vec<Value> = (1..=200)
+                .map(|i| {
+                    json!({
+                        "layerId": format!("local-{i:03}"),
+                        "name": {"en": format!("Local Layer {i}")},
+                        "definitionRevision": 1,
+                        "spatialMapping": {"mode": "direct_or_binding", "primaryGeometryField": "f_point", "allowUnplaced": true},
+                        "fields": [{"key": "f_title", "label": {"en": "Title"}, "type": "text", "required": true}]
+                    })
+                })
+                .collect();
+            let entry = json!({
+                "entryId": "e-200",
+                "layerId": "local-200",
+                "revision": 1,
+                "values": {"f_title": "Layer 200 Entry"}
+            });
+            store
+                .workspace(
+                    "local",
+                    Some(json!({"expected": 1, "layers": layers, "entries": [entry], "state": {"revision": 1}})),
+                )
+                .unwrap();
+        }
+        let mut reopened = V5Store::open_file(&path).unwrap();
+        let page = reopened.workspace_page("local", WorkspaceCursor::default()).unwrap();
+        assert_eq!(page.layers.as_ref().unwrap().len(), 200);
+        assert_eq!(page.records.len(), 1);
+        assert_eq!(page.records[0].1, "local-200");
+        drop(reopened);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

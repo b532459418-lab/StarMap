@@ -425,3 +425,76 @@ test('Android pulls only the selected layer and labels from the already opened l
   source.scope='account'
   assert.throws(make)
 })
+
+test('N1/N13: offline local workspace supports 200+ layers and enforces layer-isolated vs cross-layer authorized search', async () => {
+  const { searchLayers } = globalThis.StarMapWorkspace
+  const backing = { version: 1, layers: new Map(), entries: new Map(), state: {} }
+  const native = async (_scope, change) => {
+    if (!change) {
+      return {
+        version: backing.version,
+        layers: [...backing.layers.values()],
+        entries: [...backing.entries.values()],
+        state: backing.state,
+      }
+    }
+    assert.equal(change.expected, backing.version)
+    backing.version++
+    for (const l of change.layers) backing.layers.set(l.layerId, l)
+    for (const e of change.entries) {
+      if (e.deleted) backing.entries.delete(e.entryId)
+      else backing.entries.set(e.entryId, e)
+    }
+    backing.state = change.state
+    return { version: backing.version }
+  }
+
+  const ws = new Workspace('local', native)
+  await ws.open()
+  const localLayers = Array.from({ length: 200 }, (_, i) =>
+    instantiate({ layerId: `local-${i + 1}`, displayName: `本地图层 ${i + 1}` }, i % 2 === 0 ? 'architecture' : 'blank')
+  )
+  await ws.save(localLayers, [{ entryId: 'e-200', layerId: 'local-200', title: '第两百层记录', status: 'visited' }])
+  const reopened = new Workspace('local', native)
+  const snap = await reopened.open()
+  assert.equal(snap.layers.length, 200)
+  assert.equal(snap.entries.length, 1)
+  assert.equal(snap.entries[0].layerId, 'local-200')
+
+  // N13: current-layer default search vs explicit cross-layer authorized search & searchable:false exclusion
+  const archDef = instantiate({ layerId: 'arch', displayName: '电影建筑' }, 'architecture')
+  archDef.fields.push(
+    { key: 'secret_code', label: { 'zh-Hans': '内部编号' }, type: 'text', searchable: false },
+    { key: 'hidden_tag', label: { 'zh-Hans': '隐藏标记' }, type: 'text', hidden: true }
+  )
+  const filmDef = instantiate({ layerId: 'film', displayName: '观影笔记' }, 'cinema')
+  const privateDef = instantiate({ layerId: 'unauthorized', displayName: '无权图层' }, 'blank')
+
+  const archRows = [{ entryId: 'a1', layerId: 'arch', values: { f_title: '河湾图书馆', designer: '安藤', secret_code: 'NO_SEARCH_XYZ', hidden_tag: 'HIDDEN_ABC' } }]
+  const filmRows = [{ entryId: 'f1', layerId: 'film', values: { f_title: '河湾图书馆取景', production: '东京物语' } }]
+  const privRows = [{ entryId: 'p1', layerId: 'unauthorized', values: { f_title: '河湾图书馆私密' } }]
+
+  const describe = r => ({ state: 'visited', text: r.values.f_title || '' })
+  const indexes = new Map([
+    ['arch', new LayerIndex(archDef, archRows, describe)],
+    ['film', new LayerIndex(filmDef, filmRows, describe)],
+    ['unauthorized', new LayerIndex(privateDef, privRows, describe)],
+  ])
+
+  // Default current-layer search only sees 'arch'
+  const currentHits = searchLayers(indexes, { currentLayerId: 'arch', query: '河湾图书馆' })
+  assert.deepEqual(currentHits.map(h => h.layerId), ['arch'])
+  assert.deepEqual(searchLayers(indexes, { currentLayerId: 'arch', query: '东京物语' }), [])
+
+  // Non-searchable & hidden fields cannot be matched or inferred
+  assert.deepEqual(searchLayers(indexes, { currentLayerId: 'arch', query: 'NO_SEARCH_XYZ' }), [])
+  assert.deepEqual(searchLayers(indexes, { currentLayerId: 'arch', query: 'HIDDEN_ABC' }), [])
+
+  // Explicit cross-layer search ("我的资料") returns authorized layers with attribution and excludes unauthorized layer
+  const crossHits = searchLayers(indexes, {
+    scope: 'my_library',
+    query: '河湾图书馆',
+    authorizedLayerIds: ['arch', 'film'],
+  })
+  assert.deepEqual(crossHits.map(h => `${h.layerId}:${h.row.entryId}`), ['arch:a1', 'film:f1'])
+})

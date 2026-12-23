@@ -168,6 +168,11 @@ pub extern "C" fn starmap_bridge_version() -> u32 {
     BRIDGE_CONTRACT_VERSION
 }
 
+/// Frees a C string previously returned by this bridge library.
+///
+/// # Safety
+/// `ptr` must be either null or a pointer returned by a `starmap_*` bridge call
+/// that has not already been freed.
 #[no_mangle]
 pub unsafe extern "C" fn starmap_string_free(ptr: *mut c_char) {
     if !ptr.is_null() {
@@ -175,6 +180,11 @@ pub unsafe extern "C" fn starmap_string_free(ptr: *mut c_char) {
     }
 }
 
+/// Opens a StarMap library session from a UTF-8 JSON [`OpenLibraryRequest`].
+///
+/// # Safety
+/// `req_json` must be either null or a valid, NUL-terminated UTF-8 C string.
+/// The returned pointer must be freed once via [`starmap_string_free`].
 #[no_mangle]
 pub unsafe extern "C" fn starmap_open_library(req_json: *const c_char) -> *mut c_char {
     catch_ffi_panic(|| {
@@ -208,6 +218,11 @@ pub unsafe extern "C" fn starmap_open_library(req_json: *const c_char) -> *mut c
     })
 }
 
+/// Invokes a JSON-encoded [`BridgeCommand`] against an open library handle.
+///
+/// # Safety
+/// `cmd_json` must be either null or a valid, NUL-terminated UTF-8 C string.
+/// The returned pointer must be freed once via [`starmap_string_free`].
 #[no_mangle]
 pub unsafe extern "C" fn starmap_invoke(handle: u64, cmd_json: *const c_char) -> *mut c_char {
     catch_ffi_panic(|| {

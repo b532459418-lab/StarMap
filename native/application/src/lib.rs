@@ -119,19 +119,19 @@ pub struct BatchPatchReceipt {
 
 #[derive(Debug, Clone)]
 enum UndoAction {
-    RestoreEntry {
+    Entry {
         entry_id: String,
         previous: Option<EntryRecord>,
     },
-    RestoreBinding {
+    Binding {
         binding_id: String,
         previous: Option<PlaceBinding>,
     },
-    RestoreMapDocument {
+    MapDocument {
         map_id: String,
         previous: Option<MapDocument>,
     },
-    RestoreBatchEntries {
+    BatchEntries {
         previous_entries: Vec<(String, EntryRecord)>,
     },
 }
@@ -449,7 +449,7 @@ impl LibrarySession {
             self.library_revision += 1;
         }
         self.entries.remove(entry_id);
-        self.undo_stack.push(UndoAction::RestoreEntry {
+        self.undo_stack.push(UndoAction::Entry {
             entry_id: entry_id.to_string(),
             previous: Some(prev),
         });
@@ -578,7 +578,7 @@ impl LibrarySession {
             }
         };
         self.library_revision = receipt.library_revision;
-        self.undo_stack.push(UndoAction::RestoreEntry {entry_id, previous:prev});
+        self.undo_stack.push(UndoAction::Entry {entry_id, previous:prev});
         self.receipts.insert(
             req.request_id,
             StoredReceipt {
@@ -600,7 +600,7 @@ impl LibrarySession {
             self.library_revision += 1;
         }
         let prev = self.bindings.get(&binding.binding_id).cloned();
-        self.undo_stack.push(UndoAction::RestoreBinding {
+        self.undo_stack.push(UndoAction::Binding {
             binding_id: binding.binding_id.clone(),
             previous: prev,
         });
@@ -777,31 +777,31 @@ impl LibrarySession {
         };
         self.library_revision = if let Some(store) = self.store.as_mut() {
             match action {
-                UndoAction::RestoreEntry{previous:Some(entry),..}=>store.upsert_entry(entry)?,
-                UndoAction::RestoreEntry{entry_id,previous:None}=>store.delete_entry(entry_id)?,
-                UndoAction::RestoreBinding{previous:Some(binding),..}=>store.put_place_binding(binding)?,
-                UndoAction::RestoreBinding{binding_id,previous:None}=>store.delete_binding(binding_id)?,
-                UndoAction::RestoreMapDocument{map_id,previous}=>store.save_map_document(map_id,previous.as_ref())?,
-                UndoAction::RestoreBatchEntries{previous_entries}=>{
+                UndoAction::Entry{previous:Some(entry),..}=>store.upsert_entry(entry)?,
+                UndoAction::Entry{entry_id,previous:None}=>store.delete_entry(entry_id)?,
+                UndoAction::Binding{previous:Some(binding),..}=>store.put_place_binding(binding)?,
+                UndoAction::Binding{binding_id,previous:None}=>store.delete_binding(binding_id)?,
+                UndoAction::MapDocument{map_id,previous}=>store.save_map_document(map_id,previous.as_ref())?,
+                UndoAction::BatchEntries{previous_entries}=>{
                     let restored:Vec<_>=previous_entries.iter().map(|(_,v)|v.clone()).collect();
                     store.bulk_import_entries(&restored,restored.len(),|_|false)?.final_library_revision
                 }
             }
         } else { self.library_revision+1 };
         match self.undo_stack.pop().unwrap() {
-            UndoAction::RestoreEntry{entry_id,previous}=>{
+            UndoAction::Entry{entry_id,previous}=>{
                 if let Some(value)=previous {self.entries.insert(entry_id,value);}
                 else {self.entries.remove(&entry_id);}
             }
-            UndoAction::RestoreBinding{binding_id,previous}=>{
+            UndoAction::Binding{binding_id,previous}=>{
                 if let Some(value)=previous {self.bindings.insert(binding_id,value);}
                 else {self.bindings.remove(&binding_id);}
             }
-            UndoAction::RestoreMapDocument{map_id,previous}=>{
+            UndoAction::MapDocument{map_id,previous}=>{
                 if let Some(value)=previous {self.map_documents.insert(map_id,value);}
                 else {self.map_documents.remove(&map_id);}
             }
-            UndoAction::RestoreBatchEntries{previous_entries}=>self.entries.extend(previous_entries),
+            UndoAction::BatchEntries{previous_entries}=>self.entries.extend(previous_entries),
         }
         Ok(UndoReceipt {undone:true,library_revision:self.library_revision})
     }
@@ -847,7 +847,7 @@ impl LibrarySession {
         self.library_revision = if let Some(store) = self.store.as_mut() {
             store.save_map_document(&doc.map_id,Some(&doc))?
         } else { self.library_revision + 1 };
-        self.undo_stack.push(UndoAction::RestoreMapDocument {
+        self.undo_stack.push(UndoAction::MapDocument {
             map_id: doc.map_id.clone(),
             previous: prev,
         });
@@ -1037,7 +1037,7 @@ impl LibrarySession {
             self.entries.insert(next.entry_id.clone(), next);
         }
         let updated_count = previous_entries.len();
-        self.undo_stack.push(UndoAction::RestoreBatchEntries { previous_entries });
+        self.undo_stack.push(UndoAction::BatchEntries { previous_entries });
         Ok(BatchPatchReceipt {
             updated_count,
             library_revision: self.library_revision,
