@@ -5,7 +5,11 @@ on:
     paths:
       - "contracts/**"
       - "native/**"
-      - "interop/**"
+      - "interop/abi-smoke/**"
+      - "interop/render-bench/**"
+      - "interop/csharp-tests/**"
+      - "interop/kotlin-tests/**"
+      - "interop/swift-tests/**"
       - ".github/workflows/native-f1-interop.yml"
   push:
     branches:
@@ -14,14 +18,23 @@ on:
     paths:
       - "contracts/**"
       - "native/**"
-      - "interop/**"
+      - "interop/abi-smoke/**"
+      - "interop/render-bench/**"
+      - "interop/csharp-tests/**"
+      - "interop/kotlin-tests/**"
+      - "interop/swift-tests/**"
       - ".github/workflows/native-f1-interop.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   windows-csharp:
     name: Windows Rust + C# (.NET 8)
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -49,6 +62,7 @@ jobs:
   linux-kotlin:
     name: Linux Rust + Kotlin (JVM/JNA)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -76,6 +90,7 @@ jobs:
   macos-swift:
     name: macOS Rust + Swift (SPM)
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Rust unit tests and release cdylib
