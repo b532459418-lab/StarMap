@@ -1843,3 +1843,80 @@ body.theme-light .detail-field-block { background:rgba(15,23,42,0.03); }
 .detail-field-block-input { width:100%; font-size:13px; padding:5px 8px; border-radius:8px; border:1px solid var(--border); background:transparent; color:var(--ink); }
 .detail-template-bar { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
 .field-impact-preview { padding:10px 12px; border-radius:12px; font-size:12px; line-height:1.5; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.35); color:var(--ink); }
+
+/* Slice B2: Kanban Board, Calendar Grid & Top-Level Search Scope (N37) */
+.search-scope-select {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink-secondary);
+  border-radius: 10px;
+  font-size: 11px;
+  padding: 2px 6px;
+  margin-left: 4px;
+  cursor: pointer;
+}
+.kanban-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.kanban-col {
+  border-radius: 20px;
+  background: var(--glass-card);
+  border: 1px solid var(--border);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kanban-col-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 700;
+}
+.kanban-card {
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--glass-surface, rgba(255,255,255,0.04));
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kanban-card-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 16px;
+}
+.calendar-bucket {
+  border-radius: 20px;
+  background: var(--glass-card);
+  border: 1px solid var(--border);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.calendar-bucket-title {
+  font-size: 14px;
+  font-weight: 750;
+}
+.calendar-item {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  padding: 8px 10px;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}

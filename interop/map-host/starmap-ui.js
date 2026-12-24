@@ -259,6 +259,7 @@
     mobileMenuOpen: false,
     filter: "all",
     search: "",
+    searchScope: "current_layer", /* current_layer | current_view | my_library */
     plazaCategory: "全部精选",
     pickLocationMode: false,
     editDrawerOpen: false,
@@ -1684,6 +1685,8 @@
     renderDetailCard();
     if (appState.view === "gallery") renderGallery();
     if (appState.view === "timeline") renderTimeline();
+    if (appState.view === "kanban") renderKanban();
+    if (appState.view === "calendar") renderCalendar();
     if (appState.view === "plaza") renderPlaza();
     if (appState.view === "table") renderTable();
     if (appState.view==="map") updateReadout();
@@ -1959,6 +1962,138 @@
         toggleFavorite(btn.getAttribute("data-fav-id"));
       });
     });
+  }
+
+  function renderKanban() {
+    var board = document.getElementById("kanban-board");
+    if (!board) return;
+    var layer = getActiveLayer();
+    var records = getFilteredRecords();
+    var sub = document.getElementById("kanban-sub");
+    if (sub) {
+      sub.textContent = "「" + layer.displayName + "」共 " + records.length + " 条记录 · 看板流转仅更新状态字段，不增加重复记录";
+    }
+    var columns = [
+      { key: "queued", title: "待跟进" },
+      { key: "visited", title: "已记录" },
+      { key: "revisit", title: "重点关注" },
+      { key: "draft", title: "草稿 / 其他" }
+    ];
+    var buckets = { queued: [], visited: [], revisit: [], draft: [] };
+    records.forEach(function (rec) {
+      var k = buckets[rec.status] ? rec.status : "draft";
+      buckets[k].push(rec);
+    });
+    board.innerHTML = columns.map(function (col) {
+      var list = buckets[col.key];
+      var cards = list.map(function (rec) {
+        var nextStatus = col.key === "queued" ? "visited" : (col.key === "visited" ? "revisit" : "queued");
+        var nextLabel = nextStatus === "visited" ? "→ 已记录" : (nextStatus === "revisit" ? "→ 重点关注" : "→ 待跟进");
+        return (
+          '<article class="kanban-card" data-kanban-entry-id="' + escapeHtml(rec.entryId) + '">' +
+            '<div class="kanban-card-title">' + escapeHtml(rec.title) + '</div>' +
+            '<div style="font-size:11.5px;color:var(--ink-muted);">' + escapeHtml(getRecordCity(rec) || "待定位") + (rec.year ? " · " + escapeHtml(String(rec.year)) : "") + '</div>' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:4px;">' +
+              '<button type="button" class="mini-action-btn" data-kanban-move="' + escapeHtml(rec.entryId) + '" data-kanban-next="' + nextStatus + '">' + nextLabel + '</button>' +
+              '<button type="button" class="mini-action-btn" data-kanban-open="' + escapeHtml(rec.entryId) + '">查看</button>' +
+            '</div>' +
+          '</article>'
+        );
+      }).join("") || '<div style="font-size:12px;color:var(--ink-muted);">暂无记录</div>';
+      return (
+        '<div class="kanban-col" data-kanban-col="' + col.key + '">' +
+          '<div class="kanban-col-head"><span>' + col.title + '</span><span>' + list.length + '</span></div>' +
+          cards +
+        '</div>'
+      );
+    }).join("");
+
+    board.querySelectorAll("[data-kanban-move]").forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var id = btn.getAttribute("data-kanban-move");
+        var next = btn.getAttribute("data-kanban-next");
+        var rec = getRecordById(id);
+        if (!rec) return;
+        rememberRow(rec);
+        rec.status = next;
+        rec.values = Object.assign({}, rec.values || {}, { f_status: next });
+        saveRow(rec, "状态已同步更新");
+        renderAll();
+      });
+    });
+    board.querySelectorAll("[data-kanban-open]").forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var id = btn.getAttribute("data-kanban-open");
+        setView("map");
+        selectEntry(id, { openDetail: true, fly: true });
+      });
+    });
+  }
+
+  function renderCalendar() {
+    var grid = document.getElementById("calendar-grid");
+    if (!grid) return;
+    var layer = getActiveLayer();
+    var records = getFilteredRecords();
+    var sub = document.getElementById("calendar-sub");
+    if (sub) {
+      sub.textContent = "「" + layer.displayName + "」按日期与年份归档 " + records.length + " 条记录";
+    }
+    var groups = new Map();
+    records.forEach(function (rec) {
+      var rawDate = rec.values && (rec.values.f_date || rec.values.visit_date || rec.values.date);
+      var key = rawDate ? String(rawDate).slice(0, 7) : (rec.year ? String(rec.year) + " 年" : "未设日期");
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(rec);
+    });
+    var sortedKeys = Array.from(groups.keys()).sort(function (a, b) { return b.localeCompare(a); });
+    grid.innerHTML = sortedKeys.map(function (key) {
+      var list = groups.get(key);
+      return (
+        '<div class="calendar-bucket" data-calendar-bucket="' + escapeHtml(key) + '">' +
+          '<div class="calendar-bucket-title">' + escapeHtml(key) + '（' + list.length + '）</div>' +
+          list.map(function (rec) {
+            return (
+              '<div class="calendar-item" data-calendar-entry="' + escapeHtml(rec.entryId) + '">' +
+                '<strong>' + escapeHtml(rec.title) + '</strong>' +
+                '<span style="color:var(--ink-muted);">' + escapeHtml(statusMeta(rec).label) + '</span>' +
+              '</div>'
+            );
+          }).join("") +
+        '</div>'
+      );
+    }).join("") || '<div style="font-size:13px;color:var(--ink-muted);">当前图层暂无可按日期展示的记录</div>';
+
+    grid.querySelectorAll("[data-calendar-entry]").forEach(function (item) {
+      item.addEventListener("click", function () {
+        var id = item.getAttribute("data-calendar-entry");
+        setView("map");
+        selectEntry(id, { openDetail: true, fly: true });
+      });
+    });
+  }
+
+  function searchScopedRecords(query, scope) {
+    var term = String(query || "").trim().toLowerCase();
+    var activeScope = scope || appState.searchScope || "current_layer";
+    var layersToScan = activeScope === "my_library"
+      ? appState.layers
+      : appState.layers.filter(function (l) { return l.layerId === appState.activeLayerId; });
+    var hits = [];
+    layersToScan.forEach(function (layer) {
+      var recs = activeScope === "current_view" && layer.layerId === appState.activeLayerId
+        ? getFilteredRecords()
+        : recordsFor(layer.layerId);
+      recs.forEach(function (rec) {
+        var hay = [rec.title, rec.material, rec.status, getRecordNote(rec), JSON.stringify(rec.values || {})].join("\n").toLowerCase();
+        if (!term || hay.includes(term)) {
+          hits.push({ layerId: layer.layerId, layerName: layer.displayName, entryId: rec.entryId, title: rec.title });
+        }
+      });
+    });
+    return { scope: activeScope, viewportClipped: false, hits: hits };
   }
 
   function renderTimeline() {
@@ -2836,7 +2971,7 @@
     document.querySelectorAll(".dock-item").forEach(function (btn) {
       btn.classList.toggle("active", btn.getAttribute("data-view") === viewKey);
     });
-    ["gallery", "timeline", "plaza", "table"].forEach(function (v) {
+    ["gallery", "timeline", "kanban", "calendar", "plaza", "table"].forEach(function (v) {
       var el = document.getElementById("page-" + v);
       if (el) el.classList.toggle("active", v === viewKey);
     });
@@ -4000,6 +4135,21 @@
     if (btnSaveTpl) btnSaveTpl.onclick = function () { saveBlockGroupTemplate(); };
     var btnInsertTpl = document.getElementById("btn-insert-block-template");
     if (btnInsertTpl) btnInsertTpl.onclick = function () { insertBlockGroupTemplate(); };
+    var btnKanbanNew = document.getElementById("btn-kanban-new");
+    if (btnKanbanNew) btnKanbanNew.addEventListener("click", openCheckinModal);
+    var btnCalendarNew = document.getElementById("btn-calendar-new");
+    if (btnCalendarNew) btnCalendarNew.addEventListener("click", openCheckinModal);
+    var searchScopeEl = document.getElementById("search-scope");
+    if (searchScopeEl) {
+      searchScopeEl.addEventListener("change", function () {
+        appState.searchScope = searchScopeEl.value || "current_layer";
+        if (appState.searchScope === "my_library" && appState.search.trim()) {
+          var res = searchScopedRecords(appState.search, "my_library");
+          showToast("跨层搜索「" + appState.search.trim() + "」命中 " + res.hits.length + " 条（覆盖全部个人图层）");
+        }
+        renderAll();
+      });
+    }
     document.getElementById("btn-brand-home").addEventListener("click", function () {
       setView("map");
       appState.detailOpen = false;
@@ -4239,6 +4389,13 @@
     listLocalPhotos: function () { return Object.assign({}, localPhotos); },
     getSelectedEntryId: function () { return appState.selectedEntryId || null; },
     setView: setView,
+    searchScopedRecords: searchScopedRecords,
+    setSearchScope: function (scope) {
+      appState.searchScope = ["current_layer", "current_view", "my_library"].includes(scope) ? scope : "current_layer";
+      var sel = document.getElementById("search-scope");
+      if (sel) sel.value = appState.searchScope;
+      return appState.searchScope;
+    },
     setTheme: function (t) { applyTheme(t, true); },
     setBasemap: applyBasemap,
     setBasemapDensity: applyBasemapDensity,
