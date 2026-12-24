@@ -36,11 +36,8 @@ public sealed partial class MainWindow : Window
         var dbPath = Path.Combine(localDir, "workspace-v5.db");
 
         _viewModel = WorkspaceViewModel.Open(dbPath);
-        if (_viewModel.LayerIds.Count == 0)
-        {
-            _viewModel.SeedArchitectureFixture();
-        }
-        else if (_viewModel.SelectedEntryId is null && _viewModel.Entries.Count > 0)
+        // R1: Start from a genuinely clean empty library instead of auto-seeding demo buildings.
+        if (_viewModel.SelectedEntryId is null && _viewModel.Entries.Count > 0)
         {
             _viewModel.SelectEntry(_viewModel.Entries[0].EntryId);
         }

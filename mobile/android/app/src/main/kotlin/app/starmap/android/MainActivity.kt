@@ -29,7 +29,6 @@ import app.starmap.android.work.AttachmentPacing
 import app.starmap.mobile.OfflineCaptureController
 import app.starmap.mobile.SqliteRuntimeAudit
 import app.starmap.mobile.StarMapMobileBridge
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
@@ -220,8 +219,8 @@ class MainActivity : ComponentActivity() {
                 TAG,
                 "StarMap Format v${opened.storeFormatVersion} ready: sqlite=$sqliteVersionLabel, walFix=${audit?.walResetFixVerified}",
             )
-
-            ensureStarterWorkspaceSeeded(nativeBridge, captureController)
+            // R1: Keep a new offline library clean instead of auto-seeding demo buildings.
+            captureController.ensureDefaultMapDocument()
         } catch (t: Throwable) {
             Log.w(TAG, "Native storage unavailable; refusing unconfirmed edits", t)
             runCatching { controller?.close() }
@@ -229,90 +228,6 @@ class MainActivity : ComponentActivity() {
             controller = null
             sqliteVersionLabel = "预览"
         }
-    }
-
-    private fun ensureStarterWorkspaceSeeded(
-        nativeBridge: StarMapMobileBridge,
-        captureController: OfflineCaptureController,
-    ) {
-        // A map upsert advances the library revision even if nothing changed.
-        // Only seed a new workspace. Never replace an existing user's map,
-        // or treat a failed read as permission to create sample content.
-        if (captureController.listLayers().isNotEmpty()) return
-
-        val handle = captureController.sessionHandle
-        val archLayer = JSONObject().apply {
-            put("layerId", OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID)
-            put("name", JSONObject().put("zh-Hans", DEFAULT_ARCH_LAYER_DISPLAY_NAME).put("en", "Architecture Notes"))
-            put("definitionRevision", 1)
-            put(
-                "spatialMapping",
-                JSONObject().apply {
-                    put("mode", "direct_or_binding")
-                    put("primaryGeometryField", "f_point")
-                    put("fallbackRelation", JSONObject.NULL)
-                    put("allowUnplaced", true)
-                },
-            )
-            put(
-                "fields",
-                JSONArray()
-                    .put(fieldDef("f_title", "名称", "Title", "text", required = true))
-                    .put(fieldDef("f_material", "立面材料", "Material", "single_select", required = false))
-                    .put(fieldDef("f_year", "年份", "Year", "number", required = false))
-                    .put(fieldDef("f_status", "状态", "Status", "single_select", required = false))
-                    .put(fieldDef("f_point", "主位置", "Location", "point", required = false))
-                    .put(fieldDef("f_note", "打卡手记", "Note", "text", required = false)),
-            )
-        }
-        nativeBridge.createLayer(handle, archLayer)
-
-        seedBuilding(nativeBridge, handle, RIVERBEND_ENTITY_ID, "河湾图书馆", "concrete", 2018, "revisit", "rec-android-riverbend", 35.6812, 139.7671)
-        seedBuilding(nativeBridge, handle, TIMBER_ENTITY_ID, "木屋展亭", "timber", 2021, "visited", "rec-android-timber", 47.3769, 8.5417)
-        seedBuilding(nativeBridge, handle, NORTH_WHARF_ENTITY_ID, "北岸旧仓", "brick", 1954, "queued", "rec-android-northbank", null, null)
-        captureController.ensureDefaultMapDocument()
-    }
-
-    private fun seedBuilding(
-        nativeBridge: StarMapMobileBridge,
-        handle: Long,
-        entityId: String,
-        title: String,
-        material: String,
-        year: Int,
-        status: String,
-        entryId: String,
-        lat: Double?,
-        lon: Double?,
-    ) {
-        val entity = JSONObject().apply {
-            put("entityId", entityId)
-            put("displayName", JSONObject().put("zh-Hans", title).put("en", title))
-            put("memberships", JSONArray().put(OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID))
-        }
-        nativeBridge.upsertEntity(handle, entity)
-
-        val patch = JSONObject().apply {
-            put("f_title", title)
-            put("f_material", material)
-            put("f_year", year)
-            put("f_status", status)
-            if (lat != null && lon != null) {
-                put("f_point", JSONObject().put("lat", lat).put("lon", lon).put("precision", "exact"))
-            } else {
-                put("f_point", JSONObject.NULL)
-            }
-        }
-        nativeBridge.saveEntry(
-            handle = handle,
-            requestId = "seed-$entryId",
-            layerId = OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID,
-            entryId = entryId,
-            entityId = entityId,
-            expectedRevision = null,
-            patch = patch,
-            taskId = null,
-        )
     }
 
     private fun handleWebAppMessage(msg: JSONObject) {
@@ -421,27 +336,10 @@ class MainActivity : ComponentActivity() {
     }
 
 
-    private fun fieldDef(
-        key: String,
-        zhLabel: String,
-        enLabel: String,
-        type: String,
-        required: Boolean,
-    ): JSONObject = JSONObject().apply {
-        put("key", key)
-        put("label", JSONObject().put("zh-Hans", zhLabel).put("en", enLabel))
-        put("type", type)
-        put("required", required)
-    }
-
     companion object {
         private const val TAG = "StarMapMain"
         private const val DATABASE_FILE_NAME = "starmap_community_v5.db"
         private const val DEFAULT_LIBRARY_ID = "lib-01930000-0000-7000-8000-000000000100"
-        private const val DEFAULT_ARCH_LAYER_DISPLAY_NAME = "建筑观察"
-        private const val RIVERBEND_ENTITY_ID = "ent-01930000-0000-7000-8000-000000000101"
-        private const val TIMBER_ENTITY_ID = "ent-01930000-0000-7000-8000-000000000102"
-        private const val NORTH_WHARF_ENTITY_ID = "ent-01930000-0000-7000-8000-000000000103"
 
         fun formatRuntimeAuditChip(audit: SqliteRuntimeAudit?): String {
             if (audit == null) return "SQLite unavailable | Community Offline"

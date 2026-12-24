@@ -66,24 +66,64 @@
     TAG_REVERSE_MAP[TAG_LABEL_MAP[k]] = k;
   });
 
+  /* R10 / R11 Compliant Standard Basemap Registry:
+   * - Standard light/dark maps use self-hosted Protomaps PMTiles / open vector tiles
+   *   when configured via `window.STARMAP_BASEMAP_CONFIG`, with built-in L0 offline vector fallback.
+   * - Free vector 3D buildings (`fill-extrusion`) & viewer density presets (`minimal`/`balanced`/`detailed`)
+   *   follow the viewer without mutating any map template.
+   * - High-res satellite imagery NEVER silently hits unverified Esri endpoints; it requires an
+   *   entitled official proxy or user-configured self-hosted imagery URL, otherwise falls back to standard.
+   */
+  var BASEMAP_DENSITY_PRESETS = {
+    minimal: { label: "极简", showRoads: false, showMinorRoads: false, showLabels: false, showPois: false },
+    balanced: { label: "均衡", showRoads: true, showMinorRoads: false, showLabels: true, showPois: false },
+    detailed: { label: "详细", showRoads: true, showMinorRoads: true, showLabels: true, showPois: true }
+  };
+
+  function getBasemapConfig() {
+    var cfg = (window && window.STARMAP_BASEMAP_CONFIG && typeof window.STARMAP_BASEMAP_CONFIG === "object")
+      ? window.STARMAP_BASEMAP_CONFIG
+      : {};
+    var vectorTiles = Array.isArray(cfg.vectorTiles) ? cfg.vectorTiles.filter(Boolean) : [];
+    var pmtilesUrl = typeof cfg.pmtilesUrl === "string" && cfg.pmtilesUrl.trim() ? cfg.pmtilesUrl.trim() : "";
+    var satelliteTiles = Array.isArray(cfg.satelliteTiles) ? cfg.satelliteTiles.filter(Boolean) : [];
+    var satelliteOverlay = Array.isArray(cfg.satelliteOverlay) ? cfg.satelliteOverlay.filter(Boolean) : null;
+    return {
+      pmtilesUrl: pmtilesUrl,
+      vectorTiles: vectorTiles,
+      glyphsUrl: typeof cfg.glyphsUrl === "string" && cfg.glyphsUrl.trim() ? cfg.glyphsUrl.trim() : null,
+      attribution: typeof cfg.attribution === "string" && cfg.attribution.trim()
+        ? cfg.attribution.trim()
+        : "© OpenStreetMap contributors · Protomaps",
+      satelliteTiles: satelliteTiles,
+      satelliteOverlay: satelliteOverlay,
+      satelliteAttribution: typeof cfg.satelliteAttribution === "string" && cfg.satelliteAttribution.trim()
+        ? cfg.satelliteAttribution.trim()
+        : "© StarMap Authorized Imagery",
+      entitledPaidBasemap: Boolean(cfg.entitledPaidBasemap || satelliteTiles.length > 0)
+    };
+  }
+
   var BASEMAP_SOURCES = {
-    satellite: {
-      label: "卫星",
-      tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
-      overlay: ["https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"],
-      attribution: "© Esri · Maxar · Earthstar Geographics"
+    light: {
+      label: "标准浅色",
+      kind: "standard_vector",
+      attribution: "© OpenStreetMap contributors · Protomaps"
     },
     dark: {
-      label: "暗夜",
-      tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"],
-      overlay: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}"],
-      attribution: "© Esri · HERE · Garmin"
+      label: "标准暗夜",
+      kind: "standard_vector",
+      attribution: "© OpenStreetMap contributors · Protomaps"
     },
-    light: {
-      label: "浅色",
-      tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"],
-      overlay: null,
-      attribution: "© Esri · HERE · Garmin"
+    satellite: {
+      label: "卫星影像",
+      kind: "entitled_imagery",
+      attribution: "© StarMap Authorized Imagery"
+    },
+    offline: {
+      label: "离线矢量",
+      kind: "offline_l0",
+      attribution: "StarMap L0 Offline Vector"
     }
   };
 
@@ -190,49 +230,8 @@
 
   var activePlazaPacks = cloneDeep(PLAZA_PACKS);
 
-  var STORY_ENRICHMENT = {
-    "河湾图书馆": {
-      city: "东京 · 日本",
-      artKey: "concrete",
-      note: "临水悬挑的清水混凝土阅读大厅，黄昏时河面波光折射到二层通高书架上，极适合安静读完一本书。"
-    },
-    "木屋展亭": {
-      city: "苏黎世 · 瑞士",
-      artKey: "timber",
-      note: "全榫卯原木结构轻盈落在湖岸草坡，午后阳光穿过木格栅投下细密几何影，散发淡淡雪松木香。"
-    },
-    "北岸旧仓": {
-      city: "待定 · 工业遗产",
-      artKey: "brick",
-      note: "1954 年红砖锯齿天窗货仓，保留完整铸铁立柱与码头吊轨，待现场踏勘后补充精确坐标。"
-    }
-  };
-
-  var STANDALONE_LAYERS = [
-    { layerId: "custom:architecture", displayName: "建筑观察", color: "#38bdf8" },
-    { layerId: "custom:coffee_walk", displayName: "城市咖啡漫游", color: "#f59e0b" },
-    { layerId: "custom:wetland_birds", displayName: "湿地观鸟手账", color: "#34d399" }
-  ];
-
-  var STANDALONE_RECORDS = {
-    "custom:architecture": [
-      { entryId: "rec-arch-1", layerId: "custom:architecture", title: "河湾图书馆", material: "concrete", year: 2018, status: "revisit", lat: 35.6812, lon: 139.7671, city: "东京 · 日本", artKey: "concrete", note: "临水悬挑的清水混凝土阅读大厅，黄昏时河面波光折射到二层通高书架上，极适合安静读完一本书。" },
-      { entryId: "rec-arch-2", layerId: "custom:architecture", title: "木屋展亭", material: "timber", year: 2021, status: "visited", lat: 47.3769, lon: 8.5417, city: "苏黎世 · 瑞士", artKey: "timber", note: "全榫卯原木结构轻盈落在湖岸草坡，午后阳光穿过木格栅投下细密几何影，散发淡淡雪松木香。" },
-      { entryId: "rec-arch-3", layerId: "custom:architecture", title: "滨江美术馆", material: "steel", year: 2023, status: "visited", lat: 31.1862, lon: 121.4648, city: "上海 · 中国", artKey: "gallery", note: "西岸工业煤斗与极简玻璃幕墙对话，傍晚江风和落日余晖让露台成为绝佳打卡机位。" },
-      { entryId: "rec-arch-4", layerId: "custom:architecture", title: "京都山林光影堂", material: "stone", year: 2020, status: "visited", lat: 35.0116, lon: 135.7681, city: "京都 · 日本", artKey: "alpine", note: "隐于北山杉林间的石砌静思空间，雨天屋檐水帘像天然幕布，氛围感拉满。" },
-      { entryId: "rec-arch-5", layerId: "custom:architecture", title: "港湾歌剧穹顶", material: "shell", year: 2024, status: "queued", lat: 22.3019, lon: 114.1560, city: "香港 · 中国", artKey: "cinema", note: "海滨流线曲面屋顶，夜晚维港灯火倒映在金属曲面，已列入今年秋日必去清单。" },
-      { entryId: "rec-arch-6", layerId: "custom:architecture", title: "北岸旧仓", material: "brick", year: 1954, status: "queued", lat: null, lon: null, city: "待定位 · 工业遗产", artKey: "brick", note: "1954 年红砖锯齿天窗货仓，保留完整铸铁立柱与码头吊轨，待点图落点。" }
-    ],
-    "custom:coffee_walk": [
-      { entryId: "rec-cof-1", layerId: "custom:coffee_walk", title: "代官山蓝调烘豆所", material: "roastery", year: 2025, status: "visited", lat: 35.6489, lon: 139.7031, city: "东京 · 日本", artKey: "cafe", note: "浅烘埃塞俄比亚瑰夏带着清澈柑橘与茉莉香，窗边刚好能看街角银杏。" },
-      { entryId: "rec-cof-2", layerId: "custom:coffee_walk", title: "武康路老洋房手冲", material: "roastery", year: 2026, status: "revisit", lat: 31.2063, lon: 121.4382, city: "上海 · 中国", artKey: "cafe", note: "红砖拱门里的小院子，周末九点前人最少，澳白奶泡绵密如丝。" },
-      { entryId: "rec-cof-3", layerId: "custom:coffee_walk", title: "哥本哈根港湾烘焙馆", material: "bakery", year: 2024, status: "queued", lat: 55.6798, lon: 12.5914, city: "哥本哈根 · 丹麦", artKey: "timber", note: "现烤肉桂卷搭配北欧极浅烘手冲，木栈道旁吹着海风发呆。" }
-    ],
-    "custom:wetland_birds": [
-      { entryId: "rec-bird-1", layerId: "custom:wetland_birds", title: "东滩日出观鸟塔", material: "wetland", year: 2025, status: "visited", lat: 31.5018, lon: 121.9642, city: "上海 · 中国", artKey: "wetland", note: "清晨五点半守到黑脸琵鹭与反嘴鹬同框，金色潮汐线美到失语。" },
-      { entryId: "rec-bird-2", layerId: "custom:wetland_birds", title: "西溪秋芦飞雪水道", material: "wetland", year: 2025, status: "visited", lat: 30.2681, lon: 120.0628, city: "杭州 · 中国", artKey: "wetland", note: "摇橹船缓缓滑过芦苇深处，翠鸟停在枯枝上等待水面涟漪。" }
-    ]
-  };
+  /* R1 / R17: Empty workspaces start cleanly without auto-seeding demo buildings. */
+  var STORY_ENRICHMENT = {};
 
   const narrowScreen = window.matchMedia("(max-width: 720px)");
   function isMobileViewport() {
@@ -252,8 +251,10 @@
     theme: loadSavedTheme(),
     view: "map",
     projection: "globe3d",
-    basemap: "satellite",
-    showSatLabels: false, /* Pure crisp satellite by default; toggleable via label tool */
+    basemap: "light",
+    basemapDensity: "balanced", /* Viewer preference: minimal | balanced | detailed */
+    vector3dBuildings: true,    /* Free vector 3D fill-extrusion buildings (R11) */
+    showSatLabels: false,
     railOpen: !isMobileViewport(),
     mobileMenuOpen: false,
     filter: "all",
@@ -261,13 +262,13 @@
     plazaCategory: "全部精选",
     pickLocationMode: false,
     editDrawerOpen: false,
-    selectedTemplateKey: "architecture",
+    selectedTemplateKey: "blank",
     nativeHydrated: false,
     runtimeLabel: "本地离线",
     runtimeTooltip: "Format v5 SQLite 离线存储引擎已就绪",
-    layers: cloneDeep(STANDALONE_LAYERS),
-    activeLayerId: "custom:architecture",
-    recordsByLayer: cloneDeep(STANDALONE_RECORDS),
+    layers: [],
+    activeLayerId: "",
+    recordsByLayer: Object.create(null),
     selectedEntryId: null,
     detailOpen: false,
     mapReady: false,
@@ -775,9 +776,24 @@
     return { type: "FeatureCollection", features: features };
   }
 
-  function buildMapStyle(basemapKey, projectionKey, isLightTheme) {
-    var isOffline = basemapKey === "offline" || !BASEMAP_SOURCES[basemapKey];
-    var isDarkCanvas = basemapKey === "dark" || basemapKey === "satellite" || (!isLightTheme && isOffline);
+  function buildMapStyle(basemapKey, projectionKey, isLightTheme, opts) {
+    var bmCfg = getBasemapConfig();
+    var densityKey = (opts && opts.density && BASEMAP_DENSITY_PRESETS[opts.density])
+      ? opts.density
+      : (BASEMAP_DENSITY_PRESETS[appState.basemapDensity] ? appState.basemapDensity : "balanced");
+    var density = BASEMAP_DENSITY_PRESETS[densityKey];
+    var enable3dBuildings = (opts && typeof opts.vector3dBuildings === "boolean")
+      ? opts.vector3dBuildings
+      : Boolean(appState.vector3dBuildings);
+
+    var requestedSatellite = basemapKey === "satellite";
+    var hasAuthorizedSatellite = bmCfg.entitledPaidBasemap && bmCfg.satelliteTiles.length > 0;
+    var effectiveKey = (requestedSatellite && !hasAuthorizedSatellite)
+      ? (isLightTheme ? "light" : "dark")
+      : (BASEMAP_SOURCES[basemapKey] ? basemapKey : (isLightTheme ? "light" : "dark"));
+
+    var isOffline = effectiveKey === "offline";
+    var isDarkCanvas = effectiveKey === "dark" || effectiveKey === "satellite" || (!isLightTheme && isOffline);
     var sources = {
       "starmap-graticule": { type: "geojson", data: buildGraticuleGeoJson() },
       "starmap-countries": {
@@ -790,9 +806,7 @@
         id: "starmap-bg",
         type: "background",
         paint: {
-          "background-color": isLightTheme && basemapKey === "light"
-            ? "#dbeafe"
-            : isDarkCanvas ? "#030b1d" : "#dce8f5"
+          "background-color": isDarkCanvas ? "#0a1120" : "#eef2f6"
         }
       },
       {
@@ -800,8 +814,8 @@
         type: "fill",
         source: "starmap-countries",
         paint: {
-          "fill-color": isDarkCanvas ? "#10203a" : "#eef3f8",
-          "fill-opacity": isOffline ? 0.96 : 0.65
+          "fill-color": isDarkCanvas ? "#14223a" : "#f8fafc",
+          "fill-opacity": isOffline ? 0.98 : 0.92
         }
       },
       {
@@ -809,8 +823,8 @@
         type: "line",
         source: "starmap-countries",
         paint: {
-          "line-color": isDarkCanvas ? "rgba(125,211,252,0.28)" : "rgba(100,116,139,0.42)",
-          "line-width": isOffline ? 0.9 : 0.5
+          "line-color": isDarkCanvas ? "rgba(148,163,184,0.28)" : "rgba(100,116,139,0.38)",
+          "line-width": isOffline ? 0.9 : 0.65
         }
       },
       {
@@ -818,19 +832,18 @@
         type: "line",
         source: "starmap-graticule",
         paint: {
-          "line-color": isDarkCanvas ? "rgba(148,163,184,0.16)" : "rgba(100,116,139,0.18)",
-          "line-width": 0.65
+          "line-color": isDarkCanvas ? "rgba(148,163,184,0.14)" : "rgba(100,116,139,0.14)",
+          "line-width": 0.6
         }
       }
     ];
 
-    if (!isOffline) {
-      var cfg = BASEMAP_SOURCES[basemapKey];
+    if (effectiveKey === "satellite" && hasAuthorizedSatellite) {
       sources["starmap-basemap"] = {
         type: "raster",
-        tiles: cfg.tiles,
+        tiles: bmCfg.satelliteTiles,
         tileSize: 256,
-        attribution: cfg.attribution,
+        attribution: bmCfg.satelliteAttribution,
         maxzoom: 18
       };
       layers.push({
@@ -839,16 +852,14 @@
         source: "starmap-basemap",
         paint: {
           "raster-fade-duration": 220,
-          "raster-saturation": basemapKey === "satellite" ? 0.10 : 0,
-          "raster-contrast": basemapKey === "satellite" ? 0.06 : 0
+          "raster-saturation": 0.08,
+          "raster-contrast": 0.05
         }
       });
-
-      var includeOverlay = cfg.overlay && (basemapKey !== "satellite" || appState.showSatLabels);
-      if (includeOverlay) {
+      if (bmCfg.satelliteOverlay && bmCfg.satelliteOverlay.length > 0 && appState.showSatLabels) {
         sources["starmap-labels"] = {
           type: "raster",
-          tiles: cfg.overlay,
+          tiles: bmCfg.satelliteOverlay,
           tileSize: 256,
           maxzoom: 18
         };
@@ -856,21 +867,133 @@
           id: "starmap-labels-layer",
           type: "raster",
           source: "starmap-labels",
-          paint: { "raster-opacity": basemapKey === "satellite" ? 0.72 : 0.85 }
+          paint: { "raster-opacity": 0.72 }
+        });
+      }
+    } else if (!isOffline && (bmCfg.pmtilesUrl || bmCfg.vectorTiles.length > 0)) {
+      /* Self-hosted Protomaps PMTiles or open vector tile basemap (R10/R11) */
+      sources["starmap-protomaps"] = bmCfg.pmtilesUrl
+        ? { type: "vector", url: bmCfg.pmtilesUrl, attribution: bmCfg.attribution }
+        : { type: "vector", tiles: bmCfg.vectorTiles, attribution: bmCfg.attribution, maxzoom: 15 };
+
+      layers.push(
+        {
+          id: "starmap-pm-water",
+          type: "fill",
+          source: "starmap-protomaps",
+          "source-layer": "water",
+          paint: { "fill-color": isDarkCanvas ? "#0f1c33" : "#dce6f0" }
+        },
+        {
+          id: "starmap-pm-landuse",
+          type: "fill",
+          source: "starmap-protomaps",
+          "source-layer": "landuse",
+          paint: {
+            "fill-color": isDarkCanvas ? "#16263d" : "#eef2ee",
+            "fill-opacity": densityKey === "minimal" ? 0.35 : 0.7
+          }
+        }
+      );
+
+      if (density.showRoads) {
+        layers.push({
+          id: "starmap-pm-roads-major",
+          type: "line",
+          source: "starmap-protomaps",
+          "source-layer": "roads",
+          filter: ["in", ["get", "pmap:kind"], ["literal", ["highway", "major_road"]]],
+          paint: {
+            "line-color": isDarkCanvas ? "#2b3d59" : "#cfd8e3",
+            "line-width": ["interpolate", ["linear"], ["zoom"], 6, 0.5, 14, 2.2]
+          }
+        });
+      }
+      if (density.showMinorRoads) {
+        layers.push({
+          id: "starmap-pm-roads-minor",
+          type: "line",
+          source: "starmap-protomaps",
+          "source-layer": "roads",
+          filter: ["==", ["get", "pmap:kind"], "minor_road"],
+          paint: {
+            "line-color": isDarkCanvas ? "#21314a" : "#dde4ec",
+            "line-width": ["interpolate", ["linear"], ["zoom"], 12, 0.4, 16, 1.4]
+          }
+        });
+      }
+      if (enable3dBuildings) {
+        layers.push({
+          id: "starmap-pm-buildings-3d",
+          type: "fill-extrusion",
+          source: "starmap-protomaps",
+          "source-layer": "buildings",
+          minzoom: 13,
+          paint: {
+            "fill-extrusion-color": isDarkCanvas ? "#1f324f" : "#d8e0ea",
+            "fill-extrusion-height": ["coalesce", ["get", "height"], 12],
+            "fill-extrusion-base": ["coalesce", ["get", "min_height"], 0],
+            "fill-extrusion-opacity": 0.78
+          }
+        });
+      }
+      if (density.showLabels && bmCfg.glyphsUrl) {
+        layers.push({
+          id: "starmap-pm-places",
+          type: "symbol",
+          source: "starmap-protomaps",
+          "source-layer": "places",
+          layout: {
+            "text-field": ["coalesce", ["get", "name:zh"], ["get", "name"]],
+            "text-size": ["interpolate", ["linear"], ["zoom"], 4, 10, 12, 13]
+          },
+          paint: {
+            "text-color": isDarkCanvas ? "#cbd5e1" : "#334155",
+            "text-halo-color": isDarkCanvas ? "#0b1120" : "#ffffff",
+            "text-halo-width": 1.2
+          }
+        });
+      }
+      if (density.showPois && bmCfg.glyphsUrl) {
+        layers.push({
+          id: "starmap-pm-pois",
+          type: "symbol",
+          source: "starmap-protomaps",
+          "source-layer": "pois",
+          minzoom: 14,
+          layout: {
+            "text-field": ["coalesce", ["get", "name:zh"], ["get", "name"]],
+            "text-size": 10.5
+          },
+          paint: {
+            "text-color": isDarkCanvas ? "#94a3b8" : "#64748b",
+            "text-halo-color": isDarkCanvas ? "#0b1120" : "#ffffff",
+            "text-halo-width": 1
+          }
         });
       }
     }
 
     var style = {
       version: 8,
-      name: "StarMap-" + basemapKey,
+      name: "StarMap-" + effectiveKey,
+      metadata: {
+        requestedBasemap: basemapKey,
+        effectiveBasemap: effectiveKey,
+        standardFallback: requestedSatellite && !hasAuthorizedSatellite,
+        basemapDensity: densityKey,
+        vector3dBuildings: enable3dBuildings
+      },
       projection: { type: projectionKey === "globe3d" ? "globe" : "mercator" },
       sources: sources,
       layers: layers
     };
+    if (bmCfg.glyphsUrl) {
+      style.glyphs = bmCfg.glyphsUrl;
+    }
 
     if (projectionKey === "globe3d") {
-      style.sky = isLightTheme && basemapKey === "light"
+      style.sky = isLightTheme && effectiveKey === "light"
         ? { "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 0.72, 5, 0.45, 7, 0] }
         : {
             "sky-color": "#020614",
@@ -1061,7 +1184,14 @@
     var lblBtn = document.getElementById("btn-toggle-labels");
     if (lblBtn) lblBtn.classList.toggle("pick-active", appState.showSatLabels);
     var mLblBtn = document.getElementById("btn-mobile-sat-labels");
-    if (mLblBtn) mLblBtn.textContent = "卫星地名标注：" + (appState.showSatLabels ? "开" : "关");
+    if (mLblBtn) mLblBtn.textContent = "影像地名标注：" + (appState.showSatLabels ? "开" : "关");
+    var densityPreset = BASEMAP_DENSITY_PRESETS[appState.basemapDensity] || BASEMAP_DENSITY_PRESETS.balanced;
+    var mDensityBtn = document.getElementById("btn-mobile-map-density");
+    if (mDensityBtn) mDensityBtn.textContent = "底图密度：" + densityPreset.label;
+    var v3dBtn = document.getElementById("btn-vector-3d");
+    if (v3dBtn) v3dBtn.classList.toggle("pick-active", Boolean(appState.vector3dBuildings));
+    var mV3dBtn = document.getElementById("btn-mobile-vector-3d");
+    if (mV3dBtn) mV3dBtn.textContent = "矢量 3D 建筑：" + (appState.vector3dBuildings ? "开" : "关");
   }
 
   function applyProjection(projKey) {
@@ -1082,9 +1212,41 @@
   }
 
   function applyBasemap(basemapKey) {
-    if (!BASEMAP_SOURCES[basemapKey] && basemapKey !== "offline") basemapKey = "satellite";
+    if (!BASEMAP_SOURCES[basemapKey] && basemapKey !== "offline") basemapKey = "light";
+    var bmCfg = getBasemapConfig();
+    if (basemapKey === "satellite" && !(bmCfg.entitledPaidBasemap && bmCfg.satelliteTiles.length > 0)) {
+      appState.basemap = appState.theme === "light" ? "light" : "dark";
+      syncMapControlsUi();
+      rebuildMapStylePreserveCamera();
+      updateReadout();
+      showToast("高清卫星影像需开启会员付费图源或自配图源，已使用标准底图");
+      return;
+    }
     tileErrorTimestamps = [];
     appState.basemap = basemapKey;
+    syncMapControlsUi();
+    rebuildMapStylePreserveCamera();
+    updateReadout();
+  }
+
+  function applyBasemapDensity(densityKey) {
+    if (!BASEMAP_DENSITY_PRESETS[densityKey]) densityKey = "balanced";
+    appState.basemapDensity = densityKey;
+    syncMapControlsUi();
+    rebuildMapStylePreserveCamera();
+    updateReadout();
+  }
+
+  function cycleBasemapDensity() {
+    var order = ["minimal", "balanced", "detailed"];
+    var idx = order.indexOf(appState.basemapDensity);
+    var next = order[(idx + 1) % order.length];
+    applyBasemapDensity(next);
+    showToast("底图信息密度已切换为「" + BASEMAP_DENSITY_PRESETS[next].label + "」（仅影响本人视图）");
+  }
+
+  function setVector3dBuildings(enabled) {
+    appState.vector3dBuildings = Boolean(enabled);
     syncMapControlsUi();
     rebuildMapStylePreserveCamera();
     updateReadout();
@@ -1124,7 +1286,7 @@
       if (appState.theme === "light" && appState.basemap !== "light" && appState.basemap !== "offline") {
         applyBasemap("light");
       } else if (appState.theme === "dark" && appState.basemap === "light") {
-        applyBasemap("satellite");
+        applyBasemap("dark");
       }
     }
   }
@@ -3267,14 +3429,8 @@
     }
     performance.mark("workspace-loaded");
     if (!workspace.rows.layers.size) {
-      if (local && !isNativeHost) {
-        const notes = loadJsonStorage(STORAGE_NOTES_KEY,{});
-        const entries = Object.entries(STANDALONE_RECORDS).flatMap(([layerId, rows]) =>
-          rows.map(r=>({...r,layerId,note:notes[r.entryId] ?? r.note ?? ""})));
-        await workspace.save(STANDALONE_LAYERS, entries);
-      } else {
-        await workspace.save([{layerId:"custom:private",displayName:"我的地图"}],[]);
-      }
+      // R1: Always initialize a clean empty user map instead of seeding 3 demo buildings.
+      await workspace.save([{layerId:"custom:private",displayName:"我的地图"}],[]);
     }
     const legacy=local ? loadJsonStorage(STORAGE_PHOTOS_KEY,{}) : null;
     if (legacy && Object.keys(legacy).length) {
@@ -3909,6 +4065,31 @@
       toggleSatelliteLabels();
       closeMobileMenu();
     });
+    var btnMobileDensity = document.getElementById("btn-mobile-map-density");
+    if (btnMobileDensity) {
+      btnMobileDensity.addEventListener("click", function () {
+        cycleBasemapDensity();
+        closeMobileMenu();
+      });
+    }
+    var btnMobileV3d = document.getElementById("btn-mobile-vector-3d");
+    if (btnMobileV3d) {
+      btnMobileV3d.addEventListener("click", function () {
+        setVector3dBuildings(!appState.vector3dBuildings);
+        closeMobileMenu();
+      });
+    }
+    var btnDensity = document.getElementById("btn-map-density");
+    if (btnDensity) {
+      btnDensity.addEventListener("click", function () { cycleBasemapDensity(); });
+    }
+    var btnV3d = document.getElementById("btn-vector-3d");
+    if (btnV3d) {
+      btnV3d.addEventListener("click", function () {
+        setVector3dBuildings(!appState.vector3dBuildings);
+        showToast(appState.vector3dBuildings ? "已开启免费矢量 3D 建筑" : "已关闭矢量 3D 建筑");
+      });
+    }
 
     document.getElementById("btn-proj-3d").addEventListener("click", function () { applyProjection("globe3d"); });
     document.getElementById("btn-proj-2d").addEventListener("click", function () { applyProjection("planar2d"); });
@@ -4060,6 +4241,17 @@
     setView: setView,
     setTheme: function (t) { applyTheme(t, true); },
     setBasemap: applyBasemap,
+    setBasemapDensity: applyBasemapDensity,
+    setVector3dBuildings: setVector3dBuildings,
+    buildMapStyle: buildMapStyle,
+    getBasemapState: function () {
+      return {
+        basemap: appState.basemap,
+        basemapDensity: appState.basemapDensity,
+        vector3dBuildings: appState.vector3dBuildings,
+        showSatLabels: appState.showSatLabels
+      };
+    },
     setProjection: applyProjection,
     setSatelliteLabels: function (enabled) { appState.showSatLabels = Boolean(enabled); syncMapControlsUi(); rebuildMapStylePreserveCamera(); },
     selectEntry: function (id, openDetail) { selectEntry(id, { openDetail: openDetail !== false, fly: true }); },
@@ -4090,7 +4282,7 @@
 
   function boot() {
     applyTheme(appState.theme, false);
-    if (appState.theme === "light") appState.basemap = "light";
+    appState.basemap = appState.theme === "light" ? "light" : "dark";
     syncMapControlsUi();
     bindEvents();
     document.body.inert = true;
