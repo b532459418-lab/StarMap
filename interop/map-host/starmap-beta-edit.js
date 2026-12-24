@@ -8,12 +8,72 @@
 
   const copy = value => JSON.parse(JSON.stringify(value));
   const UNSAFE_STYLE_RE = /<script\b|javascript:|expression\s*\(|@import\b|url\s*\(\s*['"]?\s*javascript:/i;
+  const SAFE_ICON_URL_RE = /^(?:https:\/\/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+|data:image\/(?:png|webp|jpeg);base64,[A-Za-z0-9+/=]+)$/i;
+
+  const FIELD_TYPE_CATALOG = Object.freeze({
+    basic: Object.freeze([
+      'text', 'rich_text', 'number', 'integer', 'currency', 'percent', 'rating',
+      'boolean', 'single_select', 'multi_select', 'tags', 'date', 'date_range',
+      'time', 'duration', 'url', 'email', 'phone', 'attachment', 'created_updated_meta',
+    ]),
+    spatial: Object.freeze([
+      'point', 'address', 'country_region', 'city', 'polyline_track',
+      'polygon_area', 'elevation', 'heading_viewpoint',
+    ]),
+    relation_computed: Object.freeze([
+      'relation', 'bidirectional_relation', 'lookup', 'rollup', 'formula',
+      'public_place_binding', 'repeatable_record', 'action_button', 'status_workflow',
+    ]),
+  });
+
+  const ALL_FIELD_TYPES = Object.freeze([
+    ...FIELD_TYPE_CATALOG.basic,
+    ...FIELD_TYPE_CATALOG.spatial,
+    ...FIELD_TYPE_CATALOG.relation_computed,
+  ]);
+  const FIELD_TYPE_SET = new Set(ALL_FIELD_TYPES);
+
+  const BLOCK_FAMILIES = Object.freeze({
+    basic: Object.freeze(['heading', 'paragraph', 'callout', 'quote', 'checklist', 'divider']),
+    media: Object.freeze(['image', 'gallery', 'video', 'audio', 'panorama_360', 'file']),
+    data: Object.freeze(['field_block', 'table_embed', 'chart', 'repeatable_list']),
+    map: Object.freeze(['mini_map', 'track_preview', 'viewpoint_card']),
+    relation: Object.freeze(['linked_cards', 'backlinks', 'timeline_links']),
+    layout_action: Object.freeze(['columns', 'tabs', 'toggle', 'action_button_chain']),
+  });
+
+  const LABEL_STYLE_FORMS = Object.freeze([
+    'pin', 'dot', 'badge', 'pill', 'card',
+    'photo_pin', 'number_pin', 'icon_pin', 'minimal_text', 'cluster_ring',
+  ]);
+  const LABEL_STYLE_FORM_SET = new Set(LABEL_STYLE_FORMS);
+
+  const ALLOWED_ACTION_STEPS = new Set(['set_field', 'increment_number', 'append_repeatable_record', 'stamp_now']);
+
+  function isValidFieldType(type) {
+    return FIELD_TYPE_SET.has(String(type || ''));
+  }
+
+  function listFieldTypes() {
+    return {
+      total: ALL_FIELD_TYPES.length,
+      catalog: copy(FIELD_TYPE_CATALOG),
+      all: [...ALL_FIELD_TYPES],
+    };
+  }
 
   function createEditRuntime() {
     return {
       layers: new Map(), // layerId -> layerDef (+ panels, views, labelStyle, styleRules)
-      entries: new Map(), // `${layerId}::${entryId}` -> { entryId, layerId, publicPlaceId, ownerId, values, blocks, styleOverride, revision }
+      entries: new Map(), // `${layerId}::${entryId}` -> { entryId, layerId, publicPlaceId, ownerId, values, blocks, repeatableRecords, styleOverride, revision }
       blockGroupTemplates: new Map(), // templateId -> { templateId, name, blocks }
+      templateCenter: {
+        layer: new Map(),
+        place_panel: new Map(),
+        content_block: new Map(),
+        label_style: new Map(),
+      },
+      dynamicViews: new Map(), // viewId -> saved dynamic query view
       sharedLinks: new Map(), // linkId -> { linkId, ownerId, fieldKey, endpoints: [{ layerId, entryId }] }
       nextSeq: 1,
     };
@@ -61,6 +121,7 @@
       ownerId: raw.ownerId || layer.ownerId,
       values: copy(raw.values || prev?.values || {}),
       blocks: copy(raw.blocks || prev?.blocks || []),
+      repeatableRecords: copy(raw.repeatableRecords || prev?.repeatableRecords || []),
       styleOverride: raw.styleOverride !== undefined ? copy(raw.styleOverride) : (prev?.styleOverride || null),
       revision: (prev?.revision || 0) + 1,
     };
@@ -448,9 +509,400 @@
     if (UNSAFE_STYLE_RE.test(serialized)) {
       return { ok: false, errorCode: 'STARMAP_UNSAFE_STYLE_REJECTED' };
     }
+    if (patch.form && !LABEL_STYLE_FORM_SET.has(patch.form)) {
+      return { ok: false, errorCode: 'STARMAP_INVALID_LABEL_STYLE_FORM' };
+    }
+    if (patch.shape && !LABEL_STYLE_FORM_SET.has(patch.shape) && !['diamond', 'star'].includes(patch.shape)) {
+      return { ok: false, errorCode: 'STARMAP_INVALID_LABEL_STYLE_FORM' };
+    }
+    if (patch.customIconUrl && !SAFE_ICON_URL_RE.test(String(patch.customIconUrl))) {
+      return { ok: false, errorCode: 'STARMAP_UNSAFE_CUSTOM_ICON_REJECTED' };
+    }
     layer.labelStyle = { ...layer.labelStyle, ...copy(patch) };
     layer.definitionRevision += 1;
     return { ok: true, labelStyle: copy(layer.labelStyle), definitionRevision: layer.definitionRevision };
+  }
+
+  /**
+   * N34: `/field` inline field creation — adds field to layer schema, mounts a field_block
+   * into the target panel, and optionally sets an initial value on the active entry.
+   */
+  function createInlineFieldFromSlash(rt, { layerId, entryId = null, panelId = 'default', key, label, type = 'text', initialValue = undefined }) {
+    const layer = rt.layers.get(layerId);
+    if (!layer) return { ok: false, errorCode: 'STARMAP_LAYER_NOT_FOUND' };
+    if (!isValidFieldType(type)) return { ok: false, errorCode: 'STARMAP_UNSUPPORTED_FIELD_TYPE' };
+    const cleanKey = String(key || '').trim() || `f_inline_${rt.nextSeq++}`;
+    if (layer.fields.some(f => f.key === cleanKey)) {
+      return { ok: false, errorCode: 'STARMAP_FIELD_KEY_EXISTS' };
+    }
+    const fieldDef = {
+      key: cleanKey,
+      type,
+      label: typeof label === 'string' ? { 'zh-Hans': label } : copy(label || { 'zh-Hans': cleanKey }),
+    };
+    layer.fields.push(fieldDef);
+    const panel = layer.panels.find(p => p.id === panelId) || layer.panels[0];
+    const blockId = `blk-${rt.nextSeq++}`;
+    if (panel) {
+      panel.blocks = panel.blocks || [];
+      panel.blocks.push({ blockId, type: 'field_block', fieldKey: cleanKey });
+    }
+    layer.definitionRevision += 1;
+    if (entryId && initialValue !== undefined) {
+      writeFieldValue(rt, { layerId, entryId, fieldKey: cleanKey, value: initialValue, surface: 'field_block' });
+    }
+    return { ok: true, field: copy(fieldDef), blockId, definitionRevision: layer.definitionRevision };
+  }
+
+  /**
+   * N34: Bidirectional conversion between free text block and structured field value.
+   */
+  function convertTextBlockToField(rt, { layerId, entryId, blockId, fieldKey, fieldLabel, fieldType = 'text' }) {
+    const layer = rt.layers.get(layerId);
+    const rec = getEntry(rt, layerId, entryId);
+    if (!layer || !rec) return { ok: false, errorCode: 'STARMAP_NOT_FOUND' };
+    const idx = rec.blocks.findIndex(b => b.blockId === blockId);
+    if (idx === -1) return { ok: false, errorCode: 'STARMAP_BLOCK_NOT_FOUND' };
+    const textVal = rec.blocks[idx].text ?? '';
+    if (!layer.fields.some(f => f.key === fieldKey)) {
+      if (!isValidFieldType(fieldType)) return { ok: false, errorCode: 'STARMAP_UNSUPPORTED_FIELD_TYPE' };
+      layer.fields.push({ key: fieldKey, type: fieldType, label: { 'zh-Hans': fieldLabel || fieldKey } });
+      layer.definitionRevision += 1;
+    }
+    rec.values[fieldKey] = textVal;
+    rec.blocks[idx] = { blockId, type: 'field_block', fieldKey };
+    rec.revision += 1;
+    return { ok: true, fieldKey, value: textVal, blockId };
+  }
+
+  function convertFieldToTextBlock(rt, { layerId, entryId, fieldKey }) {
+    const rec = getEntry(rt, layerId, entryId);
+    if (!rec) return { ok: false, errorCode: 'STARMAP_ENTRY_NOT_FOUND' };
+    const val = rec.values[fieldKey];
+    const text = val == null ? '' : String(val);
+    const block = { blockId: `blk-${rt.nextSeq++}`, type: 'paragraph', text, convertedFromFieldKey: fieldKey };
+    rec.blocks.push(block);
+    rec.revision += 1;
+    return { ok: true, block: copy(block), preservedFieldValue: copy(val ?? null) };
+  }
+
+  /**
+   * N34: Declarative action button chain (no arbitrary JS allowed).
+   */
+  function executeActionButtonChain(rt, { layerId, entryId, steps = [], nowIso = null }) {
+    const rec = getEntry(rt, layerId, entryId);
+    if (!rec) return { ok: false, errorCode: 'STARMAP_ENTRY_NOT_FOUND' };
+    for (const step of steps) {
+      if (!step || !ALLOWED_ACTION_STEPS.has(step.action) || step.script || step.js || UNSAFE_STYLE_RE.test(JSON.stringify(step))) {
+        return { ok: false, errorCode: 'STARMAP_UNSAFE_OR_UNSUPPORTED_ACTION_STEP' };
+      }
+    }
+    const applied = [];
+    const stamp = nowIso || new Date().toISOString();
+    for (const step of steps) {
+      if (step.action === 'set_field') {
+        writeFieldValue(rt, { layerId, entryId, fieldKey: step.fieldKey, value: step.value, surface: 'field_block' });
+        applied.push({ action: 'set_field', fieldKey: step.fieldKey, value: copy(step.value) });
+      } else if (step.action === 'increment_number') {
+        const cur = Number(rec.values[step.fieldKey] ?? 0);
+        const next = (Number.isFinite(cur) ? cur : 0) + (Number(step.delta) || 1);
+        writeFieldValue(rt, { layerId, entryId, fieldKey: step.fieldKey, value: next, surface: 'field_block' });
+        applied.push({ action: 'increment_number', fieldKey: step.fieldKey, value: next });
+      } else if (step.action === 'stamp_now') {
+        writeFieldValue(rt, { layerId, entryId, fieldKey: step.fieldKey, value: stamp, surface: 'field_block' });
+        applied.push({ action: 'stamp_now', fieldKey: step.fieldKey, value: stamp });
+      } else if (step.action === 'append_repeatable_record') {
+        const added = addRepeatableRecord(rt, {
+          layerId,
+          entryId,
+          templateKey: step.templateKey || 'default',
+          values: { ...(step.values || {}), recordedAt: stamp },
+        });
+        if (!added.ok) return added;
+        applied.push({ action: 'append_repeatable_record', recordId: added.record.recordId });
+      }
+    }
+    return { ok: true, applied, revision: rec.revision };
+  }
+
+  /**
+   * N34 / N35: Bidirectional relation linking + Relation object's own info panel with backlinks.
+   */
+  function linkBidirectionalRelation(rt, { sourceLayerId, sourceEntryId, fieldKey, targetLayerId, targetEntryId, reverseFieldKey }) {
+    const src = getEntry(rt, sourceLayerId, sourceEntryId);
+    const dst = getEntry(rt, targetLayerId, targetEntryId);
+    if (!src || !dst) return { ok: false, errorCode: 'STARMAP_ENTRY_NOT_FOUND' };
+    const forward = Array.isArray(src.values[fieldKey]) ? [...src.values[fieldKey]] : [];
+    if (!forward.includes(targetEntryId)) forward.push(targetEntryId);
+    src.values[fieldKey] = forward;
+    src.revision += 1;
+
+    if (reverseFieldKey) {
+      const back = Array.isArray(dst.values[reverseFieldKey]) ? [...dst.values[reverseFieldKey]] : [];
+      if (!back.includes(sourceEntryId)) back.push(sourceEntryId);
+      dst.values[reverseFieldKey] = back;
+      dst.revision += 1;
+    }
+    return { ok: true, sourceEntryId, targetEntryId, forwardCount: forward.length };
+  }
+
+  function getRelationObjectPanel(rt, { layerId, entryId }) {
+    const layer = rt.layers.get(layerId);
+    const rec = getEntry(rt, layerId, entryId);
+    if (!layer || !rec) return { ok: false, errorCode: 'STARMAP_NOT_FOUND' };
+    const backlinks = [];
+    for (const candidate of rt.entries.values()) {
+      if (candidate.layerId === layerId && candidate.entryId === entryId) continue;
+      const candLayer = rt.layers.get(candidate.layerId);
+      for (const f of candLayer?.fields || []) {
+        if (f.type !== 'relation' && f.type !== 'bidirectional_relation') continue;
+        const raw = candidate.values[f.key];
+        const refs = Array.isArray(raw) ? raw : (raw != null ? [raw] : []);
+        if (refs.includes(entryId)) {
+          backlinks.push({
+            layerId: candidate.layerId,
+            layerName: candLayer.displayName,
+            entryId: candidate.entryId,
+            title: candidate.values.f_title || candidate.entryId,
+            viaFieldKey: f.key,
+          });
+        }
+      }
+    }
+    return {
+      ok: true,
+      object: {
+        layerId: rec.layerId,
+        layerName: layer.displayName,
+        entryId: rec.entryId,
+        values: copy(rec.values),
+        blocks: copy(rec.blocks),
+        repeatableRecords: copy(rec.repeatableRecords),
+      },
+      backlinks,
+    };
+  }
+
+  /**
+   * N34: Lookup & Rollup strictly distinguishing known 0 from unknown/null.
+   */
+  function evaluateLookup(rt, { layerId, entryId, relationFieldKey, targetLayerId, targetFieldKey }) {
+    const rec = getEntry(rt, layerId, entryId);
+    if (!rec) return { ok: false, errorCode: 'STARMAP_ENTRY_NOT_FOUND' };
+    const raw = rec.values[relationFieldKey];
+    const ids = Array.isArray(raw) ? raw : (raw != null ? [raw] : []);
+    const values = ids
+      .map(id => getEntry(rt, targetLayerId, id)?.values?.[targetFieldKey])
+      .filter(v => v !== undefined && v !== null);
+    return { ok: true, values: copy(values), count: values.length };
+  }
+
+  function evaluateRollup(rt, { layerId, entryId, relationFieldKey, targetLayerId, targetFieldKey, agg = 'count' }) {
+    const rec = getEntry(rt, layerId, entryId);
+    if (!rec) return { ok: false, errorCode: 'STARMAP_ENTRY_NOT_FOUND' };
+    const raw = rec.values[relationFieldKey];
+    const ids = Array.isArray(raw) ? raw : (raw != null ? [raw] : []);
+    if (agg === 'count') {
+      return { ok: true, agg, value: ids.length, status: 'known' };
+    }
+    const nums = [];
+    for (const id of ids) {
+      const target = getEntry(rt, targetLayerId, id);
+      const val = target?.values?.[targetFieldKey];
+      if (typeof val === 'number' && Number.isFinite(val)) nums.push(val);
+    }
+    if (nums.length === 0) {
+      // Strictly distinguish unknown/null from numeric 0!
+      return { ok: true, agg, value: null, status: 'unknown' };
+    }
+    let result;
+    if (agg === 'sum') result = nums.reduce((a, b) => a + b, 0);
+    else if (agg === 'avg') result = nums.reduce((a, b) => a + b, 0) / nums.length;
+    else if (agg === 'min') result = Math.min(...nums);
+    else if (agg === 'max') result = Math.max(...nums);
+    else return { ok: false, errorCode: 'STARMAP_UNSUPPORTED_ROLLUP_AGG' };
+    return { ok: true, agg, value: result, status: 'known', knownCount: nums.length };
+  }
+
+  /**
+   * N34: Cycle-safe declarative formula evaluator (zero eval/Function).
+   */
+  function evaluateFormula(rt, { layerId, entryId, fieldKey }, _visiting = new Set()) {
+    const layer = rt.layers.get(layerId);
+    const rec = getEntry(rt, layerId, entryId);
+    if (!layer || !rec) return { ok: false, errorCode: 'STARMAP_NOT_FOUND' };
+    const field = layer.fields.find(f => f.key === fieldKey);
+    if (!field) return { ok: false, errorCode: 'STARMAP_FIELD_NOT_FOUND' };
+    if (_visiting.has(fieldKey)) {
+      return { ok: false, errorCode: 'STARMAP_FORMULA_CYCLE_DETECTED', cycleAt: fieldKey };
+    }
+    if (field.type !== 'formula') {
+      return { ok: true, value: rec.values[fieldKey] ?? null };
+    }
+    const nextVisiting = new Set(_visiting);
+    nextVisiting.add(fieldKey);
+    const expr = field.formula || {};
+    const args = [];
+    for (const dep of expr.args || []) {
+      if (dep && typeof dep === 'object' && dep.fieldKey) {
+        const sub = evaluateFormula(rt, { layerId, entryId, fieldKey: dep.fieldKey }, nextVisiting);
+        if (!sub.ok) return sub;
+        args.push(sub.value);
+      } else {
+        args.push(dep);
+      }
+    }
+    if (expr.op === 'add') {
+      if (args.some(a => typeof a !== 'number' || !Number.isFinite(a))) return { ok: true, value: null, status: 'unknown' };
+      return { ok: true, value: args.reduce((a, b) => a + b, 0), status: 'known' };
+    }
+    if (expr.op === 'multiply') {
+      if (args.some(a => typeof a !== 'number' || !Number.isFinite(a))) return { ok: true, value: null, status: 'unknown' };
+      return { ok: true, value: args.reduce((a, b) => a * b, 1), status: 'known' };
+    }
+    if (expr.op === 'concat') {
+      return { ok: true, value: args.map(a => (a == null ? '' : String(a))).join(expr.separator ?? ''), status: 'known' };
+    }
+    return { ok: false, errorCode: 'STARMAP_UNSUPPORTED_FORMULA_OP' };
+  }
+
+  /**
+   * N35: Repeatable record templates with independent record IDs (0 layer slots consumed).
+   * Prevents cross-visit false matches when filtering multi-condition predicates on one place.
+   */
+  function addRepeatableRecord(rt, { layerId, entryId, templateKey = 'visit', values = {} }) {
+    const rec = getEntry(rt, layerId, entryId);
+    if (!rec) return { ok: false, errorCode: 'STARMAP_ENTRY_NOT_FOUND' };
+    const sub = {
+      recordId: `rrec-${rt.nextSeq++}`,
+      templateKey,
+      values: copy(values),
+    };
+    rec.repeatableRecords.push(sub);
+    rec.revision += 1;
+    return {
+      ok: true,
+      record: copy(sub),
+      consumesLayerSlot: false,
+      layerCount: rt.layers.size,
+      totalRepeatableInEntry: rec.repeatableRecords.length,
+    };
+  }
+
+  function queryRepeatableRecords(rt, { layerId, predicates = {} }) {
+    const matches = [];
+    const predEntries = Object.entries(predicates || {});
+    for (const rec of rt.entries.values()) {
+      if (layerId && rec.layerId !== layerId) continue;
+      for (const sub of rec.repeatableRecords || []) {
+        const ok = predEntries.every(([k, expected]) => sub.values?.[k] === expected);
+        if (ok) {
+          matches.push({
+            layerId: rec.layerId,
+            entryId: rec.entryId,
+            placeTitle: rec.values?.f_title || rec.entryId,
+            recordId: sub.recordId,
+            templateKey: sub.templateKey,
+            values: copy(sub.values),
+          });
+        }
+      }
+    }
+    return { ok: true, matches };
+  }
+
+  /**
+   * N36: 4-tier "我的模板" center (layer, place_panel, content_block, label_style)
+   * + merged author/personal-overlay pin presentation.
+   */
+  function saveToTemplateCenter(rt, { tier, templateId = null, name, definition = {} }) {
+    if (!rt.templateCenter[tier]) return { ok: false, errorCode: 'STARMAP_INVALID_TEMPLATE_TIER' };
+    const serialized = JSON.stringify(definition);
+    if (UNSAFE_STYLE_RE.test(serialized)) return { ok: false, errorCode: 'STARMAP_UNSAFE_STYLE_REJECTED' };
+    const id = templateId || `tpl-${tier}-${rt.nextSeq++}`;
+    const item = { templateId: id, tier, name: name || id, definition: copy(definition), consumesLayerSlot: false };
+    rt.templateCenter[tier].set(id, item);
+    return { ok: true, template: copy(item), layerCount: rt.layers.size };
+  }
+
+  function listTemplateCenter(rt, tier = null) {
+    if (tier) {
+      if (!rt.templateCenter[tier]) return { ok: false, errorCode: 'STARMAP_INVALID_TEMPLATE_TIER' };
+      return { ok: true, tier, items: Array.from(rt.templateCenter[tier].values(), copy) };
+    }
+    return {
+      ok: true,
+      tiers: {
+        layer: Array.from(rt.templateCenter.layer.values(), copy),
+        place_panel: Array.from(rt.templateCenter.place_panel.values(), copy),
+        content_block: Array.from(rt.templateCenter.content_block.values(), copy),
+        label_style: Array.from(rt.templateCenter.label_style.values(), copy),
+      },
+    };
+  }
+
+  function resolveMergedPinPresentation({ authorPin, personalOverlayPin }) {
+    if (!authorPin && !personalOverlayPin) return { ok: false, errorCode: 'STARMAP_PIN_MISSING' };
+    const samePlace = Boolean(
+      authorPin && personalOverlayPin && (
+        (authorPin.publicPlaceId && authorPin.publicPlaceId === personalOverlayPin.publicPlaceId) ||
+        (authorPin.sourceEntryId && authorPin.sourceEntryId === personalOverlayPin.sourceEntryId)
+      ),
+    );
+    if (!samePlace) {
+      return { ok: true, merged: false, pins: [authorPin, personalOverlayPin].filter(Boolean).map(copy) };
+    }
+    return {
+      ok: true,
+      merged: true,
+      pin: {
+        title: authorPin.title || personalOverlayPin.title || '',
+        authorLayerName: authorPin.layerName || '原图',
+        authorColor: authorPin.color || 'forest',
+        hasPersonalOverlay: true,
+        personalOverlayGroup: '我的记录',
+        personalNoteCount: Number(personalOverlayPin.noteCount) || 1,
+        preservesAuthorStyle: true,
+      },
+    };
+  }
+
+  /**
+   * N37: Saved dynamic views & scoped search (current_layer | current_view | my_library).
+   * Strictly respects readableFields per layer and NEVER silently truncates by viewport.
+   */
+  function saveDynamicView(rt, { viewId = `dview-${rt.nextSeq++}`, name, scope = 'current_layer', layerId = null, query = '', filters = {} }) {
+    if (!['current_layer', 'current_view', 'my_library'].includes(scope)) {
+      return { ok: false, errorCode: 'STARMAP_INVALID_SEARCH_SCOPE' };
+    }
+    const view = { viewId, name: name || viewId, scope, layerId, query: String(query || ''), filters: copy(filters) };
+    rt.dynamicViews.set(viewId, view);
+    return { ok: true, view: copy(view) };
+  }
+
+  function runDynamicView(rt, { viewId, readableFieldsByLayer = null }) {
+    const view = rt.dynamicViews.get(viewId);
+    if (!view) return { ok: false, errorCode: 'STARMAP_DYNAMIC_VIEW_NOT_FOUND' };
+    const needle = view.query.trim().toLowerCase();
+    const filterEntries = Object.entries(view.filters || {});
+    const hits = [];
+    for (const rec of rt.entries.values()) {
+      if (view.scope !== 'my_library' && view.layerId && rec.layerId !== view.layerId) continue;
+      const allow = readableFieldsByLayer && readableFieldsByLayer[rec.layerId]
+        ? new Set(readableFieldsByLayer[rec.layerId])
+        : null;
+      const visible = {};
+      for (const [k, v] of Object.entries(rec.values || {})) {
+        if (!allow || allow.has(k)) visible[k] = v;
+      }
+      if (!filterEntries.every(([k, expected]) => visible[k] === expected)) continue;
+      if (needle) {
+        const hay = Object.values(visible).filter(v => v != null).map(v => String(v).toLowerCase()).join('\n');
+        if (!hay.includes(needle)) continue;
+      }
+      hits.push({ layerId: rec.layerId, entryId: rec.entryId, values: copy(visible) });
+    }
+    return { ok: true, viewId, scope: view.scope, viewportClipped: false, hits };
   }
 
   /**
@@ -515,6 +967,12 @@
   }
 
   root.StarMapBetaEdit = {
+    FIELD_TYPE_CATALOG,
+    ALL_FIELD_TYPES,
+    BLOCK_FAMILIES,
+    LABEL_STYLE_FORMS,
+    isValidFieldType,
+    listFieldTypes,
     createEditRuntime,
     registerLayer,
     upsertEntry,
@@ -536,5 +994,21 @@
     applyTemplateUpgrade,
     updateLabelStyle,
     resolveLabelPresentation,
+    createInlineFieldFromSlash,
+    convertTextBlockToField,
+    convertFieldToTextBlock,
+    executeActionButtonChain,
+    linkBidirectionalRelation,
+    getRelationObjectPanel,
+    evaluateLookup,
+    evaluateRollup,
+    evaluateFormula,
+    addRepeatableRecord,
+    queryRepeatableRecords,
+    saveToTemplateCenter,
+    listTemplateCenter,
+    resolveMergedPinPresentation,
+    saveDynamicView,
+    runDynamicView,
   };
 })(typeof window === 'object' ? window : globalThis);

@@ -398,3 +398,46 @@ test('R1/R10/R11/R17: empty startup has 0 demo buildings, supports Protomaps PMT
   expect(result.detailedHasPois).toBe(true)
   expect(result.detailedHasMinorRoads).toBe(true)
 })
+
+test('N37/S1: Kanban & Calendar views share canonical records without duplicating rows, and cross-layer search scope finds across layers', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.StarMapApp
+    const ws = await app.getWorkspace()
+    const arch = window.StarMapWorkspace.instantiate({ layerId: 'k-arch', displayName: '建筑层' }, 'architecture')
+    const cafe = window.StarMapWorkspace.instantiate({ layerId: 'k-cafe', displayName: '咖啡层' }, 'travel')
+    await ws.save([arch, cafe], [
+      { entryId: 'e-arch', layerId: 'k-arch', values: { f_title: '京都清水寺', f_status: 'queued', f_year: 2025 } },
+      { entryId: 'e-cafe', layerId: 'k-cafe', values: { f_title: '京都手冲馆', f_status: 'visited', f_year: 2026 } },
+    ])
+    app.applyWorkspace()
+    document.querySelector('#layer-pills [data-layer-id="k-arch"]').click()
+    app.setView('kanban')
+  })
+
+  await expect(page.locator('#kanban-board [data-kanban-col="queued"] [data-kanban-entry-id="e-arch"]')).toHaveCount(1)
+  await page.locator('[data-kanban-move="e-arch"]').click()
+  await settled(page)
+  await expect(page.locator('#kanban-board [data-kanban-col="visited"] [data-kanban-entry-id="e-arch"]')).toHaveCount(1)
+
+  // Moving status in Kanban updates single record without creating duplicates, and reflects in Calendar + cross-layer search
+  const after = await page.evaluate(async () => {
+    const app = window.StarMapApp
+    app.setView('calendar')
+    const ws = await app.getWorkspace()
+    const layerScoped = app.searchScopedRecords('京都', 'current_layer')
+    const allScoped = app.searchScopedRecords('京都', 'my_library')
+    return {
+      totalEntriesInArch: [...ws.rows.entries.values()].filter(e => e.layerId === 'k-arch').length,
+      statusInStore: ws.rows.entries.get('e-arch').values.f_status,
+      calendarBuckets: document.querySelectorAll('#calendar-grid .calendar-bucket').length,
+      layerHits: layerScoped.hits.length,
+      allHits: allScoped.hits.length,
+    }
+  })
+
+  expect(after.totalEntriesInArch).toBe(1)
+  expect(after.statusInStore).toBe('visited')
+  expect(after.calendarBuckets).toBe(1)
+  expect(after.layerHits).toBe(1)
+  expect(after.allHits).toBe(2)
+})
