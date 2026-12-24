@@ -350,3 +350,51 @@ test('Beta P1: detail field blocks sync with table, remove keeps values, block t
   expect(styleCheck.accepted.ok).toBe(true)
   expect(styleCheck.labelStyle.color).toBe('#0284c7')
 })
+
+test('R1/R10/R11/R17: empty startup has 0 demo buildings, supports Protomaps PMTiles + vector 3D + viewer density, and blocks unentitled satellite without Esri', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const app = window.StarMapApp
+    const ws = await app.getWorkspace()
+    const initialEntryCount = ws.rows.entries.size
+    const initialLayerNames = [...ws.rows.layers.values()].map(l => l.displayName)
+
+    // Without authorized imagery config, satellite falls back to standard vector/L0 cleanly
+    const fallbackStyle = app.buildMapStyle('satellite', 'globe3d', true)
+
+    // Configure self-hosted Protomaps PMTiles + glyphs and verify vector 3D & density presets
+    window.STARMAP_BASEMAP_CONFIG = {
+      pmtilesUrl: 'pmtiles://https://tiles.example.invalid/world.pmtiles',
+      glyphsUrl: 'https://tiles.example.invalid/fonts/{fontstack}/{range}.pbf',
+    }
+    const balanced = app.buildMapStyle('light', 'globe3d', true, { density: 'balanced', vector3dBuildings: true })
+    const minimal = app.buildMapStyle('light', 'globe3d', true, { density: 'minimal', vector3dBuildings: false })
+    const detailed = app.buildMapStyle('dark', 'planar2d', false, { density: 'detailed', vector3dBuildings: true })
+
+    return {
+      initialEntryCount,
+      initialLayerNames,
+      fallbackMeta: fallbackStyle.metadata,
+      balancedHasPmtiles: Boolean(balanced.sources['starmap-protomaps']?.url?.startsWith('pmtiles://')),
+      balancedHas3d: balanced.layers.some(l => l.id === 'starmap-pm-buildings-3d' && l.type === 'fill-extrusion'),
+      balancedHasRoads: balanced.layers.some(l => l.id === 'starmap-pm-roads-major'),
+      balancedHasPois: balanced.layers.some(l => l.id === 'starmap-pm-pois'),
+      minimalHasRoads: minimal.layers.some(l => l.id === 'starmap-pm-roads-major'),
+      minimalHas3d: minimal.layers.some(l => l.id === 'starmap-pm-buildings-3d'),
+      detailedHasPois: detailed.layers.some(l => l.id === 'starmap-pm-pois'),
+      detailedHasMinorRoads: detailed.layers.some(l => l.id === 'starmap-pm-roads-minor'),
+    }
+  })
+
+  expect(result.initialEntryCount).toBe(0)
+  expect(result.initialLayerNames).toEqual(['我的地图'])
+  expect(result.fallbackMeta.standardFallback).toBe(true)
+  expect(result.fallbackMeta.effectiveBasemap).toBe('light')
+  expect(result.balancedHasPmtiles).toBe(true)
+  expect(result.balancedHas3d).toBe(true)
+  expect(result.balancedHasRoads).toBe(true)
+  expect(result.balancedHasPois).toBe(false)
+  expect(result.minimalHasRoads).toBe(false)
+  expect(result.minimalHas3d).toBe(false)
+  expect(result.detailedHasPois).toBe(true)
+  expect(result.detailedHasMinorRoads).toBe(true)
+})

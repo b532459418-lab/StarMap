@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-  <title>StarMap — 星图爱好打卡</title>
+  <title>StarMap — 个人世界图谱</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%232563eb'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-size='16' fill='white'%3E✦%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="vendor/maplibre-gl.css" />
   <link rel="stylesheet" href="starmap-ui.css" />
@@ -46,10 +46,10 @@
         <button id="btn-proj-2d" class="seg-btn" type="button">2D 平面</button>
       </div>
       <div class="seg-pill glass map-only-ctrl desktop-map-pills" role="group" aria-label="底图风格">
-        <button id="btn-base-satellite" class="seg-btn active" type="button">卫星</button>
-        <button id="btn-base-dark" class="seg-btn" type="button">暗夜</button>
-        <button id="btn-base-light" class="seg-btn" type="button">浅色</button>
-        <button id="btn-base-offline" class="seg-btn" type="button">离线</button>
+        <button id="btn-base-light" class="seg-btn active" type="button">标准浅色</button>
+        <button id="btn-base-dark" class="seg-btn" type="button">标准暗夜</button>
+        <button id="btn-base-satellite" class="seg-btn" type="button">卫星影像</button>
+        <button id="btn-base-offline" class="seg-btn" type="button">离线矢量</button>
       </div>
       <button id="btn-mobile-map-menu" class="theme-btn map-only-ctrl mobile-map-btn" type="button" title="地图模式与底图" aria-label="地图模式">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -73,12 +73,14 @@
     </div>
     <div class="section-heading" style="margin-top:4px;">底图风格</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-      <button class="seg-btn active" data-m-base="satellite" type="button">卫星</button>
-      <button class="seg-btn" data-m-base="dark" type="button">暗夜</button>
-      <button class="seg-btn" data-m-base="light" type="button">浅色</button>
-      <button class="seg-btn" data-m-base="offline" type="button">离线</button>
+      <button class="seg-btn active" data-m-base="light" type="button">标准浅色</button>
+      <button class="seg-btn" data-m-base="dark" type="button">标准暗夜</button>
+      <button class="seg-btn" data-m-base="satellite" type="button">卫星影像</button>
+      <button class="seg-btn" data-m-base="offline" type="button">离线矢量</button>
     </div>
-    <button id="btn-mobile-sat-labels" class="btn-ghost" type="button" style="width:100%;margin-top:2px;">卫星地名标注：关</button>
+    <button id="btn-mobile-map-density" class="btn-ghost" type="button" style="width:100%;margin-top:2px;">底图密度：均衡</button>
+    <button id="btn-mobile-vector-3d" class="btn-ghost" type="button" style="width:100%;margin-top:2px;">矢量 3D 建筑：开</button>
+    <button id="btn-mobile-sat-labels" class="btn-ghost" type="button" style="width:100%;margin-top:2px;">影像地名标注：关</button>
   </div>
 
   <!-- Pick-Location Crosshair Banner -->
@@ -87,11 +89,11 @@
     <button id="btn-cancel-pick" type="button">取消</button>
   </div>
 
-  <!-- Left Floating Hobby Atlas Card -->
-  <aside id="left-rail" class="left-rail-card glass" aria-label="我的爱好星图">
+  <!-- Left Floating World Graph Atlas Card -->
+  <aside id="left-rail" class="left-rail-card glass" aria-label="我的世界图谱">
     <div class="rail-hero">
       <div class="rail-footprint-row">
-        <h2 class="rail-title">我的爱好星图</h2>
+        <h2 class="rail-title">我的世界图谱</h2>
         <span id="runtime-badge" class="offline-dot-pill" title="本地 SQLite 引擎已就绪">
           <span class="offline-dot"></span>
           <span id="runtime-badge-text">本地离线</span>
@@ -100,31 +102,31 @@
       <div class="rail-stats">
         <div class="stat-chip">
           <div id="stat-visited" class="stat-num">0</div>
-          <div class="stat-lbl">已打卡</div>
+          <div class="stat-lbl">已记录</div>
         </div>
         <div class="stat-chip">
           <div id="stat-wishlist" class="stat-num">0</div>
-          <div class="stat-lbl">想去收藏</div>
+          <div class="stat-lbl">待定位/待跟进</div>
         </div>
         <div class="stat-chip">
           <div id="stat-layers" class="stat-num">0</div>
-          <div class="stat-lbl">爱好图层</div>
+          <div class="stat-lbl">图谱图层</div>
         </div>
       </div>
     </div>
 
     <div class="layer-section">
       <div class="section-bar">
-        <span class="section-heading">主题图层</span>
+        <span class="section-heading">我的图层</span>
         <button id="btn-open-new-layer" class="mini-action-btn" type="button">+ 新建</button>
       </div>
       <div id="layer-pills" class="layer-pills"></div>
     </div>
 
-    <div class="filter-row" role="tablist" aria-label="打卡状态筛选">
+    <div class="filter-row" role="tablist" aria-label="记录筛选">
       <button class="filter-pill active" data-filter="all" type="button">全部</button>
-      <button class="filter-pill" data-filter="visited" type="button">已打卡</button>
-      <button class="filter-pill" data-filter="wishlist" type="button">想去</button>
+      <button class="filter-pill" data-filter="visited" type="button">已记录</button>
+      <button class="filter-pill" data-filter="wishlist" type="button">待跟进</button>
       <button class="filter-pill" data-filter="unplaced" type="button">待定位</button>
     </div>
 
@@ -140,12 +142,22 @@
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"></line></svg>
     </button>
     <div class="tool-sep"></div>
-    <button id="btn-fit-all" class="tool-btn" type="button" title="聚焦全部打卡点">
+    <button id="btn-fit-all" class="tool-btn" type="button" title="聚焦全部落点">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path>
       </svg>
     </button>
-    <button id="btn-toggle-labels" class="tool-btn" type="button" title="开启/关闭卫星地名标注">
+    <button id="btn-map-density" class="tool-btn" type="button" title="切换底图信息密度（极简 / 均衡 / 详细）">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="12" x2="16" y2="12"></line><line x1="4" y1="18" x2="12" y2="18"></line>
+      </svg>
+    </button>
+    <button id="btn-vector-3d" class="tool-btn pick-active" type="button" title="开启/关闭免费矢量 3D 建筑">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon><polyline points="3 7 12 12 21 7"></polyline><line x1="12" y1="12" x2="12" y2="22"></line>
+      </svg>
+    </button>
+    <button id="btn-toggle-labels" class="tool-btn" type="button" title="开启/关闭影像地名标注">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M4 7V4h16v3"></path><path d="M9 20h6"></path><path d="M12 4v16"></path>
       </svg>
@@ -164,14 +176,14 @@
     </button>
   </div>
 
-  <!-- Right Floating Location Check-In Detail Card (Bottom Sheet on Mobile) -->
-  <section id="detail-card" class="detail-card glass" aria-label="地点打卡详情">
+  <!-- Right Floating Place Record Detail Card (Bottom Sheet on Mobile) -->
+  <section id="detail-card" class="detail-card glass" aria-label="地点记录详情">
     <div class="sheet-handle" aria-hidden="true"></div>
     <div class="detail-cover">
       <div id="detail-cover-art" style="width:100%;height:100%;"></div>
       <div class="detail-cover-scrim"></div>
       <div class="detail-cover-top">
-        <button id="detail-status-pill" class="cover-pill" type="button">已打卡</button>
+        <button id="detail-status-pill" class="cover-pill" type="button">已记录</button>
         <div class="detail-cover-right">
           <button id="btn-detail-fav" class="cover-icon-btn square" type="button" title="加入特别喜爱" aria-label="喜爱星标">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
@@ -195,7 +207,7 @@
       <div class="detail-actions">
         <button id="btn-detail-toggle-status" class="action-tile primary" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-          <span id="detail-toggle-label">标记打卡</span>
+          <span id="detail-toggle-label">切换状态</span>
         </button>
         <button id="btn-detail-place" class="action-tile" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
@@ -245,11 +257,11 @@
         </div>
         <div class="field-row-2">
           <div>
-            <label class="field-lbl" for="edit-status">打卡状态</label>
+            <label class="field-lbl" for="edit-status">记录状态（模板字段）</label>
             <select id="edit-status" class="field-select">
-              <option value="visited">已打卡</option>
-              <option value="revisit">值得二刷</option>
-              <option value="queued">想去清单</option>
+              <option value="visited">已记录</option>
+              <option value="revisit">重点关注</option>
+              <option value="queued">待跟进</option>
               <option value="reviewed">已核验</option>
               <option value="draft">草稿</option>
             </select>
@@ -261,8 +273,8 @@
         </div>
         <div id="edit-fields"></div>
         <div>
-          <label class="field-lbl" for="edit-note">打卡手记</label>
-          <textarea id="edit-note" class="field-textarea" rows="3" placeholder="写下光线、机位、味道或想再来一次的理由…"></textarea>
+          <label class="field-lbl" for="edit-note">记录手记</label>
+          <textarea id="edit-note" class="field-textarea" rows="3" placeholder="写下观察、背景笔记或相关线索…"></textarea>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
           <button id="btn-edit-delete" class="btn-danger-ghost" type="button">移除地点</button>
@@ -276,15 +288,15 @@
   </section>
 
   <!-- Spatial Overlay Page: Masonry Polaroid Gallery -->
-  <section id="page-gallery" class="page-overlay" aria-label="打卡画廊">
+  <section id="page-gallery" class="page-overlay" aria-label="图鉴画廊">
     <div class="page-shell">
       <div class="page-head">
         <div>
-          <h1 class="page-h1">打卡画廊</h1>
-          <p id="gallery-sub" class="page-sub">把散落在地球上的爱好灵感，收藏成一本随身拍立得图鉴</p>
+          <h1 class="page-h1">图鉴画廊</h1>
+          <p id="gallery-sub" class="page-sub">把散落在世界地图上的个人记录，组织成可长期回看的图鉴</p>
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
-          <button id="btn-gallery-new" class="btn-primary" type="button">+ 记录新地点</button>
+          <button id="btn-gallery-new" class="btn-primary" type="button">+ 新建记录</button>
         </div>
       </div>
       <div id="gallery-grid" class="gallery-grid"></div>
@@ -292,12 +304,12 @@
   </section>
 
   <!-- Spatial Overlay Page: Journey Timeline -->
-  <section id="page-timeline" class="page-overlay" aria-label="足迹时间线">
+  <section id="page-timeline" class="page-overlay" aria-label="时间线">
     <div class="page-shell">
       <div class="page-head">
         <div>
-          <h1 class="page-h1">足迹时间线</h1>
-          <p id="timeline-sub" class="page-sub">按年份与探索轨迹，串联每一次出发与重逢</p>
+          <h1 class="page-h1">时间线</h1>
+          <p id="timeline-sub" class="page-sub">按时间与空间回看多年积累的地点、事件与资料</p>
         </div>
         <button id="btn-timeline-map" class="btn-ghost" type="button">回到 3D 地球</button>
       </div>
@@ -330,12 +342,12 @@
         </div>
         <div class="table-tools">
           <select id="table-filter" class="field-select" aria-label="按状态筛选">
-            <option value="all">全部状态</option><option value="visited">已打卡</option>
-            <option value="wishlist">想去</option><option value="unplaced">待定位</option>
+            <option value="all">全部记录</option><option value="visited">已记录</option>
+            <option value="wishlist">待跟进</option><option value="unplaced">待定位</option>
           </select>
           <button id="btn-table-undo" class="btn-ghost" type="button" title="撤销本层编辑 (Ctrl+Z)">撤销</button>
           <button id="btn-add-field" class="btn-ghost" type="button">＋ 字段</button>
-          <button id="btn-table-batch" class="btn-ghost" type="button" disabled>批量打卡</button>
+          <button id="btn-table-batch" class="btn-ghost" type="button" disabled>批量更新</button>
           <button id="btn-table-new" class="btn-primary" type="button">＋ 记录</button>
         </div>
       </div>
@@ -374,23 +386,23 @@
       <span>表格</span>
     </button>
     <span class="dock-sep" aria-hidden="true"></span>
-    <button id="btn-dock-checkin" class="dock-cta" type="button" title="新增打卡点">
+    <button id="btn-dock-checkin" class="dock-cta" type="button" title="新建记录">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-      <span class="dock-cta-text">打卡</span>
+      <span class="dock-cta-text">新建</span>
     </button>
   </nav>
 
   <!-- Bottom-Left Quiet Telemetry Chip -->
   <div id="map-readout" class="map-readout glass map-only-ctrl">
-    <span id="readout-text">3D 卫星地球 · 离线引擎就绪</span>
+    <span id="readout-text">3D 地球 · 标准底图就绪</span>
   </div>
 
   <dialog id="batch-confirm" aria-labelledby="batch-title" aria-describedby="batch-description">
-    <h2 id="batch-title" class="modal-title">确认批量打卡</h2>
+    <h2 id="batch-title" class="modal-title">确认批量更新状态</h2>
     <p id="batch-description"></p>
     <div class="field-row-2">
       <button id="batch-cancel" type="button" class="btn-ghost" autofocus>取消</button>
-      <button id="batch-apply" type="button" class="btn-primary">确认打卡</button>
+      <button id="batch-apply" type="button" class="btn-primary">确认更新</button>
     </div>
   </dialog>
   <div id="modal-field" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="编辑字段">
@@ -420,7 +432,7 @@
   <div id="modal-checkin" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-checkin-title">
     <form id="form-checkin" class="modal-card glass" autocomplete="off">
       <div style="display:flex;justify-content:space-between;align-items:center;">
-        <h2 id="modal-checkin-title" class="modal-title">记录一个新的打卡点</h2>
+        <h2 id="modal-checkin-title" class="modal-title">新建地点记录</h2>
         <button class="icon-circle-btn" data-close-modal="modal-checkin" type="button">×</button>
       </div>
       <div class="photo-drop-row">
@@ -449,11 +461,11 @@
       </div>
       <div class="field-row-2">
         <div>
-          <label class="field-lbl" for="new-rec-status">打卡状态</label>
+          <label class="field-lbl" for="new-rec-status">状态（可选）</label>
           <select id="new-rec-status" class="field-select">
-            <option value="visited">已打卡</option>
-            <option value="revisit">值得二刷</option>
-            <option value="queued">想去收藏</option>
+            <option value="visited">已记录</option>
+            <option value="revisit">重点关注</option>
+            <option value="queued">待跟进</option>
           </select>
         </div>
         <div>
@@ -470,7 +482,7 @@
         <button id="btn-use-map-center" class="btn-ghost" type="button">填入当前中心</button>
         <div style="display:flex;gap:8px;">
           <button class="btn-ghost" data-close-modal="modal-checkin" type="button">取消</button>
-          <button class="btn-primary" type="submit">保存打卡</button>
+          <button class="btn-primary" type="submit">保存记录</button>
         </div>
       </div>
     </form>
@@ -503,7 +515,7 @@
   <div id="modal-poster" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-poster-title">
     <div class="modal-card poster-modal-card glass">
       <div style="display:flex;justify-content:space-between;align-items:center;width:100%;">
-        <h2 id="modal-poster-title" class="modal-title">拍立得打卡海报</h2>
+        <h2 id="modal-poster-title" class="modal-title">拍立得分享海报</h2>
         <button class="icon-circle-btn" data-close-modal="modal-poster" type="button">×</button>
       </div>
       <div class="poster-canvas-wrap">
