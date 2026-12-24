@@ -26,9 +26,14 @@ on:
       - ".github/workflows/stage4-perf-migration.yml"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   stage4-matrix-smoke:
     name: Stage 4 Matrix (${{ matrix.os }})
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
