@@ -40,6 +40,7 @@ internal class NativeLayerDialog(
     private val cached: NativeLayerStore?,
     private val pull: (Int, (String) -> Unit) -> Unit,
     private val finish: (NativeLayerStore?, JSONObject) -> Unit,
+    private val onReady: () -> Unit = {},
 ) : Dialog(activity, android.R.style.Theme_Material_NoActionBar) {
     private val light = request.optBoolean("light")
     private val bg = Color.parseColor(if (light) "#F4F7FC" else "#0B1220")
@@ -257,6 +258,7 @@ internal class NativeLayerDialog(
                 showField()
                 notice.text = "点按名称或右侧字段编辑 · 点击定位返回地图"
                 refresh(true)
+                onReady()
             }
         }
     }

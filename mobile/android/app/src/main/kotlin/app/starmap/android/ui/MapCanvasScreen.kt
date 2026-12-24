@@ -86,6 +86,7 @@ data class MapCanvasUiState(
     val paritySha256: String = "--",
     val pickedFeature: PickedFeatureUi? = null,
     val lastActionBanner: String? = null,
+    val isMapPaused: Boolean = false,
 )
 
 // One channel per trusted page. Receive off the UI queue (which can be
@@ -268,6 +269,11 @@ fun MapCanvasScreen(
     }
     val fgTitleColor = if (uiState.isLightTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC)
     val fgBodyColor = if (uiState.isLightTheme) Color(0xFF475569) else Color(0xFF94A3B8)
+
+    LaunchedEffect(uiState.isMapPaused, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (uiState.isMapPaused) wv.onPause() else wv.onResume()
+    }
 
     LaunchedEffect(uiState.pendingPhotoScriptNonce, uiState.pendingPhotoScript, hostReady) {
         val script = uiState.pendingPhotoScript

@@ -134,19 +134,38 @@ class MainActivity : ComponentActivity() {
         }
         val cached = layerCache?.takeIf { it.layer == msg.optString("layerId") && it.version == msg.optLong("version") }
         layerCache = null
-        val dialog = NativeLayerDialog(this, msg, disk, replies, ::persistWorkspace, cached, pull) { store, result ->
-            if (layerDialog != null && !isDestroyed) {
-                layerDialog = null
-                layerCache = store
-                reply(result)
-            }
-        }
+        val dialog = NativeLayerDialog(
+            this,
+            msg,
+            disk,
+            replies,
+            ::persistWorkspace,
+            cached,
+            pull,
+            { store, result ->
+                if (layerDialog != null && !isDestroyed) {
+                    layerDialog = null
+                    layerCache = store
+                    mapUiState = mapUiState.copy(isMapPaused = false)
+                    reply(result)
+                }
+            },
+            onReady = {
+                if (!isDestroyed && layerDialog != null) {
+                    mapUiState = mapUiState.copy(isMapPaused = true)
+                }
+            },
+        )
         // The editor has its own window. Keep the map and its message
-        // port alive, but exclude the covered activity from IME redraws.
+        // port alive, but exclude the covered activity from IME redraws
+        // and pause background WebGL rendering once initial rows are loaded.
         val background = findViewById<android.view.View>(android.R.id.content)
         val previousVisibility = background.visibility
         dialog.setOnDismissListener {
-            if (layerDialog == null || layerDialog === dialog) background.visibility = previousVisibility
+            if (layerDialog == null || layerDialog === dialog) {
+                background.visibility = previousVisibility
+                mapUiState = mapUiState.copy(isMapPaused = false)
+            }
         }
         layerDialog = dialog
         dialog.start()
@@ -157,6 +176,7 @@ class MainActivity : ComponentActivity() {
         layerDialog?.release()
         layerDialog = null
         layerCache = null
+        mapUiState = mapUiState.copy(isMapPaused = false)
         documentExport.reset()
     }
 
