@@ -220,7 +220,15 @@ class MainActivity : ComponentActivity() {
                 "StarMap Format v${opened.storeFormatVersion} ready: sqlite=$sqliteVersionLabel, walFix=${audit?.walResetFixVerified}",
             )
             // R1: Keep a new offline library clean instead of auto-seeding demo buildings.
-            captureController.ensureDefaultMapDocument()
+            // Only bind a default MapDocument when persisted layers already exist.
+            val existingLayers = captureController.listLayers()
+            if (existingLayers.isNotEmpty()) {
+                val primaryLayerId = existingLayers
+                    .firstOrNull { it.layerId == OfflineCaptureController.DEFAULT_ARCHITECTURE_LAYER_ID }
+                    ?.layerId
+                    ?: existingLayers.first().layerId
+                captureController.ensureDefaultMapDocument(layerId = primaryLayerId)
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "Native storage unavailable; refusing unconfirmed edits", t)
             runCatching { controller?.close() }

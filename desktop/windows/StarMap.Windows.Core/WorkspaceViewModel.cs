@@ -1013,9 +1013,14 @@ public sealed class WorkspaceViewModel : INotifyPropertyChanged, IDisposable
             return null;
         }
 
-        var layerIdsToRegister = LayerIds.Count > 0
-            ? LayerIds.ToList()
-            : new List<string> { ActiveLayerId };
+        // R1: Never fabricate a default MapDocument referencing a non-existent
+        // layer when opening a genuinely empty database (0 layers).
+        if (LayerIds.Count == 0)
+        {
+            return null;
+        }
+
+        var layerIdsToRegister = LayerIds.ToList();
         var layerRefs = new List<MapLayerRef>();
         foreach (var layerId in layerIdsToRegister)
         {

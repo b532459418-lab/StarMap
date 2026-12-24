@@ -1781,7 +1781,7 @@
     if (filtered.length === 0) {
       listEl.innerHTML =
         '<div style="padding:26px 12px;text-align:center;color:var(--ink-muted);font-size:12.5px;line-height:1.6;">' +
-        '暂无符合条件的打卡地点<br/>点击底部「＋ 打卡」或前往发现广场复刻主题地图' +
+        '暂无符合条件的记录<br/>点击底部「＋ 新建」或前往发现广场复刻主题地图' +
         '</div>';
       return;
     }

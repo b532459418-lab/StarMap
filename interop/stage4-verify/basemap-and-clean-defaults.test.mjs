@@ -34,4 +34,13 @@ test('R1/R17: Windows, Android, and map-host do not auto-seed 3 demo buildings o
     'starmap-ui.js must not auto-seed demo buildings in standalone mode')
   assert.equal(/星图爱好打卡|我的爱好星图|打卡画廊|批量打卡|记录一个新的打卡点/.test(hostHtml), false,
     'starmap-map-host.html must use universal Personal World Graph wording instead of hardcoded check-in framing')
+
+  const winVm = await readFile(path.join(REPO_ROOT, 'desktop/windows/StarMap.Windows.Core/WorkspaceViewModel.cs'), 'utf8')
+  const androidMap = await readFile(path.join(REPO_ROOT, 'mobile/android/app/src/main/kotlin/app/starmap/android/ui/MapCanvasScreen.kt'), 'utf8')
+  assert.match(winVm, /if\s*\(\s*LayerIds\.Count\s*==\s*0\s*\)\s*\{\s*return\s+null;\s*\}/s,
+    'WorkspaceViewModel.EnsureDefaultMapDocument must guard against empty LayerIds on fresh DB startup')
+  assert.match(androidMain, /val\s+existingLayers\s*=\s*captureController\.listLayers\(\)/,
+    'Android MainActivity must check listLayers() before calling ensureDefaultMapDocument on fresh DB startup')
+  assert.match(androidMap, /pauseTimers\(\)/,
+    'Android MapCanvasScreen must pause WebView timers while fullscreen native table dialog is open')
 })
