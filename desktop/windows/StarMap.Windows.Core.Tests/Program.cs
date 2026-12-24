@@ -357,6 +357,10 @@ try
         using (var customVm = WorkspaceViewModel.Open(customOnlyDbPath))
         {
             Assert(customVm.LayerIds.Count == 0, $"Empty DB must start with 0 layers, got {customVm.LayerIds.Count}");
+            // Regression guard (R1): MainWindow switches surface and projection on a genuinely empty DB before any layer exists.
+            customVm.SwitchSurface(WorkspaceSurface.MapCanvas);
+            customVm.SetProjection("globe3d");
+            Assert(customVm.ActiveMapDocument is null, "Empty DB must not fabricate a MapDocument referencing non-existent layers");
             customVm.CreateFreeLayer("custom:plaza_coffee", "咖啡漫游", "travel");
             customVm.CreateRecord("永康路手冲", "roastery", 2026, "visited", 31.2094, 121.4547);
             customVm.Close();

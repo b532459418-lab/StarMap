@@ -272,7 +272,21 @@ fun MapCanvasScreen(
 
     LaunchedEffect(uiState.isMapPaused, webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
-        if (uiState.isMapPaused) wv.onPause() else wv.onResume()
+        if (uiState.isMapPaused) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
+            }
+            wv.onPause()
+            wv.pauseTimers()
+            wv.visibility = android.view.View.GONE
+        } else {
+            wv.visibility = android.view.View.VISIBLE
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            }
+            wv.resumeTimers()
+            wv.onResume()
+        }
     }
 
     LaunchedEffect(uiState.pendingPhotoScriptNonce, uiState.pendingPhotoScript, hostReady) {
