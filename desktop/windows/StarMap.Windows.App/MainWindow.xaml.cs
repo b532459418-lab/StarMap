@@ -298,9 +298,9 @@ public sealed partial class MainWindow : Window
 
     private void ApplyTitleBarTheme(bool isLight)
     {
-        var bgColor = isLight ? Color.FromArgb(255, 232, 239, 248) : Color.FromArgb(255, 3, 7, 18);
-        var titleColor = isLight ? Color.FromArgb(255, 15, 23, 42) : Color.FromArgb(255, 226, 232, 240);
-        var metaColor = isLight ? Color.FromArgb(255, 93, 112, 138) : Color.FromArgb(255, 127, 146, 174);
+        var bgColor = isLight ? Color.FromArgb(255, 247, 247, 248) : Color.FromArgb(255, 5, 6, 8);
+        var titleColor = isLight ? Color.FromArgb(255, 17, 17, 20) : Color.FromArgb(255, 244, 244, 246);
+        var metaColor = isLight ? Color.FromArgb(255, 113, 113, 122) : Color.FromArgb(255, 113, 113, 122);
 
         RootGrid.Background = new SolidColorBrush(bgColor);
         AppTitleBar.Background = new SolidColorBrush(bgColor);

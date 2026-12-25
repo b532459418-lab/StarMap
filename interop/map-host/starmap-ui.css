@@ -1,74 +1,74 @@
 /* ==========================================================================
-   StarMap v1.5 — Celestial Obsidian Glass & Editorial Atlas Design System
-   Inspired by original StarMap open-source deep space minimalism
+   StarMap 2026 — Flagship Carbon Obsidian, Liquid Glass & Editorial Studio
+   Fusing Original StarMap Pitch-Space Minimalism with Linear / Notion / Apple 2026 Craft
    ========================================================================== */
 
 :root {
-  --bg-space: #02060e;
-  --surface-rail: #050a14;
-  --surface-docked: #080e1a;
-  --glass: rgba(8, 13, 24, 0.74);
-  --glass-strong: rgba(9, 15, 28, 0.90);
-  --glass-card: rgba(10, 16, 30, 0.78);
-  --glass-surface: rgba(14, 21, 36, 0.74);
-  --glass-hover: rgba(255, 255, 255, 0.075);
-  --glass-active: rgba(125, 211, 252, 0.14);
-  --seg-active-bg: #f8fafc;
-  --seg-active-ink: #020617;
-  --border: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.17);
-  --ink: #f1f5f9;
-  --ink-secondary: #cbd5e1;
-  --ink-muted: #8496b0;
-  --accent: #38bdf8;
+  --bg-space: #050608;
+  --surface-rail: #090a0d;
+  --surface-docked: #0b0c10;
+  --glass: rgba(10, 11, 15, 0.76);
+  --glass-strong: rgba(14, 15, 20, 0.94);
+  --glass-card: rgba(15, 16, 21, 0.72);
+  --glass-surface: rgba(20, 21, 28, 0.78);
+  --glass-hover: rgba(255, 255, 255, 0.055);
+  --glass-active: rgba(255, 255, 255, 0.09);
+  --seg-active-bg: #ffffff;
+  --seg-active-ink: #09090b;
+  --border: rgba(255, 255, 255, 0.068);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --ink: #f4f4f6;
+  --ink-secondary: #a8a8b3;
+  --ink-muted: #6c6c78;
+  --accent: #60a5fa;
   --accent-sky: #7dd3fc;
-  --accent-cta: #f8fafc;
-  --accent-cta-hover: #e2e8f0;
-  --accent-cta-ink: #020617;
-  --accent-glow: 0 0 22px rgba(125, 211, 252, 0.16);
+  --accent-cta: #ffffff;
+  --accent-cta-hover: #e4e4e7;
+  --accent-cta-ink: #09090b;
+  --accent-glow: 0 0 24px rgba(255, 255, 255, 0.10);
   --emerald: #34d399;
   --amber: #f59e0b;
   --rose: #fb7185;
   --violet: #a78bfa;
-  --shadow-float: 0 18px 46px rgba(0, 0, 0, 0.48), inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
-  --shadow-soft: 0 10px 28px rgba(0, 0, 0, 0.32);
-  --overlay-scrim: rgba(2, 6, 14, 0.76);
-  --input-bg: rgba(255, 255, 255, 0.055);
+  --shadow-float: 0 24px 64px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.36);
+  --overlay-scrim: rgba(5, 6, 8, 0.86);
+  --input-bg: rgba(255, 255, 255, 0.038);
   --font-ui: "SF Pro Display", "Segoe UI Variable Display", "Inter", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", "SF Mono", "Consolas", ui-monospace, monospace;
-  --radius-xl: 22px;
-  --radius-lg: 16px;
-  --radius-md: 11px;
+  --radius-xl: 18px;
+  --radius-lg: 12px;
+  --radius-md: 9px;
   --radius-pill: 999px;
 }
 
 body.theme-light {
-  --bg-space: #dce6f2;
-  --surface-rail: #f1f5fa;
-  --surface-docked: #f8fafd;
-  --glass: rgba(255, 255, 255, 0.78);
-  --glass-strong: rgba(255, 255, 255, 0.94);
-  --glass-card: rgba(255, 255, 255, 0.88);
-  --glass-surface: rgba(255, 255, 255, 0.90);
-  --glass-hover: rgba(15, 23, 42, 0.055);
-  --glass-active: rgba(15, 23, 42, 0.085);
-  --seg-active-bg: #0f172a;
+  --bg-space: #f7f7f8;
+  --surface-rail: #f1f1f4;
+  --surface-docked: rgba(255, 255, 255, 0.92);
+  --glass: rgba(255, 255, 255, 0.80);
+  --glass-strong: rgba(255, 255, 255, 0.96);
+  --glass-card: #ffffff;
+  --glass-surface: #ffffff;
+  --glass-hover: rgba(17, 17, 20, 0.045);
+  --glass-active: rgba(17, 17, 20, 0.075);
+  --seg-active-bg: #111114;
   --seg-active-ink: #ffffff;
-  --border: rgba(15, 23, 42, 0.09);
-  --border-strong: rgba(15, 23, 42, 0.16);
-  --ink: #0f172a;
-  --ink-secondary: #334155;
-  --ink-muted: #5b6e87;
+  --border: rgba(17, 17, 20, 0.075);
+  --border-strong: rgba(17, 17, 20, 0.15);
+  --ink: #111114;
+  --ink-secondary: #4a4a55;
+  --ink-muted: #787885;
   --accent: #0284c7;
   --accent-sky: #0284c7;
-  --accent-cta: #0f172a;
-  --accent-cta-hover: #1e293b;
+  --accent-cta: #111114;
+  --accent-cta-hover: #27272a;
   --accent-cta-ink: #ffffff;
   --accent-glow: none;
-  --shadow-float: 0 14px 36px rgba(15, 23, 42, 0.10), inset 0 0.5px 0 rgba(255, 255, 255, 0.92);
-  --shadow-soft: 0 6px 20px rgba(15, 23, 42, 0.06);
-  --overlay-scrim: rgba(236, 242, 249, 0.84);
-  --input-bg: rgba(15, 23, 42, 0.045);
+  --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.04), 0 16px 40px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --shadow-soft: 0 1px 3px rgba(0, 0, 0, 0.04), 0 6px 18px rgba(0, 0, 0, 0.04);
+  --overlay-scrim: rgba(247, 247, 248, 0.92);
+  --input-bg: rgba(17, 17, 20, 0.035);
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -94,28 +94,25 @@ button, input, select, textarea { font-family: inherit; color: inherit; }
 ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.28); border-radius: 999px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.48); }
 
-/* Celestial Space Backdrop */
+/* Celestial Space Backdrop — Original StarMap Pitch Obsidian */
 #starfield {
   position: fixed;
   inset: 0;
   z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(circle at 14% 18%, rgba(255, 255, 255, 0.78) 0 1px, transparent 1.7px),
-    radial-gradient(circle at 76% 12%, rgba(186, 230, 253, 0.72) 0 1.2px, transparent 1.9px),
-    radial-gradient(circle at 42% 82%, rgba(255, 255, 255, 0.56) 0 1px, transparent 1.6px),
-    radial-gradient(circle at 88% 66%, rgba(125, 211, 252, 0.58) 0 1.2px, transparent 1.8px),
-    radial-gradient(circle at 26% 58%, rgba(196, 181, 253, 0.45) 0 1px, transparent 1.6px),
-    radial-gradient(circle at 52% 48%, rgba(37, 99, 235, 0.19) 0%, transparent 58%),
-    linear-gradient(180deg, #020612 0%, #061026 52%, #020714 100%);
-  background-size: 260px 260px, 340px 340px, 300px 300px, 380px 380px, 290px 290px, 100% 100%, 100% 100%;
+    radial-gradient(circle at 16% 20%, rgba(255, 255, 255, 0.72) 0 0.9px, transparent 1.6px),
+    radial-gradient(circle at 78% 14%, rgba(186, 230, 253, 0.62) 0 1px, transparent 1.8px),
+    radial-gradient(circle at 44% 84%, rgba(255, 255, 255, 0.45) 0 0.8px, transparent 1.5px),
+    radial-gradient(circle at 86% 68%, rgba(125, 211, 252, 0.48) 0 1px, transparent 1.7px),
+    radial-gradient(circle at 52% 48%, rgba(56, 189, 248, 0.08) 0%, transparent 56%),
+    linear-gradient(180deg, #040507 0%, #06080d 55%, #040507 100%);
+  background-size: 280px 280px, 360px 360px, 310px 310px, 390px 390px, 100% 100%, 100% 100%;
   transition: opacity 320ms ease;
 }
 
 body.theme-light #starfield {
-  background:
-    radial-gradient(circle at 50% 0%, rgba(186, 230, 253, 0.45), transparent 55%),
-    linear-gradient(180deg, #f0f6ff 0%, #e4edf8 100%);
+  background: linear-gradient(180deg, #f7f7f8 0%, #efeff2 100%);
 }
 
 /* Full-Bleed MapLibre Canvas */
@@ -2674,3 +2671,1845 @@ body.theme-light .brand-orb {
   .settings-row-grid,
   .onb-grid { grid-template-columns: 1fr; }
 }
+
+/* ==========================================================================
+   Phase 2: Tier 3 Full Place Page, Notion Block Editor, Independent
+   Repeatable Records (N35), Kanban Drag/Group, Calendar Month Grid,
+   Layer Label Styles, and Local Batch EXIF/CSV/GeoJSON Import
+   ========================================================================== */
+
+/* Full Place Page (#page-place-full) */
+.place-full-shell {
+  max-width: 1120px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.place-full-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.place-full-crumb,
+.place-full-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.place-layer-pill {
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-secondary);
+}
+.place-save-chip {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(52, 211, 153, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.30);
+  color: var(--emerald);
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.place-full-hero {
+  position: relative;
+  height: 224px;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--glass-card);
+}
+.place-full-cover-media {
+  position: absolute;
+  inset: 0;
+}
+.place-full-cover-media img,
+.place-full-cover-media svg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.place-full-cover-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(2, 6, 14, 0.16) 0%, rgba(2, 6, 14, 0.45) 55%, rgba(2, 6, 14, 0.88) 100%);
+}
+.place-full-hero-body {
+  position: absolute;
+  left: 22px;
+  right: 22px;
+  bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.place-full-title-input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #f8fafc;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  padding: 2px 0;
+  border-bottom: 1px solid transparent;
+  transition: border-color 140ms;
+}
+.place-full-title-input:hover,
+.place-full-title-input:focus {
+  border-bottom-color: rgba(125, 211, 252, 0.55);
+}
+.place-full-hero-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.place-status-select {
+  width: auto;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 650;
+  background: rgba(8, 13, 24, 0.72);
+  color: #f8fafc;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+.place-meta-chip {
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(8, 13, 24, 0.66);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
+  font-size: 11.5px;
+}
+.place-full-hero .mini-action-btn {
+  background: rgba(8, 13, 24, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #f8fafc;
+}
+.place-full-hero .mini-action-btn:hover {
+  background: rgba(15, 23, 42, 0.86);
+  border-color: rgba(125, 211, 252, 0.55);
+}
+
+/* 3-Ownership Clarity Strip */
+.ownership-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.ownership-cell {
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: var(--glass-card);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ownership-k {
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+.ownership-v {
+  font-size: 12.5px;
+  color: var(--ink);
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Full Place Inner Tabs */
+.place-full-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+  flex-wrap: wrap;
+}
+.place-tab-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  padding: 7px 14px;
+  border-radius: var(--radius-pill);
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 120ms, color 120ms, border-color 120ms;
+}
+.place-tab-btn:hover { background: var(--glass-hover); color: var(--ink); }
+.place-tab-btn.active {
+  background: var(--seg-active-bg);
+  color: var(--seg-active-ink);
+}
+.tab-count-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  background: rgba(148, 163, 184, 0.2);
+}
+.place-tab-btn.active .tab-count-pill {
+  background: rgba(2, 6, 23, 0.16);
+}
+.place-tab-pane { display: none; }
+.place-tab-pane.active { display: block; }
+
+.pf-two-col {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.pf-card {
+  padding: 18px;
+  border-radius: 18px;
+  background: var(--glass-card);
+  border: 1px solid var(--border);
+  position: relative;
+}
+.pf-card-title {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.pf-custom-fields-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pf-tpl-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+/* Notion-Style Content Block Editor */
+.blocks-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.blocks-hint {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.blocks-hint code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  color: var(--accent-sky);
+  font-family: var(--font-mono);
+}
+.blocks-insert-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.slash-block-menu {
+  position: absolute;
+  left: 24px;
+  top: 64px;
+  z-index: 45;
+  width: 220px;
+  padding: 6px;
+  border-radius: 14px;
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+}
+.slash-block-menu.open { display: flex; }
+
+.place-blocks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.doc-block-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  transition: border-color 120ms;
+}
+.doc-block-row:focus-within { border-color: var(--accent); }
+.doc-block-row.type-callout {
+  background: rgba(125, 211, 252, 0.08);
+  border-color: rgba(125, 211, 252, 0.28);
+}
+body.theme-light .doc-block-row.type-callout {
+  background: rgba(2, 132, 199, 0.07);
+  border-color: rgba(2, 132, 199, 0.24);
+}
+.doc-block-row.type-quote {
+  border-left: 3px solid var(--accent-sky);
+  border-radius: 4px 13px 13px 4px;
+}
+.doc-block-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.doc-block-type-tag {
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--ink-muted);
+}
+.doc-block-input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.55;
+  resize: none;
+}
+.doc-block-row.type-heading .doc-block-input {
+  font-size: 18px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+.doc-block-checklist-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.doc-block-checklist-wrap input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.doc-block-checklist-wrap.is-done .doc-block-input {
+  text-decoration: line-through;
+  color: var(--ink-muted);
+}
+.doc-block-divider {
+  width: 100%;
+  height: 1px;
+  background: var(--border-strong);
+  margin: 8px 0;
+}
+.doc-block-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.doc-mini-btn {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink-muted);
+  border-radius: 7px;
+  padding: 3px 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.doc-mini-btn:hover { color: var(--ink); border-color: var(--border-strong); background: var(--glass-hover); }
+.doc-mini-btn.danger:hover { color: var(--rose); border-color: rgba(251, 113, 133, 0.45); }
+
+/* Independent Repeatable Records (N35) */
+.rep-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.rep-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.rep-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rep-search {
+  width: 210px;
+  height: 34px;
+}
+.rep-add-form {
+  display: grid;
+  grid-template-columns: 144px 1.2fr 150px 1.5fr auto;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  margin-bottom: 14px;
+}
+.rep-records-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.rep-item-card {
+  display: grid;
+  grid-template-columns: 104px 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+}
+.rep-item-date {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-sky);
+}
+.rep-item-metric {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(125, 211, 252, 0.14);
+  color: var(--accent-sky);
+  font-size: 11px;
+  font-weight: 650;
+}
+.rep-item-id {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+
+/* Full Place Media Tab */
+.pf-media-card {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 18px;
+  align-items: center;
+}
+.pf-media-preview {
+  height: 280px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.pf-media-preview img,
+.pf-media-preview svg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.pf-media-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Table Column Sort + Batch Target Picker */
+.th-flex {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.col-sort-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.col-sort-btn:hover,
+.col-sort-btn.active {
+  color: var(--accent-sky);
+  background: var(--glass-active);
+}
+.batch-target-row {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+/* Kanban Drag & Drop + Group By */
+.kanban-group-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.kanban-group-wrap .field-select {
+  width: auto;
+  min-width: 120px;
+  height: 36px;
+}
+.kanban-card[draggable="true"] {
+  cursor: grab;
+  transition: transform 120ms, opacity 120ms, border-color 120ms;
+}
+.kanban-card.dragging {
+  opacity: 0.45;
+  transform: scale(0.98);
+}
+.kanban-col.drop-hover {
+  border-color: var(--accent-sky);
+  box-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.45);
+}
+
+/* Calendar Real Month Grid + Archive Split */
+.cal-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cal-nav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+}
+.cal-month-label {
+  font-size: 13px;
+  font-weight: 700;
+  min-width: 96px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.cal-mode-tabs { height: 34px; padding: 3px; }
+.cal-mode-tabs .seg-btn { padding: 4px 10px; font-size: 11.5px; }
+
+.calendar-workspace {
+  display: grid;
+  grid-template-columns: 1.55fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.calendar-workspace.mode-month {
+  grid-template-columns: 1fr;
+}
+.calendar-workspace.mode-month #calendar-grid {
+  display: none;
+}
+.calendar-workspace.mode-buckets {
+  grid-template-columns: 1fr;
+}
+.calendar-workspace.mode-buckets #calendar-month-panel {
+  display: none;
+}
+.calendar-month-panel {
+  border-radius: 20px;
+  background: var(--glass-card);
+  border: 1px solid var(--border);
+  padding: 14px;
+}
+.cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  margin-bottom: 8px;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+.cal-days-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+.cal-day-cell {
+  min-height: 88px;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cal-day-cell.is-other-month { opacity: 0.42; }
+.cal-day-cell.is-today {
+  border-color: var(--accent-sky);
+  background: var(--glass-active);
+}
+.cal-day-num {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.cal-day-pill {
+  border: 0;
+  width: 100%;
+  text-align: left;
+  padding: 3px 6px;
+  border-radius: 7px;
+  background: rgba(125, 211, 252, 0.16);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.cal-day-pill:hover { background: var(--accent-cta); color: var(--accent-cta-ink); }
+
+/* Layer Settings & Label Style Variants */
+.ls-color-swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+.ls-swatch-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 110ms;
+}
+.ls-swatch-btn:hover { transform: scale(1.1); }
+.ls-swatch-btn.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px var(--accent-sky);
+}
+body.theme-light .ls-swatch-btn.active { border-color: #0f172a; }
+.ls-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+.ls-form-pill {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--glass-strong);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.ls-form-pill.active {
+  border-color: var(--accent-sky);
+  background: var(--seg-active-bg);
+  color: var(--seg-active-ink);
+}
+.ls-fields-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 164px;
+  overflow-y: auto;
+}
+.ls-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--glass-strong);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+/* Live Map Marker Label Style Variants */
+.sm-bubble.sm-style-dot {
+  padding: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--pin-color, #38bdf8);
+  border: 2px solid #ffffff;
+  transform: translate(-50%, -50%);
+}
+.sm-bubble.sm-style-dot .sm-bubble-thumb,
+.sm-bubble.sm-style-dot .sm-bubble-text { display: none; }
+.sm-bubble.sm-style-pill .sm-bubble-thumb,
+.sm-bubble.sm-style-minimal_text .sm-bubble-thumb { display: none; }
+.sm-bubble.sm-style-pill { padding: 5px 11px; }
+.sm-bubble.sm-style-minimal_text {
+  background: rgba(2, 6, 14, 0.72);
+  border-color: transparent;
+  padding: 3px 8px;
+}
+.sm-bubble.sm-style-badge .sm-bubble-sub { display: none; }
+.sm-bubble.sm-style-card {
+  border-radius: 12px;
+  padding: 6px 12px 6px 6px;
+}
+.sm-bubble.sm-size-sm { transform: scale(0.88); }
+.sm-bubble.sm-size-lg { transform: scale(1.12); }
+
+/* Local Batch Import & Backup Modal */
+.import-modal-card {
+  max-width: 680px;
+  gap: 12px;
+}
+.import-drop-zone {
+  padding: 20px 16px;
+  border-radius: 16px;
+  border: 1.5px dashed var(--border-strong);
+  background: var(--input-bg);
+  text-align: center;
+}
+.imp-summary-bar {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(125, 211, 252, 0.12);
+  border: 1px solid rgba(125, 211, 252, 0.28);
+  font-size: 12px;
+  color: var(--ink);
+}
+.imp-preview-list {
+  margin-top: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.imp-preview-row {
+  display: grid;
+  grid-template-columns: 22px 1fr auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.backup-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+@media (max-width: 960px) {
+  .pf-two-col,
+  .ownership-strip,
+  .calendar-workspace,
+  .pf-media-card,
+  .backup-grid {
+    grid-template-columns: 1fr;
+  }
+  .rep-add-form {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================================
+   2026 FLAGSHIP OVERHAUL — Linear / Notion / Apple Liquid Glass / StarMap
+   Eliminates box-in-box clutter, heavy navy chrome, and admin-form density
+   ========================================================================== */
+
+/* 1. Crisp Modern Button & Surface Geometry (8px–10px radii, zero heavy pill bloat) */
+.btn-primary {
+  border-radius: 9px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  background: var(--accent-cta);
+  color: var(--accent-cta-ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+.btn-primary:hover { background: var(--accent-cta-hover); }
+
+.btn-ghost {
+  border-radius: 9px;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 550;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink-secondary);
+}
+.btn-ghost:hover {
+  background: var(--glass-hover);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.mini-action-btn {
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 550;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink-secondary);
+}
+.mini-action-btn:hover {
+  background: var(--glass-hover);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+/* 2. Ultra-Clean 48px Top Command Chrome (Original StarMap Crisp Active Tabs) */
+.global-app-rail {
+  width: 48px;
+  background: var(--surface-rail);
+  border-right: 1px solid var(--border);
+  padding: 10px 0;
+}
+.rail-nav-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  color: var(--ink-muted);
+}
+.rail-nav-btn svg { width: 16px; height: 16px; }
+.rail-nav-btn.active {
+  background: var(--glass-active);
+  color: var(--ink);
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+
+.brand-search-pill {
+  height: 36px;
+  border-radius: 10px;
+  padding: 0 6px 0 8px;
+  gap: 6px;
+}
+.brand-orb {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--ink);
+}
+.brand-name { font-size: 13px; font-weight: 650; letter-spacing: -0.02em; }
+.brand-mark { padding-right: 8px; }
+
+.layer-picker-trigger {
+  height: 26px;
+  border-radius: 7px;
+  padding: 0 8px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.layer-picker-trigger:hover { background: var(--glass-hover); border-color: var(--border); }
+
+.search-scope-select {
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11px;
+  padding: 2px 2px;
+}
+.search-scope-select:hover { color: var(--ink); }
+.kbd-trigger-btn {
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 10px;
+  background: transparent;
+  border-color: var(--border);
+}
+
+.seg-pill {
+  height: 34px;
+  padding: 3px;
+  border-radius: 10px;
+  gap: 1px;
+}
+.seg-btn {
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ink-muted);
+}
+.seg-btn:hover { color: var(--ink); background: var(--glass-hover); }
+.seg-btn.active {
+  background: var(--seg-active-bg);
+  color: var(--seg-active-ink);
+  font-weight: 650;
+}
+
+.top-view-tabs { height: 34px; padding: 3px; border-radius: 10px; }
+.top-view-tabs .seg-btn { padding: 4px 11px; }
+
+.top-cta-btn {
+  height: 32px;
+  border-radius: 8px;
+  padding: 0 11px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.lang-pill-btn {
+  height: 32px;
+  min-width: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  background: transparent;
+  backdrop-filter: none;
+  color: var(--ink-secondary);
+}
+.lang-pill-btn:hover { background: var(--glass-hover); color: var(--ink); }
+.theme-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: transparent;
+  backdrop-filter: none;
+  color: var(--ink-secondary);
+}
+.theme-btn:hover { background: var(--glass-hover); color: var(--ink); }
+.theme-btn svg { width: 15px; height: 15px; }
+
+/* 3. Quiet Original-StarMap Left Sidebar — Kill 3 Boxy KPI Cards & Noisy Badges! */
+.rail-hero {
+  padding: 14px 14px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.rail-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+.offline-dot-pill {
+  padding: 0;
+  background: transparent !important;
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+.offline-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--emerald);
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.55);
+}
+
+/* Single-line editorial telemetry strip instead of 3 dated boxes */
+.rail-stats {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+.stat-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.stat-num {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.stat-lbl {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-top: 0;
+}
+
+/* Clean minimal underline filter bar */
+.filter-row {
+  padding: 6px 12px 0;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+}
+.filter-pill {
+  padding: 6px 4px 8px;
+  border-radius: 0;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--ink-muted);
+  position: relative;
+}
+.filter-pill:hover { background: transparent; color: var(--ink-secondary); }
+.filter-pill.active {
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  font-weight: 650;
+}
+.filter-pill.active::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: -1px;
+  height: 1.5px;
+  background: var(--ink);
+  border-radius: 2px;
+}
+
+/* Original StarMap-inspired sleek place rows with glowing right status dot */
+.place-list { padding: 8px 8px 12px; }
+.place-mini {
+  padding: 8px 10px;
+  border-radius: 10px;
+  gap: 10px;
+  border: 1px solid transparent;
+}
+.place-mini:hover { background: var(--glass-hover); }
+.place-mini.active {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.03) 100%);
+  border-color: var(--border-strong);
+}
+body.theme-light .place-mini.active {
+  background: #ffffff;
+  border-color: var(--border-strong);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+.place-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+.place-mini-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.place-mini-meta {
+  font-size: 11px;
+  margin-top: 2px;
+  color: var(--ink-muted);
+}
+.place-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 8px currentColor;
+}
+
+.layer-section { padding: 10px 10px 8px; }
+.layer-tree-row .layer-chip {
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.layer-tree-row .layer-chip.active {
+  background: var(--glass-active);
+  border-color: transparent;
+  color: var(--ink);
+  font-weight: 650;
+}
+.layer-chip-count {
+  background: transparent;
+  padding: 0 2px;
+  font-size: 11px;
+}
+
+/* 4. Bottom-Center Serene Floating Spatial HUD on Desktop Map (Original StarMap DNA!) */
+@media (min-width: 721px) {
+  body.layout-hybrid .top-floating,
+  body.layout-docked .top-floating { left: 60px; right: 14px; top: 10px; }
+  body.layout-hybrid .left-rail-card { left: 60px; top: 56px; bottom: 16px; width: 264px; border-radius: 16px; }
+  body.layout-hybrid .detail-card { top: 56px; bottom: 16px; right: 14px; width: 348px; border-radius: 16px; }
+  body.layout-hybrid .map-tool-stack { top: 56px; right: 14px; border-radius: 12px; }
+  body.layout-hybrid .map-tool-stack.shifted { right: 374px; }
+
+  body.layout-hybrid.view-overlay:not(.view-plaza) .top-floating,
+  body.layout-docked .top-floating {
+    left: 48px;
+    right: 0;
+    top: 0;
+    height: 48px;
+    padding: 0 14px;
+    background: var(--surface-docked);
+  }
+  body.layout-hybrid.view-overlay:not(.view-plaza) .left-rail-card,
+  body.layout-docked .left-rail-card {
+    left: 48px;
+    top: 48px;
+    bottom: 0;
+    width: 256px;
+    border-radius: 0;
+  }
+  body.layout-hybrid.view-overlay:not(.view-plaza) .page-overlay,
+  body.layout-docked.view-overlay:not(.view-plaza) .page-overlay {
+    left: 304px;
+    top: 48px;
+    padding: 18px 28px 36px;
+  }
+  body.layout-hybrid.rail-is-collapsed.view-overlay:not(.view-plaza) .page-overlay,
+  body.layout-docked.rail-is-collapsed.view-overlay:not(.view-plaza) .page-overlay {
+    left: 48px;
+  }
+  body.layout-hybrid.view-plaza .page-overlay,
+  body.layout-docked.view-plaza .page-overlay {
+    left: 48px;
+    top: 0;
+    padding: 64px 32px 40px;
+  }
+  body.layout-docked .map-readout { left: 318px; bottom: 16px; }
+  body.layout-hybrid .map-readout { left: 336px; bottom: 16px; }
+
+  /* Move Map Display Bar to Serene Bottom-Center Floating HUD Pill (Clears Entire Upper Sky!) */
+  body.layout-hybrid .map-display-bar,
+  body.layout-docked .map-display-bar {
+    top: auto;
+    right: auto;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    gap: 6px;
+  }
+  body.layout-hybrid .map-display-bar.shifted,
+  body.layout-docked .map-display-bar.shifted {
+    right: auto;
+    left: calc(50% - 140px);
+  }
+  body.layout-hybrid .map-readout,
+  body.layout-docked .map-readout {
+    bottom: 58px;
+    left: 336px;
+    padding: 4px 10px;
+    font-size: 11px;
+    color: var(--ink-muted);
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  body.layout-docked .map-readout { left: 316px; }
+  body.layout-floating .map-display-bar {
+    top: 60px;
+    right: 64px;
+  }
+}
+
+/* 5. Compact Single-Row Studio View Header (Kills Redundant Giant H1 + Subtitle Bloat!) */
+.page-head {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  gap: 12px;
+}
+.page-h1 {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  margin: 0;
+}
+.page-sub {
+  font-size: 12px;
+  color: var(--ink-muted);
+  margin: 3px 0 0;
+}
+
+/* 6. Linear-Grade Minimal Status Indicator & Frameless Pro Table */
+.status-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ink-secondary);
+}
+.status-inline-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.table-card {
+  border-radius: 12px;
+  background: transparent;
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+.pro-table th {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--ink-muted);
+  background: var(--surface-docked);
+  border-bottom: 1px solid var(--border);
+  height: 40px;
+}
+.pro-table td {
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.pro-table tbody tr:hover {
+  background: var(--glass-hover);
+}
+.pro-table .row-heading .place-thumb {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+}
+.pro-table .row-heading .cell-edit { font-weight: 600; font-size: 12.5px; }
+.pro-table .row-heading small { font-size: 11px; color: var(--ink-muted); margin-top: 1px; }
+
+/* 7. Weightless Spatial Detail Summary Card */
+.detail-cover { height: 196px; }
+.detail-cover-scrim {
+  background: linear-gradient(180deg, rgba(5, 6, 8, 0.34) 0%, rgba(5, 6, 8, 0.0) 42%, rgba(10, 11, 15, 0.96) 100%);
+}
+body.theme-light .detail-cover-scrim {
+  background: linear-gradient(180deg, rgba(17, 17, 20, 0.28) 0%, rgba(17, 17, 20, 0.0) 45%, rgba(17, 17, 20, 0.78) 100%);
+}
+.detail-title { font-size: 20px; font-weight: 750; letter-spacing: -0.025em; }
+.detail-actions {
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+}
+.action-tile {
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 4px;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--ink-secondary);
+}
+.action-tile:hover { background: var(--glass-hover); color: var(--ink); }
+.action-tile.primary {
+  background: var(--seg-active-bg);
+  color: var(--seg-active-ink);
+  font-weight: 650;
+}
+.story-box {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink-secondary);
+}
+.detail-field-block {
+  padding: 7px 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent !important;
+}
+.detail-field-block-meta {
+  display: grid;
+  grid-template-columns: 78px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+.detail-field-block-input {
+  border-color: transparent;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 12.5px;
+}
+.detail-field-block-input:hover,
+.detail-field-block-input:focus {
+  border-color: var(--border-strong);
+  background: var(--input-bg);
+}
+.detail-field-block [data-remove-panel-field] {
+  opacity: 0.35;
+  border-color: transparent;
+  font-size: 11px;
+}
+.detail-field-block:hover [data-remove-panel-field] { opacity: 1; }
+
+.coord-box {
+  padding: 10px 0 2px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+
+/* 8. Tier 3 Full Place Information Page — Editorial Notion + Craft Canvas (Zero CRUD Boxes!) */
+.place-full-shell {
+  max-width: 980px;
+  gap: 18px;
+}
+.place-full-hero {
+  height: 248px;
+  border-radius: 16px;
+  border: 0;
+  box-shadow: var(--shadow-soft);
+}
+.place-full-cover-scrim {
+  background: linear-gradient(180deg, rgba(5, 6, 8, 0.12) 0%, rgba(5, 6, 8, 0.25) 45%, rgba(5, 6, 8, 0.94) 100%);
+}
+.place-full-hero-body {
+  left: 26px;
+  right: 26px;
+  bottom: 22px;
+}
+.place-full-title-input {
+  font-size: 32px;
+  font-weight: 750;
+  letter-spacing: -0.03em;
+}
+.place-save-chip {
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 550;
+  background: rgba(52, 211, 153, 0.10);
+  border-color: rgba(52, 211, 153, 0.22);
+}
+
+/* Single Sleek Hairline-Divided 3-Ownership Strip (NOT 3 Heavy Boxes) */
+.ownership-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+}
+.ownership-cell {
+  padding: 2px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  border-right: 1px solid var(--border);
+}
+.ownership-cell:first-child { padding-left: 2px; }
+.ownership-cell:last-child { border-right: 0; }
+.ownership-k { font-size: 11px; color: var(--ink-muted); font-weight: 500; }
+.ownership-v { font-size: 12.5px; font-weight: 600; color: var(--ink-secondary); margin-top: 2px; }
+
+/* Razor-Clean 2px Underline Tabs */
+.place-full-tabs {
+  gap: 18px;
+  padding-bottom: 0;
+  border-bottom: 1px solid var(--border);
+}
+.place-tab-btn {
+  padding: 8px 2px 10px;
+  border-radius: 0;
+  border: 0;
+  background: transparent !important;
+  color: var(--ink-muted);
+  font-size: 13px;
+  font-weight: 550;
+  position: relative;
+}
+.place-tab-btn:hover { color: var(--ink); }
+.place-tab-btn.active {
+  color: var(--ink);
+  font-weight: 650;
+}
+.place-tab-btn.active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--ink);
+  border-radius: 2px;
+}
+.place-tab-btn.active .tab-count-pill {
+  background: var(--glass-active);
+  color: var(--ink);
+}
+
+/* Borderless Editorial Columns & Notion Key-Value Property Table */
+.pf-two-col {
+  grid-template-columns: 1.25fr 1fr;
+  gap: 28px;
+}
+.pf-card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.pf-editorial-col {
+  display: flex;
+  flex-direction: column;
+}
+.pf-section-kicker {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  margin-bottom: 10px;
+  letter-spacing: 0.01em;
+}
+.notion-prop-table,
+.pf-custom-fields-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.notion-prop-row {
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 2px 4px;
+  border-radius: 8px;
+  transition: background 110ms;
+}
+.notion-prop-row:hover { background: var(--glass-hover); }
+.notion-prop-lbl {
+  font-size: 12px;
+  color: var(--ink-muted);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-left: 4px;
+}
+.notion-prop-input,
+.notion-prop-select {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  outline: none;
+  transition: background 110ms, border-color 110ms;
+}
+.notion-prop-input:focus,
+.notion-prop-select:focus {
+  background: var(--input-bg);
+  border-color: var(--border-strong);
+}
+.notion-prop-select option { background: var(--surface-docked); color: var(--ink); }
+
+.pf-notes-section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.pf-editorial-textarea {
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 8px 10px;
+  margin-left: -10px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.75;
+  resize: none;
+  outline: none;
+  transition: background 120ms, border-color 120ms;
+}
+.pf-editorial-textarea:hover { background: var(--glass-hover); }
+.pf-editorial-textarea:focus { background: var(--input-bg); border-color: var(--border-strong); }
+
+/* 9. Seamless Notion Canvas Block Document (NO Box Around Every Paragraph!) */
+.blocks-toolbar {
+  padding-bottom: 10px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.place-blocks-list {
+  max-width: 740px;
+  gap: 4px;
+}
+.doc-block-row {
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  align-items: center;
+  transition: background 110ms;
+}
+.doc-block-row:hover { background: var(--glass-hover); }
+.doc-block-type-tag { display: none; }
+.doc-block-row.type-heading { padding-top: 14px; padding-bottom: 4px; }
+.doc-block-row.type-heading .doc-block-input {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.3;
+}
+.doc-block-row.type-paragraph .doc-block-input {
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: var(--ink-secondary);
+}
+.doc-block-row.type-callout {
+  padding: 12px 16px;
+  margin: 6px 0;
+  background: rgba(125, 211, 252, 0.055);
+  border-left: 2px solid var(--accent-sky);
+  border-radius: 2px 10px 10px 2px;
+}
+body.theme-light .doc-block-row.type-callout {
+  background: rgba(2, 132, 199, 0.055);
+}
+.doc-block-row.type-quote {
+  padding: 8px 16px;
+  margin: 4px 0;
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0;
+  background: transparent;
+}
+.doc-block-row.type-quote .doc-block-input {
+  font-style: italic;
+  color: var(--ink-secondary);
+  font-size: 14.5px;
+}
+.doc-block-actions {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.doc-block-row:hover .doc-block-actions,
+.doc-block-row:focus-within .doc-block-actions {
+  opacity: 1;
+}
+
+/* 10. Refined Journal Stream for Independent Repeatable Records (N35) */
+.rep-add-form {
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--glass-card);
+  border: 1px solid var(--border);
+  gap: 6px;
+}
+.rep-add-form .field-input {
+  height: 34px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 12.5px;
+}
+.rep-add-form .field-input:focus {
+  background: var(--input-bg);
+  border-color: var(--border-strong);
+}
+.rep-records-list {
+  position: relative;
+  padding-left: 20px;
+  gap: 0;
+}
+.rep-records-list::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 16px;
+  bottom: 16px;
+  width: 1px;
+  background: var(--border-strong);
+}
+.rep-item-card {
+  position: relative;
+  padding: 14px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  grid-template-columns: 108px 1fr auto;
+}
+.rep-item-card::before {
+  content: "";
+  position: absolute;
+  left: -17px;
+  top: 22px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-sky);
+  box-shadow: 0 0 0 3px var(--bg-space);
+}
+.rep-item-card:hover { background: var(--glass-hover); border-radius: 10px; }
+.rep-item-card .doc-mini-btn { opacity: 0.35; }
+.rep-item-card:hover .doc-mini-btn { opacity: 1; }
+
+/* 11. Linear / Height 2026 Open-Column Kanban */
+.kanban-board {
+  grid-template-columns: repeat(auto-fit, minmax(232px, 1fr));
+  gap: 12px;
+}
+.kanban-col {
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.018);
+  border: 1px solid transparent;
+  padding: 10px;
+  gap: 8px;
+}
+body.theme-light .kanban-col { background: rgba(17, 17, 20, 0.025); }
+.kanban-col-head {
+  padding: 2px 4px 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.kanban-col-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.kanban-col-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.kanban-col-count {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.kanban-card {
+  border-radius: 11px;
+  background: var(--glass-card);
+  border: 1px solid var(--border);
+  padding: 10px;
+  gap: 8px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.kanban-card:hover { border-color: var(--border-strong); }
+.kanban-card-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.kanban-card-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+}
+.kanban-card-thumb svg,
+.kanban-card-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.kanban-card-title { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kanban-card-meta { font-size: 11px; color: var(--ink-muted); margin-top: 2px; }
+.kanban-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.kanban-card-hover-acts {
+  display: inline-flex;
+  gap: 4px;
+  opacity: 0.48;
+  transition: opacity 110ms;
+}
+.kanban-card:hover .kanban-card-hover-acts { opacity: 1; }
+.kanban-ghost-act {
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 550;
+  padding: 3px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.kanban-ghost-act:hover { background: var(--glass-hover); color: var(--ink); }
+.kanban-empty-drop {
+  padding: 18px 8px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+}
+
+/* 12. Notion Calendar / Cron 2026 Seamless Hairline Grid Matrix! */
+.calendar-workspace { gap: 18px; }
+.calendar-month-panel {
+  border-radius: 14px;
+  background: transparent;
+  border: 1px solid var(--border);
+  padding: 0;
+  overflow: hidden;
+}
+.cal-weekdays {
+  gap: 0;
+  margin-bottom: 0;
+  background: var(--surface-docked);
+  border-bottom: 1px solid var(--border);
+  padding: 8px 0;
+  font-size: 11px;
+  font-weight: 600;
+}
+.cal-days-grid {
+  gap: 1px;
+  background: var(--border);
+}
+.cal-day-cell {
+  min-height: 94px;
+  padding: 8px 7px;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg-space);
+}
+body.theme-light .cal-day-cell { background: #ffffff; }
+.cal-day-cell.is-other-month { opacity: 1; }
+.cal-day-cell.is-other-month .cal-day-num { color: var(--ink-muted); opacity: 0.45; }
+.cal-day-cell.is-today {
+  background: rgba(125, 211, 252, 0.045);
+}
+.cal-day-cell.is-today .cal-day-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--seg-active-bg);
+  color: var(--seg-active-ink);
+  display: inline-grid;
+  place-items: center;
+  font-size: 11px;
+}
+.cal-day-pill {
+  padding: 3px 7px;
+  border-radius: 4px;
+  border-left: 2px solid var(--accent-sky);
+  background: rgba(125, 211, 252, 0.10);
+  font-size: 11px;
+  font-weight: 550;
+}
+body.theme-light .cal-day-pill { background: rgba(2, 132, 199, 0.09); }
+.calendar-bucket {
+  border-radius: 14px;
+  background: transparent;
+  border: 1px solid var(--border);
+  padding: 12px 14px;
+}
+.calendar-item {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 8px 4px;
+}
+.calendar-item:last-child { border-bottom: 0; }
+.calendar-item:hover { background: var(--glass-hover); border-radius: 7px; }
+
+/* 13. Raycast / Linear 2026 Dialogs + Visual Mini-Wireframes for Layouts & Pin Styles */
+.modal-card {
+  border-radius: 18px;
+  background: var(--glass-strong);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 32px 84px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+body.theme-light .modal-card {
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+.modal-title { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
+
+.layout-wireframe {
+  width: 100%;
+  height: 46px;
+  border-radius: 8px;
+  background: var(--bg-space);
+  border: 1px solid var(--border);
+  position: relative;
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+.wf-rail {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  border-right: 1px solid var(--border);
+}
+.wf-float-side {
+  position: absolute; left: 14px; top: 8px; bottom: 8px; width: 34px;
+  border-radius: 5px;
+  background: rgba(125, 211, 252, 0.18);
+  border: 1px solid rgba(125, 211, 252, 0.38);
+}
+.wf-dock-side {
+  position: absolute; left: 10px; top: 0; bottom: 0; width: 36px;
+  background: rgba(125, 211, 252, 0.14);
+  border-right: 1px solid rgba(125, 211, 252, 0.34);
+}
+.wf-float-top {
+  position: absolute; left: 12px; top: 6px; width: 52px; height: 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+}
+.wf-float-dock {
+  position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); width: 64px; height: 9px;
+  border-radius: 99px;
+  background: rgba(125, 211, 252, 0.34);
+}
+
+.ls-form-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 8px;
+  border-radius: 11px;
+  font-size: 11.5px;
+}
+.ls-prev {
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-space);
+}
+.ls-prev i { width: 9px; height: 9px; border-radius: 50%; background: var(--accent-sky); display: block; }
+.ls-prev em { width: 22px; height: 4px; border-radius: 2px; background: currentColor; opacity: 0.7; font-style: normal; display: block; }
+.ls-prev-dot { border: 0; background: transparent; padding: 0; }
+.ls-prev-dot i { width: 11px; height: 11px; border: 2px solid #fff; }
+.ls-prev-card { border-radius: 5px; padding: 3px 7px; }
+.ls-prev-text { border: 0; background: transparent; }
+.ls-prev-text em { width: auto; height: auto; background: transparent; font-size: 11px; font-weight: 700; opacity: 0.9; }
+.ls-form-pill.active .ls-prev { background: rgba(2, 6, 23, 0.12); border-color: rgba(2, 6, 23, 0.25); }

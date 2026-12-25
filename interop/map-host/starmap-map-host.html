@@ -29,6 +29,9 @@
       <button id="rail-btn-new-layer" class="rail-nav-btn" data-tooltip="新建图层与模板" data-i18n-tip="navNewLayer" type="button" aria-label="新建图层">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect></svg>
       </button>
+      <button id="rail-btn-import" class="rail-nav-btn" data-tooltip="本地批量导入与备份" data-i18n-tip="navImport" type="button" aria-label="本地导入与备份">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+      </button>
     </div>
     <div class="rail-nav-group">
       <button id="rail-btn-settings" class="rail-nav-btn" data-tooltip="外观、布局与偏好设置" data-i18n-tip="navSettings" type="button" aria-label="应用设置">
@@ -135,12 +138,21 @@
   <!-- Active Layer Switcher Dropdown Popover -->
   <div id="active-layer-popover" class="layer-dropdown-pop glass" role="menu" aria-label="切换图层"></div>
 
-  <!-- Per-Layer Context Menu (Rename / Delete) -->
+  <!-- Per-Layer Context Menu (Layer Settings / Rename / Table / Export / Delete) -->
   <div id="layer-ctx-menu" class="layer-ctx-menu glass" role="menu" aria-label="图层操作">
+    <button id="ctx-layer-settings" class="ctx-menu-item" type="button" data-i18n="ctxLayerSettings">图层设置与标签样式</button>
     <button id="ctx-rename-layer" class="ctx-menu-item" type="button" data-i18n="ctxRename">重命名图层</button>
     <button id="ctx-open-table" class="ctx-menu-item" type="button" data-i18n="ctxOpenTable">在表格中编辑字段</button>
+    <button id="ctx-export-layer" class="ctx-menu-item" type="button" data-i18n="ctxExport">导出图层数据 (CSV / GeoJSON)</button>
     <div class="ctx-menu-sep"></div>
     <button id="ctx-delete-layer" class="ctx-menu-item danger" type="button" data-i18n="ctxDelete">删除空图层</button>
+  </div>
+
+  <!-- Table Layer Export Popover -->
+  <div id="export-layer-popover" class="layer-ctx-menu glass" role="menu" aria-label="导出当前图层">
+    <button id="exp-layer-csv" class="ctx-menu-item" type="button">导出 CSV 表格 (.csv)</button>
+    <button id="exp-layer-geojson" class="ctx-menu-item" type="button">导出 GeoJSON 空间文件 (.geojson)</button>
+    <button id="exp-workspace-json" class="ctx-menu-item" type="button">导出全库本地备份 (.starmap.json)</button>
   </div>
 
   <!-- Mobile Compact Map Settings Popover -->
@@ -191,8 +203,8 @@
         <span data-i18n="onbC3D">浏览精选主题地图包，一键复刻为你的独立图层</span>
       </button>
       <button id="onb-open-settings" class="onb-card" type="button">
-        <strong data-i18n="onbC4T">切换桌面布局与语言</strong>
-        <span data-i18n="onbC4D">支持三套桌面骨架自由切换与中/英双语界面</span>
+        <strong data-i18n="onbC4T">本地批量导入资料</strong>
+        <span data-i18n="onbC4D">本机解析照片 EXIF GPS、CSV 或 GeoJSON，0 字节上传</span>
       </button>
     </div>
   </section>
@@ -300,6 +312,10 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
             <span data-i18n="photoLabel">实拍</span>
           </button>
+          <button id="btn-detail-fullpage" class="cover-icon-btn" type="button" title="展开完整地点信息页（块文档与重复记录）">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
+            <span data-i18n="btnFullPage">完整页</span>
+          </button>
           <button id="btn-close-detail" class="cover-close" type="button" aria-label="关闭详情">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
           </button>
@@ -337,6 +353,7 @@
       <div id="detail-template-bar" class="detail-template-bar">
         <button id="btn-save-block-template" class="mini-action-btn" type="button" data-i18n="btnSaveBlockTpl">存为组合块模板</button>
         <button id="btn-insert-block-template" class="mini-action-btn" type="button" data-i18n="btnInsertBlockTpl">插入组合块</button>
+        <button id="btn-detail-open-rep" class="mini-action-btn" type="button">独立记录 (<span id="detail-rep-count">0</span>)</button>
       </div>
 
       <div class="coord-box">
@@ -395,6 +412,189 @@
     </div>
   </section>
 
+  <!-- Spatial Overlay Page: Tier 3 Full Place Information Page (Blocks + Repeatable Records + 3-Ownership) -->
+  <section id="page-place-full" class="page-overlay" aria-label="完整地点信息页">
+    <div class="page-shell place-full-shell">
+      <div class="place-full-topbar">
+        <div class="place-full-crumb">
+          <button id="btn-place-full-back" class="btn-ghost" type="button" data-i18n="btnBackReturn">← 返回</button>
+          <span id="place-full-layer-pill" class="place-layer-pill">我的地图</span>
+          <span id="place-full-save-state" class="place-save-chip">本地已同步</span>
+        </div>
+        <div class="place-full-top-actions">
+          <button id="btn-place-full-fav" class="btn-ghost" type="button">☆ 星标</button>
+          <button id="btn-place-full-fly" class="btn-ghost" type="button" data-i18n="btnFly">飞向地点</button>
+          <button id="btn-place-full-poster" class="btn-ghost" type="button" data-i18n="actPoster">分享海报</button>
+          <button id="btn-place-full-photo" class="btn-primary" type="button" data-i18n="btnPickPhoto">更换封面</button>
+        </div>
+      </div>
+
+      <div class="place-full-hero">
+        <div id="place-full-cover-media" class="place-full-cover-media"></div>
+        <div class="place-full-cover-scrim"></div>
+        <div class="place-full-hero-body">
+          <input id="place-full-title-input" class="place-full-title-input" type="text" placeholder="输入地点名称" aria-label="地点名称" />
+          <div class="place-full-hero-meta">
+            <select id="place-full-status-select" class="field-select place-status-select" aria-label="记录状态">
+              <option value="visited">已记录</option>
+              <option value="revisit">重点关注</option>
+              <option value="queued">待跟进</option>
+              <option value="reviewed">已核验</option>
+              <option value="draft">草稿</option>
+            </select>
+            <span id="place-full-coord-pill" class="place-meta-chip mono">尚未定位</span>
+            <button id="btn-place-full-relocate" class="mini-action-btn" type="button" data-i18n="actRelocate">调整落点</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3-Ownership Clarity Strip (Public Place / Layer Attribution / My Local Records) -->
+      <div id="place-full-ownership" class="ownership-strip" aria-label="信息归属边界">
+        <div class="ownership-cell">
+          <span class="ownership-k" data-i18n="ownPublic">公共地点坐标</span>
+          <strong id="own-public-val" class="ownership-v">待定位</strong>
+        </div>
+        <div class="ownership-cell">
+          <span class="ownership-k" data-i18n="ownLayer">所属图层与模板</span>
+          <strong id="own-layer-val" class="ownership-v">我的地图</strong>
+        </div>
+        <div class="ownership-cell">
+          <span class="ownership-k" data-i18n="ownMine">我的私有记录</span>
+          <strong id="own-mine-val" class="ownership-v">本地离线 · 0 内容块 · 0 独立记录</strong>
+        </div>
+      </div>
+
+      <!-- Inner Tabs -->
+      <div id="place-full-tabs" class="place-full-tabs" role="tablist">
+        <button class="place-tab-btn active" data-place-tab="overview" type="button" data-i18n="pfTabOverview">概览与字段</button>
+        <button class="place-tab-btn" data-place-tab="blocks" type="button"><span data-i18n="pfTabBlocks">内容块文档</span> <span id="pf-blocks-badge" class="tab-count-pill">0</span></button>
+        <button class="place-tab-btn" data-place-tab="repeatable" type="button"><span data-i18n="pfTabRepeatable">独立重复记录</span> <span id="pf-rep-badge" class="tab-count-pill">0</span></button>
+        <button class="place-tab-btn" data-place-tab="media" type="button" data-i18n="pfTabMedia">封面与海报</button>
+      </div>
+
+      <!-- Tab 1: Overview & Single-Source-of-Truth Fields (2026 Borderless Notion Property Sheet) -->
+      <div id="pf-pane-overview" class="place-tab-pane active">
+        <div class="pf-two-col">
+          <div class="pf-card pf-editorial-col">
+            <div class="pf-section-kicker" data-i18n="pfCoreMeta">基础档案</div>
+            <div class="notion-prop-table">
+              <div class="notion-prop-row">
+                <label class="notion-prop-lbl" for="pf-material" data-i18n="lblMaterial">分类 / 材质</label>
+                <input id="pf-material" class="notion-prop-input" type="text" placeholder="添加分类或材质…" />
+              </div>
+              <div class="notion-prop-row">
+                <label class="notion-prop-lbl" for="pf-year" data-i18n="lblYear">年份</label>
+                <input id="pf-year" class="notion-prop-input" type="number" placeholder="—" />
+              </div>
+              <div class="notion-prop-row">
+                <label class="notion-prop-lbl" for="pf-city" data-i18n="pfCity">城市 / 地区</label>
+                <input id="pf-city" class="notion-prop-input" type="text" placeholder="添加城市或地区…" />
+              </div>
+              <div class="notion-prop-row">
+                <label class="notion-prop-lbl" for="pf-date" data-i18n="pfDate">记录日期</label>
+                <input id="pf-date" class="notion-prop-input" type="date" />
+              </div>
+              <div class="notion-prop-row">
+                <label class="notion-prop-lbl" for="pf-coord" data-i18n="lblCoord">空间坐标</label>
+                <input id="pf-coord" class="notion-prop-input mono" type="text" placeholder="35.6812, 139.7671" />
+              </div>
+            </div>
+            <div class="pf-notes-section">
+              <div class="pf-section-kicker" data-i18n="lblNote">记录手记</div>
+              <textarea id="pf-note" class="pf-editorial-textarea" rows="4" placeholder="写下长期可回看的观察、光线、背景线索…"></textarea>
+            </div>
+            <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+              <button id="btn-pf-save-core" class="mini-action-btn" type="button" data-i18n="btnSaveChanges">保存更改</button>
+            </div>
+          </div>
+
+          <div class="pf-card pf-editorial-col">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+              <div class="pf-section-kicker" style="margin:0;" data-i18n="pfCustomFields">结构化自定义字段</div>
+              <button id="btn-pf-add-field" class="mini-action-btn" type="button" data-i18n="btnAddField">＋ 字段</button>
+            </div>
+            <div id="pf-custom-fields-list" class="pf-custom-fields-list"></div>
+            <div class="pf-tpl-actions">
+              <button id="btn-pf-save-tpl" class="mini-action-btn" type="button" data-i18n="btnSaveBlockTpl">存为组合块模板</button>
+              <button id="btn-pf-insert-tpl" class="mini-action-btn" type="button" data-i18n="btnInsertBlockTpl">插入组合块</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Notion-Style Block Document Editor -->
+      <div id="pf-pane-blocks" class="place-tab-pane">
+        <div class="pf-card">
+          <div class="blocks-toolbar">
+            <span class="blocks-hint" data-i18n="blocksHint">支持在任意段落中输入 <code>/</code> 呼出块菜单，或直接点击下方插入结构块</span>
+            <div class="blocks-insert-pills">
+              <button class="mini-action-btn" data-add-block="heading" type="button">+ 小标题</button>
+              <button class="mini-action-btn" data-add-block="paragraph" type="button">+ 正文</button>
+              <button class="mini-action-btn" data-add-block="callout" type="button">+ 提示卡</button>
+              <button class="mini-action-btn" data-add-block="quote" type="button">+ 引用</button>
+              <button class="mini-action-btn" data-add-block="checklist" type="button">+ 清单</button>
+              <button class="mini-action-btn" data-add-block="divider" type="button">+ 分隔线</button>
+              <button class="mini-action-btn" data-add-block="field_block" type="button">+ 嵌入字段</button>
+            </div>
+          </div>
+          <div id="slash-block-menu" class="slash-block-menu glass" role="menu">
+            <button type="button" class="ctx-menu-item" data-slash-type="heading">H2 小标题</button>
+            <button type="button" class="ctx-menu-item" data-slash-type="paragraph">正文段落</button>
+            <button type="button" class="ctx-menu-item" data-slash-type="callout">高亮提示卡</button>
+            <button type="button" class="ctx-menu-item" data-slash-type="quote">文献 / 现场引用</button>
+            <button type="button" class="ctx-menu-item" data-slash-type="checklist">待办 / 复访清单</button>
+            <button type="button" class="ctx-menu-item" data-slash-type="divider">分隔线</button>
+            <button type="button" class="ctx-menu-item" data-slash-type="field_block">嵌入图层字段块</button>
+          </div>
+          <div id="place-blocks-list" class="place-blocks-list"></div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Independent Repeatable Records (N35: Independent IDs, 0 Extra Layers) -->
+      <div id="pf-pane-repeatable" class="place-tab-pane">
+        <div class="pf-card">
+          <div class="rep-head">
+            <div>
+              <h3 class="pf-card-title" style="margin:0;" data-i18n="repTitle">独立重复记录（多轮复访 / 观测日志）</h3>
+              <p class="rep-sub" data-i18n="repSub">每条记录拥有独立 ID，可按单次独立筛选排序，不消耗额外图层配额（0 额外图层）。</p>
+            </div>
+            <div class="rep-head-right">
+              <input id="rep-search-input" class="field-input rep-search" type="search" placeholder="按单条记录筛选关键词…" />
+              <span id="rep-count-badge" class="place-save-chip">0 条 · 0 额外图层</span>
+            </div>
+          </div>
+
+          <form id="form-rep-add" class="rep-add-form" autocomplete="off">
+            <input id="rep-date" class="field-input" type="date" aria-label="记录日期" />
+            <input id="rep-title" class="field-input" type="text" placeholder="本次主题（如：深秋清晨复访 / 第 2 次水鸟观测）" required />
+            <input id="rep-metric" class="field-input" type="text" placeholder="关键数值（如：4.8 分 / 12 只）" />
+            <input id="rep-note" class="field-input" type="text" placeholder="现场观察、光线、同行人或简评…" />
+            <button class="btn-primary" type="submit" data-i18n="btnAddRep">+ 新增独立记录</button>
+          </form>
+
+          <div id="rep-records-list" class="rep-records-list"></div>
+        </div>
+      </div>
+
+      <!-- Tab 4: Media & Share Poster -->
+      <div id="pf-pane-media" class="place-tab-pane">
+        <div class="pf-card pf-media-card">
+          <div id="pf-media-preview" class="pf-media-preview"></div>
+          <div class="pf-media-actions">
+            <div>
+              <h3 class="pf-card-title" style="margin:0 0 6px;">实拍原件与拍立得海报</h3>
+              <p style="margin:0;font-size:12.5px;color:var(--ink-muted);line-height:1.6;">实拍原件默认留存本机数据库，离线可用；可一键生成 900×1200 无水印拍立得海报。</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="btn-pf-media-upload" class="btn-primary" type="button">上传 / 更换封面照片</button>
+              <button id="btn-pf-media-poster" class="btn-ghost" type="button">生成拍立得分享海报</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- Spatial Overlay Page: Masonry Polaroid Gallery -->
   <section id="page-gallery" class="page-overlay" aria-label="图鉴画廊">
     <div class="page-shell">
@@ -425,31 +625,55 @@
     </div>
   </section>
 
-  <!-- Spatial Overlay Page: Kanban Board View (N37 / S1) -->
+  <!-- Spatial Overlay Page: Kanban Board View (N37 / S1 · Drag & Drop + Group By) -->
   <section id="page-kanban" class="page-overlay" aria-label="看板视图">
     <div class="page-shell">
       <div class="page-head">
         <div>
           <h1 class="page-h1" data-i18n="hKanban">看板视图</h1>
-          <p id="kanban-sub" class="page-sub">按状态分组浏览同层记录；流转状态仅更新单源字段，不重复创建记录</p>
+          <p id="kanban-sub" class="page-sub">按状态或单选字段分组；拖拽卡片跨列流转仅更新单源字段，不重复创建记录</p>
         </div>
-        <button id="btn-kanban-new" class="btn-primary" type="button" data-i18n="btnNewRecord">+ 新建记录</button>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <label class="kanban-group-wrap">
+            <span style="font-size:12px;color:var(--ink-muted);" data-i18n="kanbanGroupLbl">分组依据</span>
+            <select id="kanban-group-by" class="field-select" aria-label="看板分组字段">
+              <option value="f_status">记录状态</option>
+            </select>
+          </label>
+          <button id="btn-kanban-new" class="btn-primary" type="button" data-i18n="btnNewRecord">+ 新建记录</button>
+        </div>
       </div>
       <div id="kanban-board" class="kanban-board"></div>
     </div>
   </section>
 
-  <!-- Spatial Overlay Page: Calendar View (N37) -->
+  <!-- Spatial Overlay Page: Calendar View (N37 · Real Month Grid + Date Buckets) -->
   <section id="page-calendar" class="page-overlay" aria-label="日历视图">
     <div class="page-shell">
       <div class="page-head">
         <div>
           <h1 class="page-h1" data-i18n="hCalendar">日历视图</h1>
-          <p id="calendar-sub" class="page-sub">按年份与日期组织同层记录，与地图/表格共享同一数据源</p>
+          <p id="calendar-sub" class="page-sub">按月历网格与日期归档组织同层记录，与地图/表格共享同一数据源</p>
         </div>
-        <button id="btn-calendar-new" class="btn-primary" type="button" data-i18n="btnNewRecord">+ 新建记录</button>
+        <div class="cal-head-tools">
+          <div class="cal-nav-pill">
+            <button id="btn-cal-prev" class="mini-action-btn" type="button" aria-label="上一月">‹</button>
+            <span id="cal-month-label" class="cal-month-label">2026 年 12 月</span>
+            <button id="btn-cal-next" class="mini-action-btn" type="button" aria-label="下一月">›</button>
+            <button id="btn-cal-today" class="mini-action-btn" type="button" data-i18n="calToday">本月</button>
+          </div>
+          <div id="cal-mode-tabs" class="seg-pill cal-mode-tabs" role="tablist">
+            <button class="seg-btn active" data-cal-mode="split" type="button" data-i18n="calModeSplit">月历+归档</button>
+            <button class="seg-btn" data-cal-mode="month" type="button" data-i18n="calModeMonth">仅月历</button>
+            <button class="seg-btn" data-cal-mode="buckets" type="button" data-i18n="calModeBuckets">按期归档</button>
+          </div>
+          <button id="btn-calendar-new" class="btn-primary" type="button" data-i18n="btnNewRecord">+ 新建记录</button>
+        </div>
       </div>
-      <div id="calendar-grid" class="calendar-grid"></div>
+      <div id="calendar-workspace" class="calendar-workspace mode-split">
+        <div id="calendar-month-panel" class="calendar-month-panel"></div>
+        <div id="calendar-grid" class="calendar-grid"></div>
+      </div>
     </div>
   </section>
 
@@ -485,6 +709,9 @@
           </select>
           <button id="btn-table-undo" class="btn-ghost" type="button" title="撤销本层编辑 (Ctrl+Z)" data-i18n="btnUndo">撤销</button>
           <button id="btn-add-field" class="btn-ghost" type="button" data-i18n="btnAddField">＋ 字段</button>
+          <button id="btn-table-layer-settings" class="btn-ghost" type="button" data-i18n="btnLayerStyle">图层样式</button>
+          <button id="btn-table-import" class="btn-ghost" type="button" data-i18n="btnImport">导入</button>
+          <button id="btn-table-export" class="btn-ghost" type="button" data-i18n="btnExport">导出 ▾</button>
           <button id="btn-table-batch" class="btn-ghost" type="button" disabled data-i18n="btnBatchUpdate">批量更新</button>
           <button id="btn-table-new" class="btn-primary" type="button" data-i18n="btnNewRecord">＋ 记录</button>
         </div>
@@ -543,11 +770,28 @@
     <span id="readout-text">3D 地球 · 标准底图就绪</span>
   </div>
 
-  <!-- Batch Confirm Dialog -->
+  <!-- Batch Confirm Dialog (Generic Multi-Field Target, defaults to f_status = visited) -->
   <dialog id="batch-confirm" aria-labelledby="batch-title" aria-describedby="batch-description">
-    <h2 id="batch-title" class="modal-title" data-i18n="batchTitle">确认批量更新状态</h2>
+    <h2 id="batch-title" class="modal-title" data-i18n="batchTitle">确认批量更新</h2>
     <p id="batch-description"></p>
-    <div class="field-row-2">
+    <div id="batch-field-picker" class="batch-target-row">
+      <div class="field-group" style="flex:1;">
+        <label class="field-lbl" for="batch-target-field" data-i18n="batchFieldLbl">目标字段</label>
+        <select id="batch-target-field" class="field-select">
+          <option value="f_status">记录状态</option>
+        </select>
+      </div>
+      <div class="field-group" style="flex:1;">
+        <label class="field-lbl" for="batch-target-value" data-i18n="batchValueLbl">批量设为</label>
+        <select id="batch-target-value" class="field-select">
+          <option value="visited">已记录</option>
+          <option value="revisit">重点关注</option>
+          <option value="queued">待跟进</option>
+          <option value="draft">草稿</option>
+        </select>
+      </div>
+    </div>
+    <div class="field-row-2" style="margin-top:16px;">
       <button id="batch-cancel" type="button" class="btn-ghost" autofocus data-i18n="cancel">取消</button>
       <button id="batch-apply" type="button" class="btn-primary" data-i18n="batchConfirmBtn">确认更新</button>
     </div>
@@ -567,14 +811,37 @@
       <div class="field-group">
         <label class="field-lbl" for="field-kind-select" data-i18n="fieldKind">字段类型</label>
         <select id="field-kind-select" class="field-select" name="kind">
-          <option value="text">文本</option>
-          <option value="number">数字</option>
-          <option value="integer">整数</option>
-          <option value="relation" hidden disabled>关联对象</option>
-          <option value="boolean">是非</option>
-          <option value="date">日期</option>
-          <option value="url">网址</option>
-          <option value="select">单选</option>
+          <optgroup label="基础字段">
+            <option value="text">文本</option>
+            <option value="rich_text">富文本手记</option>
+            <option value="number">数字</option>
+            <option value="integer">整数</option>
+            <option value="currency">金额 / 费用</option>
+            <option value="percent">百分比</option>
+            <option value="rating">评分 (1-5)</option>
+            <option value="boolean">是非</option>
+            <option value="select">单选</option>
+            <option value="multi_select">多选标签</option>
+            <option value="tags">关键词标签</option>
+            <option value="date">日期</option>
+            <option value="date_range">日期区间</option>
+            <option value="url">网址</option>
+            <option value="email">邮箱</option>
+            <option value="phone">电话</option>
+          </optgroup>
+          <optgroup label="空间与地理">
+            <option value="address">详细地址</option>
+            <option value="city">城市</option>
+            <option value="country_region">国家 / 地区</option>
+            <option value="elevation">海拔 (m)</option>
+            <option value="heading_viewpoint">拍摄机位朝向</option>
+          </optgroup>
+          <optgroup label="关联与计算">
+            <option value="relation" hidden disabled>关联对象</option>
+            <option value="lookup">引用查询 (Lookup)</option>
+            <option value="rollup">汇总统计 (Rollup)</option>
+            <option value="formula">公式计算 (Formula)</option>
+          </optgroup>
         </select>
       </div>
       <div class="field-group">
@@ -724,16 +991,19 @@
         <div class="settings-sec-title" data-i18n="setLayoutTitle">桌面导航布局风格（支持三套方案实时切换）</div>
         <div class="layout-option-grid">
           <button class="layout-opt-card active" data-layout-opt="hybrid" type="button">
+            <div class="layout-wireframe wf-hybrid" aria-hidden="true"><span class="wf-rail"></span><span class="wf-float-side"></span><span class="wf-canvas"></span></div>
             <strong data-i18n="layoutHybridT">方案 C · 混合自适应（默认）</strong>
-            <span data-i18n="layoutHybridD">极简左轨 + 地图态全屏毛玻璃浮层 + 表格/看板态贴边工作台</span>
+            <span data-i18n="layoutHybridD">极简左轨 + 地图态浮空玻璃 + 表格/看板态贴边工作台</span>
           </button>
           <button class="layout-opt-card" data-layout-opt="docked" type="button">
+            <div class="layout-wireframe wf-docked" aria-hidden="true"><span class="wf-rail"></span><span class="wf-dock-side"></span><span class="wf-canvas"></span></div>
             <strong data-i18n="layoutDockedT">方案 A · 经典双栏生产力</strong>
-            <span data-i18n="layoutDockedD">最左侧全局图标轨 + 全视图常驻贴边图层树与顶部视图栏</span>
+            <span data-i18n="layoutDockedD">最左侧图标轨 + 全视图常驻贴边图层树与顶部工作栏</span>
           </button>
           <button class="layout-opt-card" data-layout-opt="floating" type="button">
+            <div class="layout-wireframe wf-floating" aria-hidden="true"><span class="wf-float-top"></span><span class="wf-canvas"></span><span class="wf-float-dock"></span></div>
             <strong data-i18n="layoutFloatingT">方案 B · 空间浮岛双轨</strong>
-            <span data-i18n="layoutFloatingD">顶部全局浮岛胶囊 + 底部纯单层视图 Dock，极致全屏地球</span>
+            <span data-i18n="layoutFloatingD">顶部浮岛空间切换 + 底部单层视图 Dock，极致全屏地球</span>
           </button>
         </div>
       </div>
@@ -776,6 +1046,159 @@
         <div id="settings-local-meta" style="font-size:12px;color:var(--ink-muted);line-height:1.55;">
           本地离线优先存储（开源 MIT 核心，无本地图层数量限制）
         </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+          <button id="btn-settings-open-import" class="mini-action-btn" type="button" data-i18n="btnOpenImport">打开本地批量导入 / 备份</button>
+          <button id="btn-settings-open-layer-style" class="mini-action-btn" type="button" data-i18n="ctxLayerSettings">当前图层设置与样式</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Layer Settings & Map Label Style Drawer -->
+  <div id="modal-layer-settings" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-ls-title">
+    <div class="modal-card settings-modal-card glass">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h2 id="modal-ls-title" class="modal-title" data-i18n="lsTitle">图层设置与地图标签样式</h2>
+        <button class="icon-circle-btn" data-close-modal="modal-layer-settings" type="button">×</button>
+      </div>
+
+      <div class="settings-row-grid">
+        <div class="field-group">
+          <label class="field-lbl" for="ls-name-input" data-i18n="layerNameLbl">图层名称</label>
+          <input id="ls-name-input" class="field-input" type="text" maxlength="80" />
+        </div>
+        <div class="field-group">
+          <span class="field-lbl" data-i18n="lsColorLbl">图层标识色</span>
+          <div id="ls-color-swatches" class="ls-color-swatches"></div>
+        </div>
+      </div>
+
+      <div class="settings-panel-box">
+        <div class="settings-sec-title" data-i18n="lsLabelStyleTitle">地图标注呈现样式（应用到本图层所有落点）</div>
+        <div class="ls-form-grid" id="ls-form-grid">
+          <button type="button" class="ls-form-pill active" data-ls-form="pin"><span class="ls-prev ls-prev-pin"><i></i><em></em></span><span>图鉴气泡</span></button>
+          <button type="button" class="ls-form-pill" data-ls-form="dot"><span class="ls-prev ls-prev-dot"><i></i></span><span>极简圆点</span></button>
+          <button type="button" class="ls-form-pill" data-ls-form="pill"><span class="ls-prev ls-prev-pill"><em></em></span><span>文字胶囊</span></button>
+          <button type="button" class="ls-form-pill" data-ls-form="badge"><span class="ls-prev ls-prev-badge"><i></i><em></em></span><span>紧凑徽章</span></button>
+          <button type="button" class="ls-form-pill" data-ls-form="card"><span class="ls-prev ls-prev-card"><i></i><em></em></span><span>信息小卡</span></button>
+          <button type="button" class="ls-form-pill" data-ls-form="minimal_text"><span class="ls-prev ls-prev-text"><em>Aa</em></span><span>纯地名</span></button>
+        </div>
+        <div class="settings-pref-row" style="margin-top:10px;">
+          <span data-i18n="lsSizeLbl">标注尺寸</span>
+          <div class="settings-btn-row" id="ls-size-row">
+            <button type="button" class="seg-btn" data-ls-size="sm">小</button>
+            <button type="button" class="seg-btn active" data-ls-size="md">中</button>
+            <button type="button" class="seg-btn" data-ls-size="lg">大</button>
+          </div>
+        </div>
+        <div class="settings-pref-row" style="margin-top:10px;">
+          <span data-i18n="lsSummaryLbl">副标题展示字段</span>
+          <select id="ls-summary-field" class="field-select" style="width:auto;min-width:160px;">
+            <option value="">默认（状态 · 年份）</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="settings-panel-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <div class="settings-sec-title" style="margin:0;" data-i18n="lsSchemaTitle">当前图层自定义字段</div>
+          <button id="btn-ls-add-field" class="mini-action-btn" type="button" data-i18n="btnAddField">＋ 字段</button>
+        </div>
+        <div id="ls-fields-list" class="ls-fields-list"></div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;gap:6px;">
+          <button id="btn-ls-export-csv" class="btn-ghost" type="button">导出 CSV</button>
+          <button id="btn-ls-export-geojson" class="btn-ghost" type="button">导出 GeoJSON</button>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-ghost" data-close-modal="modal-layer-settings" type="button" data-i18n="cancel">取消</button>
+          <button id="btn-ls-save" class="btn-primary" type="button" data-i18n="btnSaveChanges">保存更改</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Local Batch Import & Portable Backup Wizard (100% Offline, 0 Bytes Uploaded) -->
+  <div id="modal-import" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-import-title">
+    <div class="modal-card import-modal-card glass">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <h2 id="modal-import-title" class="modal-title" data-i18n="impTitle">本地批量导入与离线备份</h2>
+          <p style="margin:3px 0 0;font-size:11.5px;color:var(--ink-muted);" data-i18n="impTrust">所有解析均在本机完成，0 字节上传云端，直接写入当前图层或本地备份文件。</p>
+        </div>
+        <button class="icon-circle-btn" data-close-modal="modal-import" type="button">×</button>
+      </div>
+
+      <div id="import-tabs" class="place-full-tabs" role="tablist">
+        <button class="place-tab-btn active" data-imp-tab="photos" type="button" data-i18n="impTabPhotos">照片 EXIF 批量落点</button>
+        <button class="place-tab-btn" data-imp-tab="file" type="button" data-i18n="impTabFile">CSV / GeoJSON 导入</button>
+        <button class="place-tab-btn" data-imp-tab="backup" type="button" data-i18n="impTabBackup">导出与离线备份</button>
+      </div>
+
+      <!-- Import Tab 1: Local Photo EXIF GPS -->
+      <div id="imp-pane-photos" class="place-tab-pane active">
+        <div class="import-drop-zone">
+          <div style="font-size:13px;font-weight:650;" data-i18n="impPhotoPrompt">选择多张实拍照片或本地相册文件夹</div>
+          <div style="font-size:11.5px;color:var(--ink-muted);margin-top:4px;" data-i18n="impPhotoHint">自动提取 JPEG EXIF 中的经纬度、拍摄日期与机型；无 GPS 照片将归入「待定位」列表。</div>
+          <div style="display:flex;gap:8px;justify-content:center;margin-top:12px;flex-wrap:wrap;">
+            <button id="btn-imp-pick-photos" class="btn-primary" type="button" data-i18n="impBtnPhotos">选择多张照片</button>
+            <button id="btn-imp-pick-folder" class="btn-ghost" type="button" data-i18n="impBtnFolder">选择照片文件夹</button>
+          </div>
+          <input id="import-photo-input" type="file" accept="image/jpeg,image/jpg,image/png,image/*" multiple style="display:none;" />
+          <input id="import-folder-input" type="file" accept="image/*" webkitdirectory multiple style="display:none;" />
+        </div>
+        <div id="imp-photo-summary" class="imp-summary-bar" hidden></div>
+        <div id="imp-photo-preview" class="imp-preview-list"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-secondary);">
+            <input id="imp-attach-cover" type="checkbox" checked />
+            <span data-i18n="impAttachCover">同时将照片缩略图存为地点封面</span>
+          </label>
+          <button id="btn-imp-photos-commit" class="btn-primary" type="button" disabled data-i18n="impCommitBtn">确认导入到当前图层</button>
+        </div>
+      </div>
+
+      <!-- Import Tab 2: CSV / GeoJSON -->
+      <div id="imp-pane-file" class="place-tab-pane">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+          <button id="btn-imp-pick-data" class="btn-primary" type="button" data-i18n="impPickFile">选择 .csv / .geojson / .json 文件</button>
+          <input id="import-data-file" type="file" accept=".csv,.geojson,.json,text/csv,application/json" style="display:none;" />
+          <span style="font-size:11.5px;color:var(--ink-muted);">或在下方直接粘贴 CSV / GeoJSON 文本</span>
+        </div>
+        <textarea id="import-data-paste" class="field-textarea mono" rows="4" placeholder='{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[139.7671,35.6812]},"properties":{"title":"东京站","year":2026}}]}'></textarea>
+        <div style="display:flex;justify-content:flex-end;margin-top:6px;">
+          <button id="btn-imp-parse-text" class="mini-action-btn" type="button" data-i18n="impParsePreview">解析并预览</button>
+        </div>
+        <div id="imp-file-summary" class="imp-summary-bar" hidden></div>
+        <div id="imp-file-preview" class="imp-preview-list"></div>
+        <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+          <button id="btn-imp-file-commit" class="btn-primary" type="button" disabled data-i18n="impCommitBtn">确认导入到当前图层</button>
+        </div>
+      </div>
+
+      <!-- Import Tab 3: Local Export & Backup -->
+      <div id="imp-pane-backup" class="place-tab-pane">
+        <div class="backup-grid">
+          <div class="settings-panel-box">
+            <div class="settings-sec-title">导出当前图层（标准开放格式）</div>
+            <p style="margin:0 0 10px;font-size:12px;color:var(--ink-muted);line-height:1.5;">CSV 可直接用 Excel / Numbers 打开；GeoJSON 兼容 QGIS、Mapbox 与全部开源 GIS 工具。</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="btn-bak-csv" class="btn-ghost" type="button">导出 CSV (.csv)</button>
+              <button id="btn-bak-geojson" class="btn-ghost" type="button">导出 GeoJSON (.geojson)</button>
+            </div>
+          </div>
+          <div class="settings-panel-box">
+            <div class="settings-sec-title">全库离线迁移与恢复 (.starmap.json)</div>
+            <p style="margin:0 0 10px;font-size:12px;color:var(--ink-muted);line-height:1.5;">一键打包所有本地图层、自定义字段、内容块文档与独立重复记录，随时迁移到另一台设备。</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="btn-bak-full-export" class="btn-primary" type="button">导出完整备份</button>
+              <button id="btn-bak-restore" class="btn-ghost" type="button">从备份文件导入</button>
+              <input id="import-backup-file" type="file" accept=".json,.starmap.json,application/json" style="display:none;" />
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -787,6 +1210,7 @@
   <script defer src="vendor/maplibre-gl.js"></script>
   <script src="starmap-workspace.js"></script>
   <script src="starmap-beta-edit.js"></script>
+  <script src="starmap-local-io.js"></script>
   <script src="starmap-ui.js"></script>
 </body>
 </html>
