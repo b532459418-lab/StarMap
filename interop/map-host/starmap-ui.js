@@ -17,6 +17,7 @@
   var STORAGE_PHOTOS_KEY = "starmap_2026_photos_v1";
   var STORAGE_FAVS_KEY = "starmap_2026_favs_v1";
   var STORAGE_BLOCK_TEMPLATES_KEY = "starmap_beta_block_templates_v1";
+  var STORAGE_CUSTOM_LAYER_TPLS_KEY = "starmap_custom_layer_templates_v1";
   var WEBGL_PIN_THRESHOLD = 40;
   var WEBGL_PINS_SOURCE_ID = "starmap-webgl-pins";
   var WEBGL_CLUSTERS_LAYER_ID = "starmap-webgl-clusters";
@@ -289,7 +290,10 @@
     placeFullEntryId: null,
     placeFullTab: "overview",
     placeFullReturnView: "map",
-    repSearch: ""
+    repSearch: "",
+    plazaSearch: "",
+    templateCenterTab: "layer",
+    sharePrecision: "city"
   };
 
   var map = null;
@@ -634,7 +638,20 @@
       impPhotoPrompt: "选择多张实拍照片或本地相册文件夹", impPhotoHint: "自动提取 JPEG EXIF 中的经纬度、拍摄日期与机型；无 GPS 照片将归入「待定位」列表。",
       impBtnPhotos: "选择多张照片", impBtnFolder: "选择照片文件夹", impAttachCover: "同时将照片缩略图存为地点封面",
       impCommitBtn: "确认导入到当前图层", impPickFile: "选择 .csv / .geojson / .json 文件", impParsePreview: "解析并预览",
-      onbC4T: "本地批量导入资料", onbC4D: "本机解析照片 EXIF GPS、CSV 或 GeoJSON，0 字节上传"
+      onbC4T: "本地批量导入资料", onbC4D: "本机解析照片 EXIF GPS、CSV 或 GeoJSON，0 字节上传",
+      navTemplateCenter: "4 级模板中心与新建图层", navCompare: "双层 / 双人空间对比",
+      ctxCompare: "双层空间对比", ctxShare: "脱敏分享与精度导出",
+      plazaSearchPh: "筛选地图包、城市或创作者…", btnPlazaCompare: "双层空间对比", btnOpenTemplates: "4 级模板中心",
+      tcTitle: "4 级模板中心", tcSub: "图层模板、地点信息页模板、内容块组合（0 图层占用）与地图标注样式一站复用。",
+      tcTabLayer: "图层模板", tcTabPlace: "地点页模板", tcTabBlocks: "内容块组合", tcTabLabel: "标注样式预设",
+      tcSaveCurrent: "将当前图层存为模板（剥离私有记录）",
+      pdCopyMode: "复刻方式", pdModeIndep: "独立自由图层（完整可编辑）", pdModeOverlay: "个人叠加记录层（仅保留我的私记）",
+      pdPinsHeading: "包含坐标与地点预览", pdCompareMine: "与我的当前图层空间对比", pdCloneCta: "复刻到我的世界图谱",
+      cmpTitle: "双层 / 双人空间足迹对比", cmpSub: "本机离线计算名称匹配与 250 米空间重合度，找出共同足迹与互补灵感点。",
+      cmpLeftLbl: "我的基准图层（左）", cmpRightLbl: "对比图层 / 广场地图包（右）",
+      shareTitle: "隐私脱敏分享与协作", sharePrecTitle: "对外坐标精度边界（严格收口，不泄露原始精坐标）",
+      shareStripNotes: "剥离我的私有手记", shareStripRep: "剥离独立重复记录", shareStripBlocks: "剥离内容块文档",
+      shareExpGeo: "导出脱敏 GeoJSON", shareExpPkg: "导出脱敏分享包 (.starmap.json)"
     },
     "en": {
       navWorkspace: "Map Workspace", navWorkspaceShort: "Workspace", navPlaza: "Discover Plaza", navPlazaShort: "Discover",
@@ -695,7 +712,20 @@
       impPhotoPrompt: "Choose multiple photos or a local photo folder", impPhotoHint: "Extracts JPEG EXIF GPS coordinates, capture date & camera locally; photos without GPS enter Unplaced.",
       impBtnPhotos: "Choose Photos", impBtnFolder: "Choose Photo Folder", impAttachCover: "Save photo thumbnails as place covers",
       impCommitBtn: "Import into Active Layer", impPickFile: "Choose .csv / .geojson / .json", impParsePreview: "Parse & Preview",
-      onbC4T: "Local Batch Import", onbC4D: "Parse photo EXIF GPS, CSV or GeoJSON offline with 0 bytes uploaded"
+      onbC4T: "Local Batch Import", onbC4D: "Parse photo EXIF GPS, CSV or GeoJSON offline with 0 bytes uploaded",
+      navTemplateCenter: "4-Tier Template Center", navCompare: "Dual-Layer Spatial Compare",
+      ctxCompare: "Compare With Another Layer", ctxShare: "Privacy-Clamped Share",
+      plazaSearchPh: "Filter packs, cities, or creators…", btnPlazaCompare: "Spatial Compare", btnOpenTemplates: "Template Center",
+      tcTitle: "4-Tier Template Center", tcSub: "Reuse Layer templates, Place Page blueprints, Block Groups (0 extra layers) & Label Style presets.",
+      tcTabLayer: "Layer Templates", tcTabPlace: "Place Page", tcTabBlocks: "Block Groups", tcTabLabel: "Label Styles",
+      tcSaveCurrent: "Save Active Layer as Template (Strips Private Data)",
+      pdCopyMode: "Clone Mode", pdModeIndep: "Independent Editable Layer", pdModeOverlay: "Personal Overlay Layer",
+      pdPinsHeading: "Included Places Preview", pdCompareMine: "Compare With My Active Layer", pdCloneCta: "Clone to World Graph",
+      cmpTitle: "Dual-Layer / Two-Person Spatial Compare", cmpSub: "Offline title & 250m proximity matching to surface shared footprints and unvisited picks.",
+      cmpLeftLbl: "Baseline Layer (Left)", cmpRightLbl: "Target Layer / Plaza Pack (Right)",
+      shareTitle: "Privacy-Clamped Share & Collaboration", sharePrecTitle: "Coordinate Precision Boundary (Zero Exact-Coord Leakage)",
+      shareStripNotes: "Strip my private notes", shareStripRep: "Strip repeatable logs", shareStripBlocks: "Strip content blocks",
+      shareExpGeo: "Export Sanitized GeoJSON", shareExpPkg: "Export Sanitized Package (.starmap.json)"
     }
   };
 
@@ -809,7 +839,9 @@
     rowsHtml += '<div class="cmd-section-lbl">' + escapeHtml(isEn ? "Quick Actions & Layout" : "快捷操作与桌面布局") + '</div>';
     rowsHtml +=
       '<button class="cmd-row" type="button" data-cmd-act="new_record"><span>' + escapeHtml(isEn ? "New Place Record" : "新建地点记录") + '</span><span class="cmd-badge">Ctrl+N</span></button>' +
-      '<button class="cmd-row" type="button" data-cmd-act="new_layer"><span>' + escapeHtml(isEn ? "New Layer from Template" : "从模板新建图层") + '</span><span class="cmd-badge">' + escapeHtml(isEn ? "Template" : "模板") + '</span></button>' +
+      '<button class="cmd-row" type="button" data-cmd-act="new_layer"><span>' + escapeHtml(isEn ? "Open 4-Tier Template Center" : "打开 4 级模板中心（图层/地点页/块/标注）") + '</span><span class="cmd-badge">' + escapeHtml(isEn ? "4-Tier" : "4 级模板") + '</span></button>' +
+      '<button class="cmd-row" type="button" data-cmd-act="compare_layers"><span>' + escapeHtml(isEn ? "Dual-Layer / Two-Person Spatial Compare" : "双层 / 双人空间足迹对比") + '</span><span class="cmd-badge">' + escapeHtml(isEn ? "Compare" : "对比") + '</span></button>' +
+      '<button class="cmd-row" type="button" data-cmd-act="share_local"><span>' + escapeHtml(isEn ? "Privacy-Clamped Share & Collaboration" : "隐私脱敏分享与协作") + '</span><span class="cmd-badge">' + escapeHtml(isEn ? "Privacy" : "脱敏") + '</span></button>' +
       '<button class="cmd-row" type="button" data-cmd-act="import_local"><span>' + escapeHtml(isEn ? "Local Batch Import (Photo EXIF / CSV / GeoJSON)" : "本地批量导入（照片 EXIF / CSV / GeoJSON）") + '</span><span class="cmd-badge">' + escapeHtml(isEn ? "Offline" : "离线") + '</span></button>' +
       '<button class="cmd-row" type="button" data-cmd-act="layer_settings"><span>' + escapeHtml(isEn ? "Layer Settings & Map Label Style" : "当前图层设置与地图标签样式") + '</span><span class="cmd-badge">' + escapeHtml(getActiveLayer().displayName || "") + '</span></button>' +
       '<button class="cmd-row" type="button" data-cmd-act="settings"><span>' + escapeHtml(isEn ? "Switch Desktop Layout (Option C / A / B) & Language" : "切换桌面布局（方案 C / A / B）与语言") + '</span><span class="cmd-badge">' + escapeHtml(appState.layoutMode) + '</span></button>' +
@@ -831,7 +863,9 @@
         var act = btn.getAttribute("data-cmd-act");
         document.getElementById("modal-cmd").classList.remove("open");
         if (act === "new_record") openCheckinModal();
-        else if (act === "new_layer") openNewLayerModal();
+        else if (act === "new_layer") openTemplateCenter("layer");
+        else if (act === "compare_layers") openCompareModal();
+        else if (act === "share_local") openShareModal();
         else if (act === "import_local") openImportModal("photos");
         else if (act === "layer_settings") openLayerSettingsModal();
         else if (act === "settings") openSettingsModal();
@@ -2841,7 +2875,10 @@
             '<span class="avatar-dot" style="background:' + heroPack.avatarBg + ';">' + escapeHtml(heroPack.avatar) + '</span>' +
             '<span>' + escapeHtml(heroPack.creator) + '</span>' +
           '</div>' +
-          '<button type="button" class="btn-primary" data-clone-pack="' + escapeHtml(heroPack.id) + '">一键复刻到我的星图</button>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+            '<button type="button" class="btn-ghost" data-inspect-pack="' + escapeHtml(heroPack.id) + '">' + escapeHtml(appState.locale === "en" ? "Preview Pack" : "查看详情") + '</button>' +
+            '<button type="button" class="btn-primary" data-clone-pack="' + escapeHtml(heroPack.id) + '">' + escapeHtml(appState.locale === "en" ? "Clone Layer" : "一键复刻到我的星图") + '</button>' +
+          '</div>' +
         '</div>' +
       '</div>' +
       '<div class="plaza-hero-art">' + renderCoverSvg(heroPack.artKey) + '</div>';
@@ -2864,13 +2901,18 @@
       });
     });
 
+    var pq = String(appState.plazaSearch || "").trim().toLowerCase();
     var visiblePacks = activePlazaPacks.filter(function (p) {
-      return appState.plazaCategory === "全部精选" || p.category === appState.plazaCategory;
+      var catOk = appState.plazaCategory === "全部精选" || p.category === appState.plazaCategory;
+      if (!catOk) return false;
+      if (!pq) return true;
+      var hay = [p.title, p.subtitle, p.creator, p.category].concat((p.pins || []).map(function (x) { return x.title + " " + x.city; })).join(" ").toLowerCase();
+      return hay.includes(pq);
     });
 
     grid.innerHTML = visiblePacks.map(function (pack) {
       return (
-        '<article class="polaroid-card">' +
+        '<article class="polaroid-card" data-inspect-pack="' + escapeHtml(pack.id) + '">' +
           '<div class="polaroid-media">' +
             renderCoverSvg(pack.artKey) +
             '<div class="polaroid-float-top">' +
@@ -2886,17 +2928,26 @@
                 '<span class="avatar-dot" style="background:' + pack.avatarBg + ';">' + escapeHtml(pack.avatar) + '</span>' +
                 '<span>' + escapeHtml(pack.creator) + '</span>' +
               '</div>' +
-              '<button type="button" class="mini-action-btn" data-clone-pack="' + escapeHtml(pack.id) + '">复刻图层</button>' +
+              '<div style="display:flex;gap:5px;">' +
+                '<button type="button" class="mini-action-btn" data-inspect-pack="' + escapeHtml(pack.id) + '">' + escapeHtml(appState.locale === "en" ? "Details" : "详情") + '</button>' +
+                '<button type="button" class="mini-action-btn" data-clone-pack="' + escapeHtml(pack.id) + '">' + escapeHtml(appState.locale === "en" ? "Clone" : "复刻") + '</button>' +
+              '</div>' +
             '</div>' +
           '</div>' +
         '</article>'
       );
-    }).join("");
+    }).join("") || '<div style="padding:28px;color:var(--ink-muted);font-size:13px;">没有匹配的主题地图包</div>';
 
     document.querySelectorAll("[data-clone-pack]").forEach(function (btn) {
       btn.addEventListener("click", function (ev) {
         ev.stopPropagation();
         clonePlazaPack(btn.getAttribute("data-clone-pack"));
+      });
+    });
+    document.querySelectorAll("[data-inspect-pack]").forEach(function (node) {
+      node.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        openPlazaDetailModal(node.getAttribute("data-inspect-pack"));
       });
     });
   }
@@ -3874,15 +3925,15 @@
     else setView(created[0].views.find(v=>v.default).id);
   }
 
-  function clonePlazaPack(packId) {
+  function clonePlazaPack(packId, opts) {
     var pack = null;
     for (var i = 0; i < activePlazaPacks.length; i++) {
       if (activePlazaPacks[i].id === packId) { pack = activePlazaPacks[i]; break; }
     }
     if (!pack) return;
-
+    var mode = (opts && opts.mode) || "independent";
     var templateKey = pack.templateKey || "blank";
-    var layerId = "custom:" + templateKey + "_" + Math.random().toString(16).slice(2, 10);
+    var layerId = (mode === "overlay" ? "overlay:" : "custom:") + templateKey + "_" + Math.random().toString(16).slice(2, 10);
     var color = LAYER_COLORS[appState.layers.length % LAYER_COLORS.length];
     var clonedRecords = (pack.pins || []).map(function (p) {
       var id = generateUuidV4();
@@ -3892,23 +3943,29 @@
         title: p.title,
         material: p.material,
         year: p.year,
-        status: p.status,
+        status: mode === "overlay" ? "queued" : p.status,
         lat: p.lat,
         lon: p.lon,
         city: p.city,
         artKey: pack.artKey,
-        note: p.note
+        note: mode === "overlay" ? "" : p.note
       };
     });
 
-    appState.layers.push({ layerId: layerId, displayName: pack.title.slice(0, 14), color: color });
+    var layerDef = model.instantiate({
+      layerId: layerId,
+      displayName: (mode === "overlay" ? "叠加 · " : "") + pack.title.slice(0, 14),
+      color: color,
+      kind: mode === "overlay" ? "personal_overlay" : "creation"
+    }, ["blank", "architecture", "cinema", "travel", "birding"].includes(templateKey) ? templateKey : "blank");
+    appState.layers.push(layerDef);
     appState.recordsByLayer[layerId] = clonedRecords;
     resetScope(true);
     appState.activeLayerId = layerId;
     appState.selectedEntryId = clonedRecords[0] ? clonedRecords[0].entryId : null;
     appState.detailOpen = Boolean(clonedRecords[0]);
 
-    persist([getActiveLayer()],clonedRecords,"已保存独立图层");
+    persist([getActiveLayer()], clonedRecords, mode === "overlay" ? "已创建个人叠加记录层" : "已保存独立图层");
 
     setView("map");
     renderAll();
@@ -5604,6 +5661,543 @@
   }
 
   /* ========================================================================
+     Phase 3 Core Controllers:
+     1) 4-Tier Template Center (N36: Layer / Place Panel / Block Group / Label Style)
+     2) Discovery Plaza Pack Detail Inspector
+     3) Offline Dual-Layer / Two-Person Spatial Compare
+     4) Privacy-Clamped Local Share & Export Studio
+     ======================================================================== */
+  var customLayerTemplates = loadJsonStorage(STORAGE_CUSTOM_LAYER_TPLS_KEY, []);
+  if (!Array.isArray(customLayerTemplates)) customLayerTemplates = [];
+
+  var PLACE_PANEL_BLUEPRINTS = [
+    {
+      id: "pp-arch-field",
+      name: "建筑田野深度档案",
+      desc: "包含空间光影小标题、最佳拍摄时段提示卡、现场引用与复访清单",
+      tags: ["建筑", "摄影", "4 内容块"],
+      blocks: [
+        { type: "heading", text: "空间结构与自然光影" },
+        { type: "callout", text: "最佳观察时段与机位提示：记录太阳高度角、材料质感与避峰时段。" },
+        { type: "quote", text: "摘录建筑师访谈或现场第一印象…" },
+        { type: "checklist", checked: false, text: "核实预约方式与允许拍摄区域" }
+      ]
+    },
+    {
+      id: "pp-birding-log",
+      name: "生态湿地观鸟日志",
+      desc: "生境潮汐提示、观测要点与器材焦段核对清单",
+      tags: ["观鸟", "自然", "3 内容块"],
+      blocks: [
+        { type: "heading", text: "生境特征与潮汐窗口" },
+        { type: "callout", text: "隐蔽机位提示：保持静默距离，避免惊扰涉禽群落。" },
+        { type: "checklist", checked: false, text: "记录风向、光线方向与主要活动水层" }
+      ]
+    },
+    {
+      id: "pp-city-guide",
+      name: "城市空间速记卡",
+      desc: "简洁轻量的空间氛围手记与二刷待办清单",
+      tags: ["咖啡", "书店", "2 内容块"],
+      blocks: [
+        { type: "heading", text: "空间氛围与推荐座位" },
+        { type: "checklist", checked: false, text: "记录招牌风味 / 推荐时段 / 周边顺路路线" }
+      ]
+    }
+  ];
+
+  var BUILTIN_BLOCK_KITS = [
+    {
+      templateId: "kit-light-camera",
+      name: "光影与机位观察组",
+      desc: "适合建筑与影视取景地：机位朝向提示卡 + 器材焦段清单（0 图层占用）",
+      blocks: [
+        { type: "callout", text: "推荐机位与光线：上午逆光 / 蓝调时刻侧光" },
+        { type: "checklist", checked: false, text: "核对镜头焦段（24mm / 35mm / 70-200mm）" }
+      ]
+    },
+    {
+      templateId: "kit-revisit-check",
+      name: "复访行前检查清单",
+      desc: "插入即生成独立未勾选清单，反复复访不串状态（0 图层占用）",
+      blocks: [
+        { type: "heading", text: "行前复核" },
+        { type: "checklist", checked: false, text: "确认开放时间与预约凭证" },
+        { type: "checklist", checked: false, text: "查看天气与光线窗口" }
+      ]
+    },
+    {
+      templateId: "kit-field-citation",
+      name: "田野文献与人物引用卡",
+      desc: "引用块 + 分隔线 + 延伸研究笔记段落（0 图层占用）",
+      blocks: [
+        { type: "quote", text: "在此摘录相关文献、设计自述或当地口述史…" },
+        { type: "divider", text: "" },
+        { type: "paragraph", text: "补充关联地点与延伸线索…" }
+      ]
+    }
+  ];
+
+  var LABEL_STYLE_PRESETS = [
+    { id: "lsp-night-dot", name: "夜航微光圆点", desc: "极简高密度圆点，适合上百个跨洲坐标全局俯瞰", form: "dot", size: "md", color: "#7dd3fc", prevCls: "ls-prev-dot" },
+    { id: "lsp-editorial-pill", name: "编辑部图鉴胶囊", desc: "清爽无头像文字胶囊，文字辨识度最高", form: "pill", size: "md", color: "#38bdf8", prevCls: "ls-prev-pill" },
+    { id: "lsp-photo-pin", name: "实拍图鉴气泡", desc: "带封面缩略图与年份副标题的经典空间气泡", form: "pin", size: "md", color: "#34d399", prevCls: "ls-prev-pin" },
+    { id: "lsp-arch-card", name: "建筑档案小卡", desc: "微方角信息卡片，适合精选少点位深度展示", form: "card", size: "lg", color: "#f59e0b", prevCls: "ls-prev-card" },
+    { id: "lsp-minimal-text", name: "星图纯地名", desc: "零边框轻盈地名标注，最大程度保留底图画面", form: "minimal_text", size: "sm", color: "#e2e8f0", prevCls: "ls-prev-text" }
+  ];
+
+  function openTemplateCenter(tab) {
+    appState.templateCenterTab = ["layer", "place_panel", "content_block", "label_style"].includes(tab) ? tab : "layer";
+    renderTemplateCenter();
+    el("modal-template-center").classList.add("open");
+  }
+
+  function saveCurrentLayerAsTemplate() {
+    var l = getActiveLayer();
+    if (!l || !l.layerId) return null;
+    var tpl = {
+      id: "ctpl-" + generateUuidV4().slice(0, 8),
+      title: (l.displayName || "自定义图层") + " 模板",
+      desc: "由当前图层结构提取（已剥离全部私有记录与照片）",
+      baseTemplateKey: l.templateKey || "blank",
+      fields: cloneDeep(l.fields || []),
+      labelStyle: l.labelStyle ? cloneDeep(l.labelStyle) : null
+    };
+    customLayerTemplates.unshift(tpl);
+    saveJsonStorage(STORAGE_CUSTOM_LAYER_TPLS_KEY, customLayerTemplates);
+    showToast(appState.locale === "en" ? ("Saved layer template \"" + tpl.title + "\" (0 private entries)") : ("已将当前图层存为模板「" + tpl.title + "」（已剥离私有记录）"));
+    renderTemplateCenter();
+    return tpl;
+  }
+
+  function renderTemplateCenter() {
+    var tab = appState.templateCenterTab || "layer";
+    var grid = el("tc-grid");
+    var toolbar = el("tc-toolbar");
+    if (!grid) return;
+    var isEn = appState.locale === "en";
+    document.querySelectorAll("#tc-tabs [data-tc-tab]").forEach(function (b) {
+      b.classList.toggle("active", b.getAttribute("data-tc-tab") === tab);
+    });
+    if (toolbar) toolbar.style.display = tab === "layer" ? "flex" : "none";
+
+    if (tab === "layer") {
+      var builtIns = LAYER_TEMPLATES.map(function (t, idx) {
+        var preview = model.instantiateLayers({ layerId: "p", displayName: "p" }, t.key);
+        return {
+          kind: "builtin",
+          key: t.key,
+          title: t.title,
+          desc: t.desc,
+          color: LAYER_COLORS[idx % LAYER_COLORS.length],
+          tags: preview[0].fields.filter(function (f) { return !f.key.startsWith("f_") || f.key === "f_material" || f.key === "f_year"; }).slice(0, 4).map(fieldLabel)
+        };
+      });
+      var customs = customLayerTemplates.map(function (ct) {
+        return {
+          kind: "custom",
+          id: ct.id,
+          title: ct.title,
+          desc: ct.desc,
+          color: "#a78bfa",
+          tags: (ct.fields || []).filter(function (f) { return !String(f.key).startsWith("f_"); }).slice(0, 4).map(fieldLabel)
+        };
+      });
+      var all = customs.concat(builtIns);
+      grid.innerHTML = all.map(function (item) {
+        var attr = item.kind === "custom" ? ('data-tc-use-custom="' + escapeHtml(item.id) + '"') : ('data-tc-use-layer="' + escapeHtml(item.key) + '"');
+        return (
+          '<div class="tc-card">' +
+            '<div>' +
+              '<div class="tc-card-head"><span class="tc-card-title">' + escapeHtml(item.title) + '</span><span class="layer-dot" style="background:' + item.color + ';"></span></div>' +
+              '<div class="tc-card-desc">' + escapeHtml(item.desc) + '</div>' +
+            '</div>' +
+            '<div class="tc-meta-pills">' + (item.tags.length ? item.tags.map(function (tg) { return '<span class="tc-pill">' + escapeHtml(tg) + '</span>'; }).join("") : '<span class="tc-pill">自由自定义</span>') + '</div>' +
+            '<div class="tc-card-foot">' +
+              '<span style="font-size:11px;color:var(--ink-muted);">' + escapeHtml(item.kind === "custom" ? "我的模板" : "官方内置") + '</span>' +
+              '<button type="button" class="btn-primary" style="padding:5px 11px;font-size:11.5px;" ' + attr + '>' + escapeHtml(isEn ? "Use Template" : "创建图层") + '</button>' +
+            '</div>' +
+          '</div>'
+        );
+      }).join("");
+
+      grid.querySelectorAll("[data-tc-use-layer]").forEach(function (btn) {
+        btn.onclick = function () {
+          var key = btn.getAttribute("data-tc-use-layer");
+          var tplMeta = LAYER_TEMPLATES.find(function (x) { return x.key === key; });
+          var customName = (el("tc-new-layer-name")?.value || "").trim() || (tplMeta ? tplMeta.title : "新图层");
+          var layerId = "custom:" + generateUuidV4();
+          var color = LAYER_COLORS[appState.layers.length % LAYER_COLORS.length];
+          var created = model.instantiateLayers({ layerId: layerId, displayName: customName, color: color }, key);
+          appState.layers.push.apply(appState.layers, created);
+          resetScope(true);
+          created.forEach(function (item) { appState.recordsByLayer[item.layerId] = []; });
+          appState.activeLayerId = layerId;
+          appState.selectedEntryId = null;
+          appState.detailOpen = false;
+          if (el("tc-new-layer-name")) el("tc-new-layer-name").value = "";
+          el("modal-template-center").classList.remove("open");
+          persist(created, [], created.length > 1 ? "已从模板创建观测层与物种层" : "已从模板创建图层「" + customName + "」");
+          setView("map");
+        };
+      });
+      grid.querySelectorAll("[data-tc-use-custom]").forEach(function (btn) {
+        btn.onclick = function () {
+          var cid = btn.getAttribute("data-tc-use-custom");
+          var ct = customLayerTemplates.find(function (x) { return x.id === cid; });
+          if (!ct) return;
+          var customName = (el("tc-new-layer-name")?.value || "").trim() || ct.title.replace(/\s*模板$/, "");
+          var layerId = "custom:" + generateUuidV4();
+          var def = model.layer({
+            layerId: layerId,
+            displayName: customName,
+            color: LAYER_COLORS[appState.layers.length % LAYER_COLORS.length],
+            templateKey: ct.baseTemplateKey || "blank",
+            fields: cloneDeep(ct.fields || []),
+            labelStyle: ct.labelStyle ? cloneDeep(ct.labelStyle) : undefined
+          });
+          appState.layers.push(def);
+          appState.recordsByLayer[layerId] = [];
+          resetScope(true);
+          appState.activeLayerId = layerId;
+          el("modal-template-center").classList.remove("open");
+          persist([def], [], "已从自定义模板创建图层「" + customName + "」");
+          setView("map");
+        };
+      });
+      return;
+    }
+
+    if (tab === "place_panel") {
+      grid.innerHTML = PLACE_PANEL_BLUEPRINTS.map(function (bp) {
+        return (
+          '<div class="tc-card">' +
+            '<div>' +
+              '<div class="tc-card-title">' + escapeHtml(bp.name) + '</div>' +
+              '<div class="tc-card-desc">' + escapeHtml(bp.desc) + '</div>' +
+            '</div>' +
+            '<div class="tc-meta-pills">' + bp.tags.map(function (tg) { return '<span class="tc-pill">' + escapeHtml(tg) + '</span>'; }).join("") + '</div>' +
+            '<div class="tc-card-foot">' +
+              '<span style="font-size:11px;color:var(--ink-muted);">0 额外图层</span>' +
+              '<button type="button" class="btn-primary" style="padding:5px 11px;font-size:11.5px;" data-tc-apply-pp="' + escapeHtml(bp.id) + '">' + escapeHtml(isEn ? "Apply to Active Place" : "应用到当前地点") + '</button>' +
+            '</div>' +
+          '</div>'
+        );
+      }).join("");
+      grid.querySelectorAll("[data-tc-apply-pp]").forEach(function (btn) {
+        btn.onclick = function () {
+          var bp = PLACE_PANEL_BLUEPRINTS.find(function (x) { return x.id === btn.getAttribute("data-tc-apply-pp"); });
+          var rec = getRecordById(appState.selectedEntryId || appState.placeFullEntryId) || getActiveRecords()[0];
+          if (!bp) return;
+          if (!rec) return showToast("当前图层暂无地点，请先新建一条地点记录");
+          mutateEntryBlocks(rec, function (arr) {
+            bp.blocks.forEach(function (b) {
+              arr.push({ id: "blk_" + generateUuidV4().slice(0, 8), type: b.type, text: b.text || "", checked: Boolean(b.checked), fieldKey: b.fieldKey || null });
+            });
+          }, "已套用地点页模板「" + bp.name + "」");
+          el("modal-template-center").classList.remove("open");
+          openPlaceFullPage(rec.entryId, "blocks");
+        };
+      });
+      return;
+    }
+
+    if (tab === "content_block") {
+      var userKits = savedBlockTemplates.map(function (t) {
+        return {
+          templateId: t.templateId,
+          name: t.name || "自定义组合块",
+          desc: "你保存的个人可复用组合块（0 图层消耗）",
+          isUser: true,
+          blocks: t.blocks || []
+        };
+      });
+      var kits = userKits.concat(BUILTIN_BLOCK_KITS);
+      grid.innerHTML = kits.map(function (kit) {
+        return (
+          '<div class="tc-card">' +
+            '<div>' +
+              '<div class="tc-card-title">' + escapeHtml(kit.name) + '</div>' +
+              '<div class="tc-card-desc">' + escapeHtml(kit.desc) + '</div>' +
+            '</div>' +
+            '<div class="tc-meta-pills"><span class="tc-pill">' + (kit.blocks || []).length + ' 个结构块</span><span class="tc-pill">0 额外图层</span></div>' +
+            '<div class="tc-card-foot">' +
+              '<span style="font-size:11px;color:var(--ink-muted);">' + (kit.isUser ? "我的组合块" : "内置组合块") + '</span>' +
+              '<button type="button" class="btn-primary" style="padding:5px 11px;font-size:11.5px;" data-tc-insert-kit="' + escapeHtml(kit.templateId) + '" data-tc-kit-user="' + (kit.isUser ? "1" : "0") + '">' + escapeHtml(isEn ? "Insert Kit" : "插入当前地点") + '</button>' +
+            '</div>' +
+          '</div>'
+        );
+      }).join("");
+      grid.querySelectorAll("[data-tc-insert-kit]").forEach(function (btn) {
+        btn.onclick = function () {
+          var tid = btn.getAttribute("data-tc-insert-kit");
+          if (btn.getAttribute("data-tc-kit-user") === "1") {
+            insertBlockGroupTemplate(tid);
+            el("modal-template-center").classList.remove("open");
+            return;
+          }
+          var kit = BUILTIN_BLOCK_KITS.find(function (k) { return k.templateId === tid; });
+          var rec = getRecordById(appState.selectedEntryId || appState.placeFullEntryId) || getActiveRecords()[0];
+          if (!kit) return;
+          if (!rec) return showToast("当前图层暂无地点，请先新建一条地点记录");
+          mutateEntryBlocks(rec, function (arr) {
+            kit.blocks.forEach(function (b) {
+              arr.push({ id: "blk_" + generateUuidV4().slice(0, 8), type: b.type, text: b.text || "", checked: false, fieldKey: null });
+            });
+          }, "已插入组合块「" + kit.name + "」（0 图层消耗）");
+          el("modal-template-center").classList.remove("open");
+          openPlaceFullPage(rec.entryId, "blocks");
+        };
+      });
+      return;
+    }
+
+    // Tab 4: Label Style Presets
+    grid.innerHTML = LABEL_STYLE_PRESETS.map(function (lsp) {
+      return (
+        '<div class="tc-card">' +
+          '<div class="tc-card-head">' +
+            '<div><div class="tc-card-title">' + escapeHtml(lsp.name) + '</div><div class="tc-card-desc">' + escapeHtml(lsp.desc) + '</div></div>' +
+            '<span class="ls-prev ' + lsp.prevCls + '" style="flex-shrink:0;">' + (lsp.form === "minimal_text" ? '<em>Aa</em>' : (lsp.form === "pill" ? '<em></em>' : '<i style="background:' + lsp.color + ';"></i>' + (lsp.form === "dot" ? '' : '<em></em>'))) + '</span>' +
+          '</div>' +
+          '<div class="tc-card-foot">' +
+            '<span style="font-size:11px;color:var(--ink-muted);">样式：' + escapeHtml(lsp.form) + ' · ' + escapeHtml(lsp.size) + '</span>' +
+            '<button type="button" class="btn-primary" style="padding:5px 11px;font-size:11.5px;" data-tc-apply-ls="' + escapeHtml(lsp.id) + '">' + escapeHtml(isEn ? "Apply Style" : "应用到当前图层") + '</button>' +
+          '</div>' +
+        '</div>'
+      );
+    }).join("");
+    grid.querySelectorAll("[data-tc-apply-ls]").forEach(function (btn) {
+      btn.onclick = function () {
+        var lsp = LABEL_STYLE_PRESETS.find(function (x) { return x.id === btn.getAttribute("data-tc-apply-ls"); });
+        if (!lsp) return;
+        updateActiveLayerLabelStyle({ form: lsp.form, shape: lsp.form, size: lsp.size, color: lsp.color }, "owner");
+        el("modal-template-center").classList.remove("open");
+      };
+    });
+  }
+
+  /* Discovery Plaza Pack Detail Inspector (#modal-plaza-detail) */
+  var activeInspectedPackId = null;
+  function openPlazaDetailModal(packId) {
+    var pack = activePlazaPacks.find(function (p) { return p.id === packId; });
+    if (!pack) return false;
+    activeInspectedPackId = pack.id;
+    el("pd-cover").innerHTML = renderCoverSvg(pack.artKey);
+    el("pd-title").textContent = pack.title;
+    el("pd-creator").textContent = pack.creator + " · " + pack.saves;
+    el("pd-badges").innerHTML =
+      '<span class="polaroid-badge">' + escapeHtml(pack.category) + '</span>' +
+      '<span class="polaroid-badge">' + escapeHtml((pack.pins || []).length + " 处坐标") + '</span>' +
+      '<span class="polaroid-badge">' + escapeHtml(pack.templateKey || "blank") + '</span>';
+    el("pd-desc").textContent = pack.subtitle || "";
+    el("pd-pins-list").innerHTML = (pack.pins || []).map(function (p) {
+      var coord = (typeof p.lat === "number" && typeof p.lon === "number") ? (p.lat.toFixed(3) + ", " + p.lon.toFixed(3)) : "待定位";
+      return (
+        '<div class="pd-pin-row">' +
+          '<div style="min-width:0;"><strong>' + escapeHtml(p.title) + '</strong>' +
+            '<div style="font-size:11px;color:var(--ink-muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:410px;">' + escapeHtml(p.note || p.city || "") + '</div></div>' +
+          '<span class="mono" style="font-size:11px;color:var(--accent-sky);flex-shrink:0;">' + escapeHtml(coord) + '</span>' +
+        '</div>'
+      );
+    }).join("");
+    el("modal-plaza-detail").classList.add("open");
+    return true;
+  }
+
+  /* Offline Dual-Layer / Two-Person Spatial Compare (#modal-compare) */
+  var lastCompareResult = null;
+  function resolveCompareSource(token) {
+    if (!token) return { id: "", name: "", records: [] };
+    if (token.indexOf("pack:") === 0) {
+      var pid = token.slice(5);
+      var pack = activePlazaPacks.find(function (p) { return p.id === pid; });
+      return pack ? { id: token, name: pack.title, records: pack.pins || [] } : { id: token, name: pid, records: [] };
+    }
+    var layer = appState.layers.find(function (l) { return l.layerId === token; });
+    return layer ? { id: token, name: layer.displayName, records: recordsFor(layer.layerId) } : { id: token, name: token, records: [] };
+  }
+
+  function openCompareModal(leftToken, rightToken) {
+    var selA = el("cmp-source-a");
+    var selB = el("cmp-source-b");
+    if (!selA || !selB) return false;
+    var layerOpts = appState.layers.map(function (l) {
+      return '<option value="' + escapeHtml(l.layerId) + '">图层 · ' + escapeHtml(l.displayName) + ' (' + recordsFor(l.layerId).length + ')</option>';
+    }).join("");
+    var packOpts = activePlazaPacks.map(function (p) {
+      return '<option value="pack:' + escapeHtml(p.id) + '">广场包 · ' + escapeHtml(p.title) + ' (' + (p.pins || []).length + ')</option>';
+    }).join("");
+
+    selA.innerHTML = layerOpts;
+    selB.innerHTML = '<optgroup label="我的本地图层">' + layerOpts + '</optgroup><optgroup label="发现广场主题包">' + packOpts + '</optgroup>';
+    selA.value = leftToken || appState.activeLayerId || (appState.layers[0] && appState.layers[0].layerId) || "";
+    if (rightToken) {
+      selB.value = rightToken;
+    } else {
+      var altLayer = appState.layers.find(function (l) { return l.layerId !== selA.value; });
+      selB.value = altLayer ? altLayer.layerId : (activePlazaPacks[0] ? ("pack:" + activePlazaPacks[0].id) : selA.value);
+    }
+    renderCompareModal();
+    el("modal-compare").classList.add("open");
+    window.dispatchEvent(new CustomEvent("starmap:compare-modal-open", { detail: { slot: el("compare-cloud-slot") } }));
+    return true;
+  }
+
+  function renderCompareModal() {
+    if (!localIO) return;
+    var srcA = resolveCompareSource(el("cmp-source-a")?.value);
+    var srcB = resolveCompareSource(el("cmp-source-b")?.value);
+    var res = localIO.comparePlaceCollections(srcA.records, srcB.records, { thresholdMeters: 250 });
+    lastCompareResult = { srcA: srcA, srcB: srcB, res: res };
+    var pct = Math.round((res.overlapRatio || 0) * 100);
+    var statsEl = el("cmp-stats-bar");
+    if (statsEl) {
+      statsEl.innerHTML =
+        '<div class="cmp-stats-row">' +
+          '<span><strong>共同足迹 ' + res.shared.length + ' 处</strong> · 空间重合率 ' + pct + '%</span>' +
+          '<span style="color:var(--ink-muted);">左侧独有 ' + res.onlyA.length + ' · 右侧独有 ' + res.onlyB.length + '</span>' +
+        '</div>' +
+        '<div class="cmp-bar-track"><div class="cmp-bar-fill" style="width:' + Math.max(4, pct) + '%;"></div></div>';
+    }
+    var colsEl = el("cmp-columns");
+    if (colsEl) {
+      function renderList(items, emptyTxt) {
+        if (!items.length) return '<div style="font-size:11.5px;color:var(--ink-muted);padding:8px 0;">' + emptyTxt + '</div>';
+        return items.map(function (it) {
+          var title = it.left ? it.left.title : it.title;
+          var sub = it.left
+            ? (it.reason === "proximity" ? ("距离 " + it.distanceMeters + "m 命中") : "同名匹配")
+            : (it.city || (typeof it.lat === "number" ? (it.lat.toFixed(2) + ", " + it.lon.toFixed(2)) : "待定位"));
+          return '<div class="cmp-item"><strong>' + escapeHtml(title) + '</strong><div style="font-size:11px;color:var(--ink-muted);margin-top:2px;">' + escapeHtml(sub) + '</div></div>';
+        }).join("");
+      }
+      colsEl.innerHTML =
+        '<div class="cmp-col"><div class="cmp-col-head"><span style="color:var(--emerald);">● 共同足迹</span><span>' + res.shared.length + '</span></div>' + renderList(res.shared, "暂无重合地点") + '</div>' +
+        '<div class="cmp-col"><div class="cmp-col-head"><span style="color:var(--accent-sky);">● 仅左侧独有</span><span>' + res.onlyA.length + '</span></div>' + renderList(res.onlyA, "左侧已全部重合") + '</div>' +
+        '<div class="cmp-col"><div class="cmp-col-head"><span style="color:var(--amber);">● 仅右侧独有</span><span>' + res.onlyB.length + '</span></div>' + renderList(res.onlyB, "右侧已全部重合") + '</div>';
+    }
+    var mergeBtn = el("btn-cmp-merge-missing");
+    if (mergeBtn) {
+      mergeBtn.disabled = res.onlyB.length === 0 || !srcA.id || srcA.id.indexOf("pack:") === 0;
+      mergeBtn.textContent = "将右侧独有 " + res.onlyB.length + " 处地点加入左侧「待跟进」";
+    }
+  }
+
+  function mergeMissingFromCompare() {
+    if (!lastCompareResult || !lastCompareResult.res.onlyB.length) return 0;
+    var targetLayerId = lastCompareResult.srcA.id;
+    if (!targetLayerId || targetLayerId.indexOf("pack:") === 0) return 0;
+    if (!appState.recordsByLayer[targetLayerId]) appState.recordsByLayer[targetLayerId] = [];
+    var created = lastCompareResult.res.onlyB.map(function (p) {
+      var rec = {
+        entryId: generateUuidV4(),
+        layerId: targetLayerId,
+        title: p.title || "对比导入地点",
+        material: p.material || "",
+        year: p.year ?? null,
+        status: "queued",
+        lat: typeof p.lat === "number" ? p.lat : null,
+        lon: typeof p.lon === "number" ? p.lon : null,
+        city: p.city || "",
+        note: p.note || "",
+        values: { f_title: p.title || "对比导入地点", f_status: "queued" }
+      };
+      appState.recordsByLayer[targetLayerId].unshift(rec);
+      return rec;
+    });
+    persist([], created, "已合并 " + created.length + " 处新地点到「" + lastCompareResult.srcA.name + "」待跟进");
+    renderCompareModal();
+    renderAll();
+    return created.length;
+  }
+
+  /* Privacy-Clamped Local Share Studio (#modal-share-local) */
+  function openShareModal(layerId) {
+    if (layerId && layerId !== appState.activeLayerId) selectLayer(layerId);
+    renderShareModal();
+    el("modal-share-local").classList.add("open");
+    window.dispatchEvent(new CustomEvent("starmap:share-modal-open", {
+      detail: { layer: getActiveLayer(), slot: el("share-cloud-slot") }
+    }));
+    return true;
+  }
+
+  function getShareSanitizeOptions() {
+    return {
+      precision: appState.sharePrecision || "city",
+      stripNotes: Boolean(el("share-strip-notes")?.checked),
+      stripRepeatable: Boolean(el("share-strip-rep")?.checked),
+      stripBlocks: Boolean(el("share-strip-blocks")?.checked)
+    };
+  }
+
+  function renderShareModal() {
+    if (!localIO) return;
+    var isEn = appState.locale === "en";
+    var layer = getActiveLayer();
+    var records = getActiveRecords();
+    var opts = getShareSanitizeOptions();
+    var precMeta = {
+      exact: isEn ? ["Exact Coords", "Full lat / lon"] : ["精确坐标", "完整经纬度"],
+      city: isEn ? ["City (Recommended)", "Clamped ±0.05°"] : ["城市级 (推荐)", "收口至 ±0.05°"],
+      region: isEn ? ["Region", "Clamped ±0.5°"] : ["大区级", "收口至 ±0.5°"],
+      hidden: isEn ? ["Hidden", "List only"] : ["隐藏坐标", "仅分享名录"]
+    };
+    document.querySelectorAll("#share-precision-grid [data-share-prec]").forEach(function (b) {
+      var pKey = b.getAttribute("data-share-prec");
+      b.classList.toggle("active", pKey === opts.precision);
+      if (precMeta[pKey]) {
+        b.innerHTML = "<strong>" + escapeHtml(precMeta[pKey][0]) + "</strong><span>" + escapeHtml(precMeta[pKey][1]) + "</span>";
+      }
+    });
+    var pkg = localIO.buildSanitizedSharePackage(layer, records, opts);
+    var sampleOrig = records.find(isPlaced);
+    var sampleOut = sampleOrig ? pkg.entries.find(function (e) { return e.entryId === sampleOrig.entryId; }) : null;
+    var sampleLine = sampleOrig
+      ? (sampleOrig.title + (isEn ? ": " : "：") + sampleOrig.lat.toFixed(4) + ", " + sampleOrig.lon.toFixed(4) + "  →  " +
+        (sampleOut && sampleOut.values.f_point
+          ? (sampleOut.values.f_point.lat + ", " + sampleOut.values.f_point.lon + " (" + sampleOut.values.f_point.precision + ")")
+          : (isEn ? "Coordinates hidden (null)" : "已隐藏坐标 (null)")))
+      : (isEn ? "No placed coordinates yet; schema and list metadata will be exported." : "当前图层暂无已定位坐标，将导出结构与名录");
+    var sub = el("share-layer-sub");
+    if (sub) {
+      sub.textContent = isEn
+        ? ('Active layer "' + layer.displayName + '" (' + records.length + " records) · Strictly clamped before export")
+        : ("当前图层「" + layer.displayName + "」（" + records.length + " 条记录）· 严格按精度收口后导出");
+    }
+    var prev = el("share-preview-box");
+    if (prev) {
+      prev.innerHTML = isEn
+        ? ('<div><strong>Sanitization Preview</strong> · Precision: <code>' + escapeHtml(opts.precision) + '</code> · Stripped private items: <strong>' + pkg.privacy.strippedPrivateItems + '</strong></div>' +
+          '<div class="mono" style="font-size:11.5px;color:var(--accent-sky);margin-top:6px;">' + escapeHtml(sampleLine) + '</div>')
+        : ('<div><strong>脱敏校验预览</strong> · 精度边界：<code>' + escapeHtml(opts.precision) + '</code> · 已剥离私有项：<strong>' + pkg.privacy.strippedPrivateItems + '</strong> 处</div>' +
+          '<div class="mono" style="font-size:11.5px;color:var(--accent-sky);margin-top:6px;">' + escapeHtml(sampleLine) + '</div>');
+    }
+    return pkg;
+  }
+
+  function exportSanitizedShare(format) {
+    if (!localIO) return null;
+    var layer = getActiveLayer();
+    var records = getActiveRecords();
+    var opts = getShareSanitizeOptions();
+    var pkg = localIO.buildSanitizedSharePackage(layer, records, opts);
+    var safeName = String(layer.displayName || "starmap-share").replace(/[\\/:*?"<>|]/g, "_") + "-" + opts.precision;
+    if (format === "geojson") {
+      var clampedRecs = pkg.entries.map(function (e) { return model.display(e); });
+      var gj = localIO.exportLayerToGeoJson(layer, clampedRecs);
+      triggerDownloadFile(safeName + ".geojson", gj, "application/geo+json;charset=utf-8");
+      showToast("已导出脱敏 GeoJSON（精度：" + opts.precision + "）");
+      return gj;
+    }
+    var json = JSON.stringify(pkg, null, 2);
+    triggerDownloadFile(safeName + ".starmap.json", json, "application/json;charset=utf-8");
+    showToast("已导出脱敏分享包（精度：" + opts.precision + "）");
+    return json;
+  }
+
+  /* ========================================================================
      Event Binding & Initialization
      ======================================================================== */
   function bindEvents() {
@@ -5635,11 +6229,71 @@
     var railBtnCmd = document.getElementById("rail-btn-cmd");
     if (railBtnCmd) railBtnCmd.addEventListener("click", function () { openCommandPalette(""); });
     var railBtnNewLayer = document.getElementById("rail-btn-new-layer");
-    if (railBtnNewLayer) railBtnNewLayer.addEventListener("click", openNewLayerModal);
+    if (railBtnNewLayer) railBtnNewLayer.addEventListener("click", function () { openTemplateCenter("layer"); });
+    var railBtnCompare = document.getElementById("rail-btn-compare");
+    if (railBtnCompare) railBtnCompare.addEventListener("click", function () { openCompareModal(); });
     var railBtnImport = document.getElementById("rail-btn-import");
     if (railBtnImport) railBtnImport.addEventListener("click", function () { openImportModal("photos"); });
     var railBtnSettings = document.getElementById("rail-btn-settings");
     if (railBtnSettings) railBtnSettings.addEventListener("click", openSettingsModal);
+    var btnTopShare = el("btn-top-share");
+    if (btnTopShare) btnTopShare.addEventListener("click", function () { openShareModal(); });
+
+    // Phase 3: 4-Tier Template Center, Plaza Search/Detail, Spatial Compare & Privacy Share
+    var btnLayerOpenTc = el("btn-layer-open-tpl-center");
+    if (btnLayerOpenTc) btnLayerOpenTc.onclick = function () {
+      el("modal-layer").classList.remove("open");
+      openTemplateCenter("layer");
+    };
+    document.querySelectorAll("#tc-tabs [data-tc-tab]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        appState.templateCenterTab = btn.getAttribute("data-tc-tab");
+        renderTemplateCenter();
+      });
+    });
+    if (el("btn-tc-save-current-layer")) el("btn-tc-save-current-layer").onclick = saveCurrentLayerAsTemplate;
+
+    var plazaSearchEl = el("plaza-search-input");
+    if (plazaSearchEl) plazaSearchEl.addEventListener("input", function () {
+      appState.plazaSearch = plazaSearchEl.value || "";
+      renderPlaza();
+    });
+    if (el("btn-plaza-compare")) el("btn-plaza-compare").onclick = function () { openCompareModal(); };
+    if (el("btn-plaza-templates")) el("btn-plaza-templates").onclick = function () { openTemplateCenter("layer"); };
+    if (el("btn-pd-clone")) el("btn-pd-clone").onclick = function () {
+      var modeNode = document.querySelector('input[name="pd-copy-mode"]:checked');
+      var mode = modeNode ? modeNode.value : "independent";
+      el("modal-plaza-detail").classList.remove("open");
+      if (activeInspectedPackId) clonePlazaPack(activeInspectedPackId, { mode: mode });
+    };
+    if (el("btn-pd-compare")) el("btn-pd-compare").onclick = function () {
+      el("modal-plaza-detail").classList.remove("open");
+      if (activeInspectedPackId) openCompareModal(appState.activeLayerId, "pack:" + activeInspectedPackId);
+    };
+
+    if (el("cmp-source-a")) el("cmp-source-a").onchange = renderCompareModal;
+    if (el("cmp-source-b")) el("cmp-source-b").onchange = renderCompareModal;
+    if (el("btn-cmp-merge-missing")) el("btn-cmp-merge-missing").onclick = mergeMissingFromCompare;
+    if (el("ctx-compare-layer")) el("ctx-compare-layer").onclick = function () {
+      el("layer-ctx-menu").classList.remove("open");
+      openCompareModal(pendingLayerCtxId || appState.activeLayerId);
+    };
+    if (el("ctx-share-layer")) el("ctx-share-layer").onclick = function () {
+      el("layer-ctx-menu").classList.remove("open");
+      openShareModal(pendingLayerCtxId || appState.activeLayerId);
+    };
+
+    document.querySelectorAll("#share-precision-grid [data-share-prec]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        appState.sharePrecision = btn.getAttribute("data-share-prec");
+        renderShareModal();
+      });
+    });
+    ["share-strip-notes", "share-strip-rep", "share-strip-blocks"].forEach(function (cid) {
+      if (el(cid)) el(cid).onchange = renderShareModal;
+    });
+    if (el("btn-share-export-pkg")) el("btn-share-export-pkg").onclick = function () { exportSanitizedShare("json"); };
+    if (el("btn-share-export-geojson")) el("btn-share-export-geojson").onclick = function () { exportSanitizedShare("geojson"); };
 
     // Phase 2: Full Place Page, Kanban Group-By, Calendar Nav, Layer Settings, Local Import & Export
     var btnDetailFull = el("btn-detail-fullpage");
@@ -6354,7 +7008,20 @@
     setKanbanGroupBy: function (fk) { appState.kanbanGroupBy = fk || "f_status"; if (appState.view === "kanban") renderKanban(); },
     setCalendarMode: function (mode) { appState.calendarMode = mode || "split"; if (appState.view === "calendar") renderCalendar(); },
     handleImportDataText: handleImportDataText,
-    commitImportedFilePreview: function () { return commitImportedRecords(pendingFileImport, false); }
+    commitImportedFilePreview: function () { return commitImportedRecords(pendingFileImport, false); },
+    openTemplateCenter: openTemplateCenter,
+    saveCurrentLayerAsTemplate: saveCurrentLayerAsTemplate,
+    openPlazaDetailModal: openPlazaDetailModal,
+    openCompareModal: openCompareModal,
+    mergeMissingFromCompare: mergeMissingFromCompare,
+    openShareModal: openShareModal,
+    exportSanitizedShare: exportSanitizedShare,
+    getLayers: function () { return appState.layers.slice(); },
+    getActiveLayer: getActiveLayer,
+    getLayerRecords: function (layerId) {
+      return recordsFor(layerId || appState.activeLayerId).slice();
+    },
+    setActiveLayer: selectLayer
   };
 
   window.StarMapCanvas = {

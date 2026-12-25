@@ -535,3 +535,79 @@ test('Phase 2: Tier 3 Full Place Page (blocks + N35 repeatable records), Table s
   expect(persisted.labelForm).toBe('pill')
   expect(persisted.entryTitles).toContain('宁波历史博物馆')
 })
+
+test('Phase 3: 4-Tier Template Center, Plaza Pack Detail + Overlay Clone, Dual-Layer Spatial Compare merge & Privacy-Clamped Share work offline', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.StarMapApp
+    const ws = await app.getWorkspace()
+    const layerA = window.StarMapWorkspace.instantiate({ layerId: 'p3-a', displayName: '我的建筑' }, 'architecture')
+    await ws.save([layerA], [
+      { entryId: 'p3-e1', layerId: 'p3-a', values: { f_title: '直岛地中美术馆', f_status: 'visited', f_note: '绝密私记', f_point: { lat: 34.4519, lon: 133.9854 }, _repeatable: [{ recordId: 'r1', title: '二刷' }] } },
+    ])
+    app.applyWorkspace()
+    document.querySelector('#layer-pills [data-layer-id="p3-a"]').click()
+    app.selectEntry('p3-e1', false)
+  })
+
+  // 1. 4-Tier Template Center: Apply Place Panel Blueprint (0 extra layers) & Label Style Preset
+  const layersBefore = await page.evaluate(async () => (await window.StarMapApp.getWorkspace()).rows.layers.size)
+  await page.locator('#rail-btn-new-layer').click()
+  await expect(page.locator('#modal-template-center')).toHaveClass(/open/)
+  await page.locator('#tc-tabs [data-tc-tab="place_panel"]').click()
+  await page.locator('[data-tc-apply-pp="pp-arch-field"]').click()
+  await settled(page)
+  await expect(page.locator('#page-place-full')).toHaveClass(/active/)
+  await expect(page.locator('#place-blocks-list .doc-block-row')).toHaveCount(4)
+
+  // Apply Label Style Preset (Tier 4)
+  await page.evaluate(() => window.StarMapApp.openTemplateCenter('label_style'))
+  await page.locator('[data-tc-apply-ls="lsp-night-dot"]').click()
+  await settled(page)
+
+  // 2. Dual-Layer Spatial Compare: Compare my layer against East Asia Arch Plaza Pack & merge missing places
+  await page.evaluate(() => window.StarMapApp.openCompareModal('p3-a', 'pack:pack-east-asia-arch'))
+  await expect(page.locator('#cmp-stats-bar')).toContainText('共同足迹 1 处')
+  await page.locator('#btn-cmp-merge-missing').click()
+  await settled(page)
+  await expect(page.locator('#cmp-stats-bar')).toContainText('共同足迹 4 处')
+
+  // 3. Privacy-Clamped Local Share Preview & Package Verification
+  const shareCheck = await page.evaluate(() => {
+    window.StarMapApp.openShareModal('p3-a')
+    document.querySelector('#share-precision-grid [data-share-prec="city"]').click()
+    const raw = window.StarMapApp.exportSanitizedShare('json')
+    return JSON.parse(raw)
+  })
+  expect(shareCheck.privacy.precision).toBe('city')
+  expect(shareCheck.entries[0].values.f_note).toBeUndefined()
+  expect(shareCheck.entries[0].values._repeatable).toBeUndefined()
+
+  // 4. Discovery Plaza Pack Detail Inspector -> Clone as Personal Overlay Layer
+  await page.evaluate(() => {
+    document.getElementById('modal-share-local').classList.remove('open')
+    document.getElementById('modal-compare').classList.remove('open')
+    window.StarMapApp.setView('plaza')
+    window.StarMapApp.openPlazaDetailModal('pack-wetland-birds')
+  })
+  await page.locator('input[name="pd-copy-mode"][value="overlay"]').check()
+  await page.locator('#btn-pd-clone').click()
+  await settled(page)
+
+  const finalState = await page.evaluate(async () => {
+    const ws = await window.StarMapApp.getWorkspace()
+    const layerA = ws.rows.layers.get('p3-a')
+    const entriesA = [...ws.rows.entries.values()].filter(e => e.layerId === 'p3-a')
+    const hasOverlay = [...ws.rows.layers.values()].some(l => l.layerId.startsWith('overlay:'))
+    return {
+      layerCount: ws.rows.layers.size,
+      labelForm: layerA.labelStyle?.form,
+      entriesACount: entriesA.length,
+      hasOverlay,
+    }
+  })
+
+  expect(finalState.layerCount).toBe(layersBefore + 1)
+  expect(finalState.labelForm).toBe('dot')
+  expect(finalState.entriesACount).toBe(4)
+  expect(finalState.hasOverlay).toBe(true)
+})

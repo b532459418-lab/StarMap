@@ -501,12 +501,177 @@
     }, null, 2);
   }
 
+  /* ========================================================================
+     Phase 3: Offline Spatial Compare (Haversine + Title) & Privacy Sanitizer
+     ======================================================================== */
+  function haversineMeters(lat1, lon1, lat2, lon2) {
+    var R = 6371000;
+    var toRad = function (deg) { return (deg * Math.PI) / 180; };
+    var dLat = toRad(lat2 - lat1);
+    var dLon = toRad(lon2 - lon1);
+    var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function normPlaceTitle(str) {
+    return String(str || "").trim().toLowerCase().replace(/[\s·\-_,，。()（）]/g, "");
+  }
+
+  function comparePlaceCollections(listA, listB, opts) {
+    var thresholdMeters = (opts && Number(opts.thresholdMeters)) || 250;
+    var aArr = Array.isArray(listA) ? listA : [];
+    var bArr = Array.isArray(listB) ? listB : [];
+    var matchedB = new Set();
+    var shared = [];
+    var onlyA = [];
+
+    for (var i = 0; i < aArr.length; i++) {
+      var a = aArr[i];
+      var aTitle = normPlaceTitle(a.title);
+      var aHasPt = typeof a.lat === "number" && typeof a.lon === "number" && !isNaN(a.lat) && !isNaN(a.lon);
+      var hitIdx = -1;
+      var hitReason = "";
+      var hitDist = null;
+
+      for (var j = 0; j < bArr.length; j++) {
+        if (matchedB.has(j)) continue;
+        var b = bArr[j];
+        var bTitle = normPlaceTitle(b.title);
+        if (aTitle && bTitle && aTitle === bTitle) {
+          hitIdx = j;
+          hitReason = "title";
+          break;
+        }
+        var bHasPt = typeof b.lat === "number" && typeof b.lon === "number" && !isNaN(b.lat) && !isNaN(b.lon);
+        if (aHasPt && bHasPt) {
+          var dist = haversineMeters(a.lat, a.lon, b.lat, b.lon);
+          if (dist <= thresholdMeters) {
+            hitIdx = j;
+            hitReason = "proximity";
+            hitDist = Math.round(dist);
+            break;
+          }
+        }
+      }
+
+      if (hitIdx >= 0) {
+        matchedB.add(hitIdx);
+        shared.push({ left: a, right: bArr[hitIdx], reason: hitReason, distanceMeters: hitDist });
+      } else {
+        onlyA.push(a);
+      }
+    }
+
+    var onlyB = [];
+    for (var k = 0; k < bArr.length; k++) {
+      if (!matchedB.has(k)) onlyB.push(bArr[k]);
+    }
+    var unionCount = shared.length + onlyA.length + onlyB.length;
+    return {
+      shared: shared,
+      onlyA: onlyA,
+      onlyB: onlyB,
+      overlapRatio: unionCount ? Number((shared.length / unionCount).toFixed(3)) : 0
+    };
+  }
+
+  function clampCoordinateForPrecision(lat, lon, precision) {
+    if (typeof lat !== "number" || typeof lon !== "number" || isNaN(lat) || isNaN(lon)) {
+      return { lat: null, lon: null, precision: "unplaced" };
+    }
+    if (precision === "hidden") {
+      return { lat: null, lon: null, precision: "hidden" };
+    }
+    if (precision === "region") {
+      return {
+        lat: Number((Math.round(lat * 2) / 2).toFixed(1)),
+        lon: Number((Math.round(lon * 2) / 2).toFixed(1)),
+        precision: "region"
+      };
+    }
+    if (precision === "city") {
+      return {
+        lat: Number((Math.round(lat * 20) / 20).toFixed(2)),
+        lon: Number((Math.round(lon * 20) / 20).toFixed(2)),
+        precision: "city"
+      };
+    }
+    return { lat: lat, lon: lon, precision: "exact" };
+  }
+
+  function buildSanitizedSharePackage(layer, records, opts) {
+    var o = opts || {};
+    var precision = ["exact", "city", "region", "hidden"].includes(o.precision) ? o.precision : "city";
+    var stripNotes = o.stripNotes !== false;
+    var stripRepeatable = o.stripRepeatable !== false;
+    var stripBlocks = o.stripBlocks !== false;
+    var strippedCount = 0;
+
+    var cleanEntries = (records || []).map(function (rec) {
+      var clamped = clampCoordinateForPrecision(rec.lat, rec.lon, precision);
+      var vals = Object.assign({}, rec.values || {});
+      vals.f_title = rec.title || "";
+      vals.f_material = rec.material || "";
+      vals.f_year = rec.year ?? null;
+      vals.f_status = rec.status || "visited";
+      vals.f_city = rec.city || "";
+      vals.f_point = clamped.lat != null && clamped.lon != null
+        ? { lat: clamped.lat, lon: clamped.lon, precision: clamped.precision }
+        : null;
+
+      if (stripNotes) {
+        if (vals.f_note || rec.note) strippedCount++;
+        delete vals.f_note;
+      } else {
+        vals.f_note = rec.note || "";
+      }
+      if (stripRepeatable) {
+        if (Array.isArray(vals._repeatable) && vals._repeatable.length) strippedCount++;
+        delete vals._repeatable;
+      }
+      if (stripBlocks) {
+        if (Array.isArray(vals._blocks) && vals._blocks.length) strippedCount++;
+        delete vals._blocks;
+      }
+      if (precision !== "exact") {
+        delete vals.publicPlaceId;
+        delete vals.exif;
+      }
+      return {
+        entryId: rec.entryId,
+        layerId: layer.layerId,
+        values: vals
+      };
+    });
+
+    var cleanLayer = Object.assign({}, layer);
+    delete cleanLayer.selfHostedMapConfig;
+    return {
+      format: "starmap-share-snapshot-v1",
+      exportedAt: new Date().toISOString(),
+      privacy: {
+        precision: precision,
+        stripNotes: stripNotes,
+        stripRepeatable: stripRepeatable,
+        stripBlocks: stripBlocks,
+        strippedPrivateItems: strippedCount
+      },
+      layers: [cleanLayer],
+      entries: cleanEntries
+    };
+  }
+
   root.StarMapLocalIO = {
     parseExifFromJpeg: parseExifFromJpeg,
     parseCsvText: parseCsvText,
     parseGeoJsonText: parseGeoJsonText,
     exportLayerToCsv: exportLayerToCsv,
     exportLayerToGeoJson: exportLayerToGeoJson,
-    exportWorkspaceBackupJson: exportWorkspaceBackupJson
+    exportWorkspaceBackupJson: exportWorkspaceBackupJson,
+    haversineMeters: haversineMeters,
+    comparePlaceCollections: comparePlaceCollections,
+    clampCoordinateForPrecision: clampCoordinateForPrecision,
+    buildSanitizedSharePackage: buildSanitizedSharePackage
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);
