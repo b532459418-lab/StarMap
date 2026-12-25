@@ -26,8 +26,11 @@
       <button id="rail-btn-cmd" class="rail-nav-btn" data-tooltip="全局搜索 (Ctrl+K)" data-i18n-tip="navSearch" type="button" aria-label="全局搜索">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
       </button>
-      <button id="rail-btn-new-layer" class="rail-nav-btn" data-tooltip="新建图层与模板" data-i18n-tip="navNewLayer" type="button" aria-label="新建图层">
+      <button id="rail-btn-new-layer" class="rail-nav-btn" data-tooltip="4 级模板中心与新建图层" data-i18n-tip="navTemplateCenter" type="button" aria-label="模板中心">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect></svg>
+      </button>
+      <button id="rail-btn-compare" class="rail-nav-btn" data-tooltip="双层 / 双人空间对比" data-i18n-tip="navCompare" type="button" aria-label="空间对比">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="6"></circle><circle cx="15" cy="12" r="6"></circle></svg>
       </button>
       <button id="rail-btn-import" class="rail-nav-btn" data-tooltip="本地批量导入与备份" data-i18n-tip="navImport" type="button" aria-label="本地导入与备份">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
@@ -111,6 +114,9 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
         <span data-i18n="btnNewShort">新建</span>
       </button>
+      <button id="btn-top-share" class="theme-btn" type="button" title="隐私脱敏分享与协作" aria-label="分享图层">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
+      </button>
       <button id="btn-lang-toggle" class="lang-pill-btn" type="button" title="切换语言 / Switch Language">EN</button>
       <button id="btn-top-settings" class="theme-btn top-settings-btn" type="button" title="外观、布局与设置" aria-label="应用设置">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
@@ -143,6 +149,8 @@
     <button id="ctx-layer-settings" class="ctx-menu-item" type="button" data-i18n="ctxLayerSettings">图层设置与标签样式</button>
     <button id="ctx-rename-layer" class="ctx-menu-item" type="button" data-i18n="ctxRename">重命名图层</button>
     <button id="ctx-open-table" class="ctx-menu-item" type="button" data-i18n="ctxOpenTable">在表格中编辑字段</button>
+    <button id="ctx-compare-layer" class="ctx-menu-item" type="button" data-i18n="ctxCompare">双层空间对比</button>
+    <button id="ctx-share-layer" class="ctx-menu-item" type="button" data-i18n="ctxShare">脱敏分享与精度导出</button>
     <button id="ctx-export-layer" class="ctx-menu-item" type="button" data-i18n="ctxExport">导出图层数据 (CSV / GeoJSON)</button>
     <div class="ctx-menu-sep"></div>
     <button id="ctx-delete-layer" class="ctx-menu-item danger" type="button" data-i18n="ctxDelete">删除空图层</button>
@@ -677,13 +685,18 @@
     </div>
   </section>
 
-  <!-- Spatial Overlay Page: Discovery Plaza -->
+  <!-- Spatial Overlay Page: Discovery Plaza (2026 Editorial Spotlight + Search + Compare) -->
   <section id="page-plaza" class="page-overlay" aria-label="发现广场">
     <div class="page-shell">
       <div class="page-head">
         <div>
           <h1 class="page-h1" data-i18n="hPlaza">发现广场</h1>
-          <p class="page-sub" data-i18n="subPlaza">同好精选主题地图包 · 本地开源离线可用，一键复刻为你的独立自由图层</p>
+          <p class="page-sub" data-i18n="subPlaza">同好精选主题地图包 · 本地开源离线可用，支持详情预览、双层对比与一键复刻</p>
+        </div>
+        <div class="plaza-head-tools">
+          <input id="plaza-search-input" class="field-input plaza-search-input" type="search" placeholder="筛选地图包、城市或创作者…" data-i18n-ph="plazaSearchPh" />
+          <button id="btn-plaza-compare" class="btn-ghost" type="button" data-i18n="btnPlazaCompare">双层空间对比</button>
+          <button id="btn-plaza-templates" class="btn-primary" type="button" data-i18n="btnOpenTemplates">4 级模板中心</button>
         </div>
       </div>
       <div id="plaza-hero" class="plaza-hero"></div>
@@ -940,9 +953,12 @@
         <div id="template-grid" class="template-grid"></div>
         <div id="template-preview" aria-live="polite"></div>
       </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
-        <button class="btn-ghost" data-close-modal="modal-layer" type="button" data-i18n="cancel">取消</button>
-        <button class="btn-primary" type="submit" data-i18n="btnCreateLayer">创建并切换</button>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;">
+        <button id="btn-layer-open-tpl-center" class="btn-ghost" type="button" data-i18n="btnOpenTemplates">打开 4 级模板中心</button>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-ghost" data-close-modal="modal-layer" type="button" data-i18n="cancel">取消</button>
+          <button class="btn-primary" type="submit" data-i18n="btnCreateLayer">创建并切换</button>
+        </div>
       </div>
     </form>
   </div>
@@ -1200,6 +1216,138 @@
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Modal: Phase 3 — 4-Tier Template Center (N36: Layer / Place Panel / Content Block / Label Style) -->
+  <div id="modal-template-center" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-tc-title">
+    <div class="modal-card tc-modal-card glass">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div>
+          <h2 id="modal-tc-title" class="modal-title" data-i18n="tcTitle">4 级模板中心</h2>
+          <p style="margin:3px 0 0;font-size:11.5px;color:var(--ink-muted);" data-i18n="tcSub">图层模板、地点信息页模板、内容块组合（0 图层占用）与地图标注样式一站复用。</p>
+        </div>
+        <button class="icon-circle-btn" data-close-modal="modal-template-center" type="button">×</button>
+      </div>
+
+      <div id="tc-tabs" class="place-full-tabs" role="tablist">
+        <button class="place-tab-btn active" data-tc-tab="layer" type="button" data-i18n="tcTabLayer">图层模板</button>
+        <button class="place-tab-btn" data-tc-tab="place_panel" type="button" data-i18n="tcTabPlace">地点页模板</button>
+        <button class="place-tab-btn" data-tc-tab="content_block" type="button" data-i18n="tcTabBlocks">内容块组合</button>
+        <button class="place-tab-btn" data-tc-tab="label_style" type="button" data-i18n="tcTabLabel">标注样式预设</button>
+      </div>
+
+      <div id="tc-toolbar" class="tc-toolbar">
+        <input id="tc-new-layer-name" class="field-input" type="text" placeholder="新图层名称（留空自动采用模板名）…" style="max-width:280px;height:34px;" />
+        <button id="btn-tc-save-current-layer" class="mini-action-btn" type="button" data-i18n="tcSaveCurrent">将当前图层存为模板（剥离私有记录）</button>
+      </div>
+
+      <div id="tc-grid" class="tc-grid"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Phase 3 — Discovery Plaza Pack Detail Inspector -->
+  <div id="modal-plaza-detail" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pd-title">
+    <div class="modal-card pd-modal-card glass">
+      <div class="pd-hero">
+        <div id="pd-cover" class="pd-cover"></div>
+        <div class="pd-cover-scrim"></div>
+        <button class="cover-close pd-close-btn" data-close-modal="modal-plaza-detail" type="button" aria-label="关闭">×</button>
+        <div class="pd-hero-copy">
+          <div id="pd-badges" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;"></div>
+          <h2 id="pd-title" class="pd-title">地图包详情</h2>
+          <div id="pd-creator" style="font-size:12px;color:rgba(244,244,246,0.78);margin-top:3px;"></div>
+        </div>
+      </div>
+      <div class="pd-body">
+        <p id="pd-desc" style="margin:0;font-size:13px;color:var(--ink-secondary);line-height:1.65;"></p>
+        <div class="pd-copy-mode-row">
+          <span style="font-size:12px;color:var(--ink-muted);" data-i18n="pdCopyMode">复刻方式</span>
+          <label class="pd-radio"><input type="radio" name="pd-copy-mode" value="independent" checked /> <span data-i18n="pdModeIndep">独立自由图层（完整可编辑）</span></label>
+          <label class="pd-radio"><input type="radio" name="pd-copy-mode" value="overlay" /> <span data-i18n="pdModeOverlay">个人叠加记录层（仅保留我的私记）</span></label>
+        </div>
+        <div class="pf-section-kicker" style="margin:12px 0 6px;" data-i18n="pdPinsHeading">包含坐标与地点预览</div>
+        <div id="pd-pins-list" class="pd-pins-list"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:14px;flex-wrap:wrap;">
+          <button id="btn-pd-compare" class="btn-ghost" type="button" data-i18n="pdCompareMine">与我的当前图层空间对比</button>
+          <div style="display:flex;gap:8px;">
+            <button class="btn-ghost" data-close-modal="modal-plaza-detail" type="button" data-i18n="close">关闭</button>
+            <button id="btn-pd-clone" class="btn-primary" type="button" data-i18n="pdCloneCta">复刻到我的世界图谱</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Phase 3 — Local Dual-Layer / Two-Person Spatial Compare -->
+  <div id="modal-compare" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-cmp-title">
+    <div class="modal-card cmp-modal-card glass">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <h2 id="modal-cmp-title" class="modal-title" data-i18n="cmpTitle">双层 / 双人空间足迹对比</h2>
+          <p style="margin:3px 0 0;font-size:11.5px;color:var(--ink-muted);" data-i18n="cmpSub">本机离线计算名称匹配与 250 米空间重合度，找出共同足迹与互补灵感点。</p>
+        </div>
+        <button class="icon-circle-btn" data-close-modal="modal-compare" type="button">×</button>
+      </div>
+
+      <div class="cmp-picker-row">
+        <div class="field-group" style="flex:1;">
+          <label class="field-lbl" for="cmp-source-a" data-i18n="cmpLeftLbl">我的基准图层（左）</label>
+          <select id="cmp-source-a" class="field-select"></select>
+        </div>
+        <div class="cmp-vs-badge">VS</div>
+        <div class="field-group" style="flex:1;">
+          <label class="field-lbl" for="cmp-source-b" data-i18n="cmpRightLbl">对比图层 / 广场地图包（右）</label>
+          <select id="cmp-source-b" class="field-select"></select>
+        </div>
+      </div>
+
+      <div id="cmp-stats-bar" class="cmp-stats-bar"></div>
+      <div id="cmp-columns" class="cmp-columns"></div>
+      <div id="compare-cloud-slot"></div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;">
+        <button id="btn-cmp-merge-missing" class="btn-primary" type="button" disabled>将右侧独有地点加入左侧「待跟进」</button>
+        <button class="btn-ghost" data-close-modal="modal-compare" type="button" data-i18n="close">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Phase 3 — Privacy-Clamped Local Share & Collaboration Mount -->
+  <div id="modal-share-local" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-share-title">
+    <div class="modal-card share-modal-card glass">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <h2 id="modal-share-title" class="modal-title" data-i18n="shareTitle">隐私脱敏分享与协作</h2>
+          <p id="share-layer-sub" style="margin:3px 0 0;font-size:11.5px;color:var(--ink-muted);">先设置坐标精度与隐私剥离范围，再生成离线脱敏包或开启云端协作。</p>
+        </div>
+        <button class="icon-circle-btn" data-close-modal="modal-share-local" type="button">×</button>
+      </div>
+
+      <div class="settings-panel-box">
+        <div class="settings-sec-title" data-i18n="sharePrecTitle">对外坐标精度边界（严格收口，不泄露原始精坐标）</div>
+        <div id="share-precision-grid" class="share-prec-grid">
+          <button type="button" class="ls-form-pill" data-share-prec="exact"><strong>精确坐标</strong><span>完整经纬度</span></button>
+          <button type="button" class="ls-form-pill active" data-share-prec="city"><strong>城市级 (推荐)</strong><span>收口至 ±0.05°</span></button>
+          <button type="button" class="ls-form-pill" data-share-prec="region"><strong>大区级</strong><span>收口至 ±0.5°</span></button>
+          <button type="button" class="ls-form-pill" data-share-prec="hidden"><strong>隐藏坐标</strong><span>仅分享名录</span></button>
+        </div>
+        <div class="field-options" style="margin-top:10px;">
+          <label><input id="share-strip-notes" type="checkbox" checked /> <span data-i18n="shareStripNotes">剥离我的私有手记</span></label>
+          <label><input id="share-strip-rep" type="checkbox" checked /> <span data-i18n="shareStripRep">剥离独立重复记录</span></label>
+          <label><input id="share-strip-blocks" type="checkbox" checked /> <span data-i18n="shareStripBlocks">剥离内容块文档</span></label>
+        </div>
+      </div>
+
+      <div id="share-preview-box" class="share-preview-box"></div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+        <button id="btn-share-export-geojson" class="btn-ghost" type="button" data-i18n="shareExpGeo">导出脱敏 GeoJSON</button>
+        <button id="btn-share-export-pkg" class="btn-primary" type="button" data-i18n="shareExpPkg">导出脱敏分享包 (.starmap.json)</button>
+      </div>
+
+      <!-- Optional Cloud Extension Mount Point (Populated strictly by StarMap-Cloud overlay when present) -->
+      <div id="share-cloud-slot"></div>
     </div>
   </div>
 

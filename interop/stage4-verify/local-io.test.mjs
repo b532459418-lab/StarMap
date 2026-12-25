@@ -183,3 +183,42 @@ test('CSV and GeoJSON import/export round-trip preserves UTF-8, quotes, unplaced
   assert.equal(parsedBackup.format, 'starmap_backup')
   assert.equal(parsedBackup.records.length, 2)
 })
+
+test('Phase 3: comparePlaceCollections matches by title & 250m proximity and buildSanitizedSharePackage enforces coordinate precision & private stripping', () => {
+  const listA = [
+    { entryId: 'a1', title: '直岛地中美术馆', lat: 34.4519, lon: 133.9854 },
+    { entryId: 'a2', title: '东京塔观察点', lat: 35.6586, lon: 139.7454 },
+    { entryId: 'a3', title: '宁波历史博物馆', lat: 29.8184, lon: 121.5471 },
+  ]
+  const listB = [
+    { entryId: 'b1', title: '直岛地中美术馆', lat: 34.4520, lon: 133.9855 }, // title match
+    { entryId: 'b2', title: 'Tokyo Tower Plaza', lat: 35.6591, lon: 139.7456 }, // ~60m proximity match
+    { entryId: 'b3', title: '轻井泽石之教堂', lat: 36.3612, lon: 138.5877 }, // onlyB
+  ]
+  const cmp = IO.comparePlaceCollections(listA, listB, { thresholdMeters: 250 })
+  assert.equal(cmp.shared.length, 2)
+  assert.equal(cmp.onlyA.length, 1)
+  assert.equal(cmp.onlyA[0].title, '宁波历史博物馆')
+  assert.equal(cmp.onlyB.length, 1)
+  assert.equal(cmp.onlyB[0].title, '轻井泽石之教堂')
+  assert.equal(cmp.overlapRatio, 0.5)
+
+  const layer = { layerId: 'custom:arch', displayName: '建筑层', selfHostedMapConfig: { apiKey: 'SECRET' }, fields: [] }
+  const recs = [{
+    entryId: 'e1', layerId: 'custom:arch', title: '私藏点', lat: 34.451912, lon: 133.985411,
+    note: '绝密个人手记', values: { publicPlaceId: 'P-123', _repeatable: [{ recordId: 'r1', title: '复访' }], _blocks: [{ id: 'b1', text: '私密段落' }] },
+  }]
+
+  const cityPkg = IO.buildSanitizedSharePackage(layer, recs, { precision: 'city', stripNotes: true, stripRepeatable: true, stripBlocks: true })
+  assert.equal(cityPkg.layers[0].selfHostedMapConfig, undefined)
+  assert.equal(cityPkg.entries[0].values.f_point.lat, 34.45)
+  assert.equal(cityPkg.entries[0].values.f_point.lon, 134)
+  assert.equal(cityPkg.entries[0].values.f_note, undefined)
+  assert.equal(cityPkg.entries[0].values._repeatable, undefined)
+  assert.equal(cityPkg.entries[0].values._blocks, undefined)
+  assert.equal(cityPkg.entries[0].values.publicPlaceId, undefined)
+  assert.equal(cityPkg.privacy.strippedPrivateItems, 3)
+
+  const hiddenPkg = IO.buildSanitizedSharePackage(layer, recs, { precision: 'hidden' })
+  assert.equal(hiddenPkg.entries[0].values.f_point, null)
+})
