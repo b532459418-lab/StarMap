@@ -1,65 +1,73 @@
 /* ==========================================================================
-   StarMap 2026 — Spatial Hobby & Social Atlas Design System
-   Dual Theme: Celestial Night (Spatial Glass) + Daylight Editorial Guide
+   StarMap v1.5 — Celestial Obsidian Glass & Editorial Atlas Design System
+   Inspired by original StarMap open-source deep space minimalism
    ========================================================================== */
 
 :root {
-  --bg-space: #030816;
-  --glass: rgba(16, 22, 36, 0.64);
-  --glass-strong: rgba(16, 22, 36, 0.84);
-  --glass-card: rgba(18, 25, 42, 0.70);
-  --glass-hover: rgba(255, 255, 255, 0.09);
-  --glass-active: rgba(255, 255, 255, 0.15);
-  --seg-active-bg: rgba(255, 255, 255, 0.17);
-  --seg-active-ink: #ffffff;
-  --border: rgba(255, 255, 255, 0.11);
-  --border-strong: rgba(255, 255, 255, 0.18);
-  --ink: #f8fafc;
+  --bg-space: #02060e;
+  --surface-rail: #050a14;
+  --surface-docked: #080e1a;
+  --glass: rgba(8, 13, 24, 0.74);
+  --glass-strong: rgba(9, 15, 28, 0.90);
+  --glass-card: rgba(10, 16, 30, 0.78);
+  --glass-surface: rgba(14, 21, 36, 0.74);
+  --glass-hover: rgba(255, 255, 255, 0.075);
+  --glass-active: rgba(125, 211, 252, 0.14);
+  --seg-active-bg: #f8fafc;
+  --seg-active-ink: #020617;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.17);
+  --ink: #f1f5f9;
   --ink-secondary: #cbd5e1;
-  --ink-muted: #94a3b8;
-  --accent: #0a84ff;
-  --accent-cta: #0a84ff;
-  --accent-cta-hover: #2191ff;
-  --accent-cta-ink: #ffffff;
-  --accent-glow: none;
-  --emerald: #30d158;
-  --amber: #ff9f0a;
-  --rose: #ff453a;
-  --violet: #bf5af2;
-  --shadow-float: 0 16px 40px rgba(0, 0, 0, 0.34), inset 0 0.5px 0 rgba(255, 255, 255, 0.15);
-  --shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.24);
-  --overlay-scrim: rgba(4, 9, 20, 0.62);
-  --input-bg: rgba(255, 255, 255, 0.065);
-  --font-ui: "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --ink-muted: #8496b0;
+  --accent: #38bdf8;
+  --accent-sky: #7dd3fc;
+  --accent-cta: #f8fafc;
+  --accent-cta-hover: #e2e8f0;
+  --accent-cta-ink: #020617;
+  --accent-glow: 0 0 22px rgba(125, 211, 252, 0.16);
+  --emerald: #34d399;
+  --amber: #f59e0b;
+  --rose: #fb7185;
+  --violet: #a78bfa;
+  --shadow-float: 0 18px 46px rgba(0, 0, 0, 0.48), inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+  --shadow-soft: 0 10px 28px rgba(0, 0, 0, 0.32);
+  --overlay-scrim: rgba(2, 6, 14, 0.76);
+  --input-bg: rgba(255, 255, 255, 0.055);
+  --font-ui: "SF Pro Display", "Segoe UI Variable Display", "Inter", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", "SF Mono", "Consolas", ui-monospace, monospace;
-  --radius-xl: 24px;
-  --radius-lg: 18px;
-  --radius-md: 12px;
+  --radius-xl: 22px;
+  --radius-lg: 16px;
+  --radius-md: 11px;
   --radius-pill: 999px;
 }
 
 body.theme-light {
-  --bg-space: #e8eff8;
-  --glass: rgba(255, 255, 255, 0.72);
-  --glass-strong: rgba(255, 255, 255, 0.90);
-  --glass-card: rgba(255, 255, 255, 0.80);
+  --bg-space: #dce6f2;
+  --surface-rail: #f1f5fa;
+  --surface-docked: #f8fafd;
+  --glass: rgba(255, 255, 255, 0.78);
+  --glass-strong: rgba(255, 255, 255, 0.94);
+  --glass-card: rgba(255, 255, 255, 0.88);
+  --glass-surface: rgba(255, 255, 255, 0.90);
   --glass-hover: rgba(15, 23, 42, 0.055);
-  --glass-active: rgba(15, 23, 42, 0.09);
-  --seg-active-bg: rgba(15, 23, 42, 0.095);
-  --seg-active-ink: #0f172a;
-  --border: rgba(15, 23, 42, 0.08);
-  --border-strong: rgba(15, 23, 42, 0.14);
+  --glass-active: rgba(15, 23, 42, 0.085);
+  --seg-active-bg: #0f172a;
+  --seg-active-ink: #ffffff;
+  --border: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.16);
   --ink: #0f172a;
   --ink-secondary: #334155;
-  --ink-muted: #64748b;
-  --accent: #007aff;
-  --accent-cta: #111827;
-  --accent-cta-hover: #1f2937;
+  --ink-muted: #5b6e87;
+  --accent: #0284c7;
+  --accent-sky: #0284c7;
+  --accent-cta: #0f172a;
+  --accent-cta-hover: #1e293b;
   --accent-cta-ink: #ffffff;
   --accent-glow: none;
-  --shadow-float: 0 12px 32px rgba(15, 23, 42, 0.09), inset 0 0.5px 0 rgba(255, 255, 255, 0.88);
+  --shadow-float: 0 14px 36px rgba(15, 23, 42, 0.10), inset 0 0.5px 0 rgba(255, 255, 255, 0.92);
   --shadow-soft: 0 6px 20px rgba(15, 23, 42, 0.06);
-  --overlay-scrim: rgba(241, 245, 251, 0.70);
+  --overlay-scrim: rgba(236, 242, 249, 0.84);
   --input-bg: rgba(15, 23, 42, 0.045);
 }
 
@@ -1919,4 +1927,750 @@ body.theme-light .detail-field-block { background:rgba(15,23,42,0.03); }
   align-items: center;
   gap: 8px;
   font-size: 12.5px;
+}
+
+/* ==========================================================================
+   Phase 1 Commercial Desktop Architecture:
+   - Original StarMap Deep Obsidian Glass Polish + Crisp White Active Pills
+   - 3 Switchable Desktop Layouts:
+       1) body.layout-hybrid   (Default · Option C: Left Rail + Floating Map / Docked Workspace)
+       2) body.layout-docked   (Option A: Left Rail + Docked Sidebar & Header Across All Views)
+       3) body.layout-floating (Option B: Floating Top Global Pills + Bottom Layer View Dock)
+   - Persistent Active Layer Switcher, 4-Group Layer Tree, Cold-Start Card,
+     Ctrl+K Command Palette, Settings Modal, Fixed Form/Tooltip/Checkbox Polish
+   ========================================================================== */
+
+input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+/* Fix label/input spacing inside all forms (Field Editor, New Record, Edit Drawer) */
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.field-group .field-lbl {
+  margin-bottom: 0;
+}
+
+/* Single-line stat chips (never awkwardly wrap "待定位/待跟进") */
+.stat-lbl {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stat-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Restrained active toggle for Vector 3D & Labels (Amber .pick-active reserved strictly for Pick Mode!) */
+.tool-btn.tool-active {
+  background: var(--glass-active);
+  color: var(--accent-sky);
+  box-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.34);
+}
+body.theme-light .tool-btn.tool-active {
+  background: rgba(2, 132, 199, 0.12);
+  color: #0284c7;
+  box-shadow: inset 0 0 0 1px rgba(2, 132, 199, 0.28);
+}
+
+/* Right Map Tools & Global Rail CSS Tooltips */
+.tool-btn[data-tooltip],
+.rail-nav-btn[data-tooltip] {
+  position: relative;
+}
+.tool-btn[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  right: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--glass-strong);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-soft);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+  z-index: 65;
+}
+.tool-btn[data-tooltip]:hover::after { opacity: 1; }
+
+.rail-nav-btn[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--glass-strong);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-soft);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+  z-index: 80;
+}
+.rail-nav-btn[data-tooltip]:hover::after { opacity: 1; }
+
+/* Original StarMap Obsidian Brand Orb */
+.brand-orb {
+  background: rgba(125, 211, 252, 0.16);
+  border: 1px solid rgba(125, 211, 252, 0.34);
+  color: var(--accent-sky);
+}
+body.theme-light .brand-orb {
+  background: #0f172a;
+  border-color: transparent;
+  color: #ffffff;
+}
+
+/* Pro Mini Tag on Satellite Basemap */
+.pro-mini-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 750;
+  background: rgba(125, 211, 252, 0.18);
+  color: var(--accent-sky);
+  vertical-align: middle;
+}
+.seg-btn.active .pro-mini-tag {
+  background: rgba(2, 6, 23, 0.16);
+  color: inherit;
+}
+
+/* Far-Left Obsidian Global App Rail (Options C Hybrid & A Docked) */
+.global-app-rail {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 54px;
+  z-index: 36;
+  background: var(--surface-rail);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 0;
+}
+.rail-nav-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.rail-nav-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.rail-nav-btn svg { width: 18px; height: 18px; }
+.rail-nav-btn:hover { background: var(--glass-hover); color: var(--ink); }
+.rail-nav-btn.active {
+  background: var(--seg-active-bg);
+  color: var(--seg-active-ink);
+  box-shadow: var(--accent-glow);
+}
+
+/* Persistent Active Layer Picker & Kbd Button in Top Bar */
+.layer-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  max-width: 172px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: border-color 120ms, background 120ms;
+}
+.layer-picker-trigger:hover { border-color: var(--border-strong); background: var(--glass-hover); }
+.layer-picker-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.layer-picker-caret { font-size: 10px; color: var(--ink-muted); }
+
+.kbd-trigger-btn {
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--ink-muted);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.kbd-trigger-btn:hover { color: var(--ink); border-color: var(--border-strong); }
+
+.top-cta-btn {
+  height: 36px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  border: 0;
+  background: var(--accent-cta);
+  color: var(--accent-cta-ink);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease;
+}
+.top-cta-btn:hover { background: var(--accent-cta-hover); }
+
+.lang-pill-btn {
+  height: 36px;
+  min-width: 38px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--glass);
+  backdrop-filter: blur(24px);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 120ms, border-color 120ms;
+}
+.lang-pill-btn:hover { background: var(--glass-strong); border-color: var(--border-strong); }
+
+/* Top Center Single-Layer View Tabs */
+.top-center-cluster {
+  display: flex;
+  align-items: center;
+  pointer-events: auto;
+}
+.top-view-tabs {
+  height: 38px;
+  padding: 3px;
+}
+.top-view-tabs .seg-btn {
+  padding: 5px 11px;
+}
+.floating-global-tabs {
+  display: none;
+  height: 40px;
+}
+.top-settings-btn {
+  display: none;
+}
+
+/* Search input slight compacting so 3-cluster top header fits 1280px–1440px cleanly */
+.brand-search-pill {
+  height: 40px;
+  gap: 7px;
+  padding: 0 8px 0 9px;
+}
+.search-wrap { min-width: 132px; gap: 5px; }
+.search-input { width: 120px; font-size: 12.5px; }
+
+/* Scalable Vertical Layer List inside #layer-pills (supports 30-300 layers!) */
+.layer-section {
+  padding: 10px 10px 8px;
+}
+.layer-pills {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 215px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.layer-group-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 2px;
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--ink-muted);
+  letter-spacing: 0.01em;
+}
+.layer-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.layer-tree-row .layer-chip {
+  flex: 1;
+  min-width: 0;
+  justify-content: space-between;
+  padding: 6px 9px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+}
+.layer-tree-row .layer-chip:hover {
+  background: var(--glass-hover);
+  border-color: transparent;
+}
+.layer-tree-row .layer-chip.active {
+  background: var(--glass-active);
+  border-color: rgba(125, 211, 252, 0.34);
+  color: var(--ink);
+}
+.layer-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.layer-chip-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.layer-chip-count {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--input-bg);
+  flex-shrink: 0;
+}
+.layer-more-btn {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0.55;
+  transition: opacity 110ms, background 110ms, color 110ms;
+}
+.layer-tree-row:hover .layer-more-btn,
+.layer-more-btn:focus-visible { opacity: 1; }
+.layer-more-btn:hover { background: var(--glass-hover); color: var(--ink); }
+
+/* Active Layer Popover & Layer Context Menu */
+.layer-dropdown-pop,
+.layer-ctx-menu {
+  position: fixed;
+  z-index: 75;
+  min-width: 224px;
+  max-width: 290px;
+  padding: 6px;
+  border-radius: 14px;
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+}
+.layer-dropdown-pop.open,
+.layer-ctx-menu.open { display: flex; }
+.ctx-menu-item {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+.ctx-menu-item:hover { background: var(--glass-hover); }
+.ctx-menu-item.active { background: var(--glass-active); color: var(--accent-sky); }
+.ctx-menu-item.danger { color: var(--rose); }
+.ctx-menu-sep { height: 1px; margin: 4px 6px; background: var(--border); }
+
+/* Cold-Start Empty Onboarding Card */
+.empty-onboarding {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(468px, calc(100vw - 40px));
+  padding: 22px;
+  border-radius: 22px;
+  z-index: 23;
+  display: none;
+  flex-direction: column;
+  gap: 14px;
+}
+.empty-onboarding.visible { display: flex; }
+.onb-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.onb-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+.onb-sub {
+  margin: 5px 0 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+  line-height: 1.55;
+}
+.onb-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+.onb-card {
+  padding: 12px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  transition: border-color 120ms, background 120ms;
+}
+.onb-card:hover { border-color: var(--accent); background: var(--glass-active); }
+.onb-card strong { font-size: 12.5px; color: var(--ink); }
+.onb-card span { font-size: 11px; color: var(--ink-muted); line-height: 1.45; }
+
+/* Ctrl+K Cross-Layer Search & Command Palette */
+.cmd-modal-card {
+  max-width: 560px;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.cmd-head-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.cmd-input {
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 14px;
+  color: var(--ink);
+}
+.cmd-input::placeholder { color: var(--ink-muted); }
+.cmd-results {
+  padding: 8px;
+  max-height: 420px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cmd-section-lbl {
+  padding: 7px 10px 3px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--ink-muted);
+}
+.cmd-row {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 10px;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.cmd-row:hover { background: var(--glass-active); }
+.cmd-row-sub { color: var(--ink-muted); font-size: 11.5px; margin-left: 6px; }
+.cmd-badge {
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--input-bg);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* App Settings Modal (Layout A/B/C + Theme + Language + Basemap Prefs) */
+.settings-modal-card {
+  max-width: 620px;
+  gap: 14px;
+}
+.settings-sec-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  margin-bottom: 8px;
+}
+.layout-option-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.layout-opt-card {
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 120ms, background 120ms;
+}
+.layout-opt-card:hover { border-color: var(--border-strong); }
+.layout-opt-card.active {
+  border-color: var(--accent);
+  background: var(--glass-active);
+}
+.layout-opt-card strong { font-size: 12.5px; color: var(--ink); }
+.layout-opt-card span { font-size: 11px; color: var(--ink-muted); line-height: 1.45; }
+
+.settings-row-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.settings-panel-box {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+}
+.settings-btn-row {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-strong);
+  border: 1px solid var(--border);
+}
+.settings-pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+/* ==========================================================================
+   DESKTOP 3-LAYOUT ARCHITECTURE RULES (> 720px)
+   ========================================================================== */
+@media (min-width: 721px) {
+  /* Hide Plaza item from bottom dock on desktop Option B (it lives in top global switcher!) */
+  .dock-plaza-mobile { display: none; }
+
+  /* ------------------------------------------------------------------------
+     OPTION C (DEFAULT): Hybrid Adaptive (body.layout-hybrid)
+     - Far-left 54px Global Rail
+     - Map View: Floating glass Left Rail + Floating Top Chrome over full-bleed globe!
+     - Workspace Views (Table/Gallery/Kanban/Calendar/Timeline):
+       Cleanly docked Left Rail + Solid Top Workspace Bar!
+     - Plaza View: Full-bleed spacious overlay right of Global Rail
+     ------------------------------------------------------------------------ */
+  body.layout-hybrid .bottom-dock,
+  body.layout-hybrid .dock-bottom-fade,
+  body.layout-docked .bottom-dock,
+  body.layout-docked .dock-bottom-fade {
+    display: none !important;
+  }
+
+  body.layout-hybrid .top-floating,
+  body.layout-docked .top-floating {
+    left: 68px;
+    right: 14px;
+    top: 12px;
+  }
+
+  body.layout-hybrid .left-rail-card {
+    left: 68px;
+    top: 64px;
+    bottom: 20px;
+    width: 280px;
+  }
+  body.layout-hybrid .map-readout {
+    left: 362px;
+    bottom: 18px;
+  }
+  body.layout-hybrid.rail-is-collapsed .map-readout {
+    left: 68px;
+  }
+  body.layout-hybrid .detail-card {
+    top: 64px;
+    bottom: 20px;
+  }
+  body.layout-hybrid .map-tool-stack {
+    top: 64px;
+  }
+
+  /* Option C Hybrid -> Docked Productivity Workspace on Table / Gallery / Kanban / Calendar / Timeline */
+  body.layout-hybrid.view-overlay:not(.view-plaza) .top-floating,
+  body.layout-docked .top-floating {
+    left: 54px;
+    right: 0;
+    top: 0;
+    height: 54px;
+    padding: 0 16px;
+    background: var(--surface-docked);
+    border-bottom: 1px solid var(--border);
+    pointer-events: auto;
+  }
+  body.layout-hybrid.view-overlay:not(.view-plaza) .brand-search-pill,
+  body.layout-docked .brand-search-pill,
+  body.layout-hybrid.view-overlay:not(.view-plaza) .top-view-tabs,
+  body.layout-docked .top-view-tabs,
+  body.layout-hybrid.view-overlay:not(.view-plaza) .desktop-map-pills,
+  body.layout-docked .desktop-map-pills {
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--input-bg);
+  }
+  body.layout-hybrid.view-overlay:not(.view-plaza) .left-rail-card,
+  body.layout-docked .left-rail-card {
+    left: 54px;
+    top: 54px;
+    bottom: 0;
+    width: 274px;
+    border-radius: 0;
+    border: 0;
+    border-right: 1px solid var(--border);
+    background: var(--surface-docked);
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  body.layout-hybrid.view-overlay:not(.view-plaza) .page-overlay,
+  body.layout-docked.view-overlay:not(.view-plaza) .page-overlay {
+    left: 328px;
+    top: 54px;
+    padding: 22px 28px 36px;
+    background: var(--bg-space);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  body.layout-hybrid.rail-is-collapsed.view-overlay:not(.view-plaza) .page-overlay,
+  body.layout-docked.rail-is-collapsed.view-overlay:not(.view-plaza) .page-overlay {
+    left: 54px;
+  }
+
+  /* Plaza View in Options C & A: full width right of Global Rail (no Left Layer Sidebar) */
+  body.layout-hybrid.view-plaza .page-overlay,
+  body.layout-docked.view-plaza .page-overlay {
+    left: 54px;
+    top: 0;
+    padding: 72px 32px 40px;
+  }
+  body.layout-hybrid.view-plaza .top-center-cluster,
+  body.layout-docked.view-plaza .top-center-cluster,
+  body.layout-hybrid.view-plaza #btn-active-layer-picker,
+  body.layout-docked.view-plaza #btn-active-layer-picker,
+  body.layout-hybrid.view-plaza #btn-toggle-rail,
+  body.layout-docked.view-plaza #btn-toggle-rail {
+    display: none !important;
+  }
+
+  /* Dedicated Floating Map Display Controls (Projection + Basemap beside right tools) */
+  .map-display-bar {
+    position: fixed;
+    top: 64px;
+    right: 68px;
+    z-index: 19;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    transition: right 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .map-display-bar.shifted { right: 438px; }
+  .map-display-bar .seg-pill { height: 36px; padding: 3px; }
+  .map-display-bar .seg-btn { padding: 5px 10px; font-size: 11.5px; }
+  body.layout-docked .map-display-bar { top: 68px; }
+  body.layout-floating .map-display-bar { top: 72px; }
+
+  /* Option A Docked Map Positioning */
+  body.layout-docked .detail-card { top: 68px; bottom: 18px; }
+  body.layout-docked .map-tool-stack { top: 68px; }
+  body.layout-docked .map-readout { left: 342px; bottom: 18px; }
+  body.layout-docked.rail-is-collapsed .map-readout { left: 68px; }
+  body.layout-docked #pick-banner { top: 68px; }
+
+  /* ------------------------------------------------------------------------
+     OPTION B: Floating Spatial Dual-Track (body.layout-floating)
+     - No left Global App Rail
+     - Top-left: Brand + Persistent Layer Switcher + Search + Global Switcher (Workspace | Plaza)
+     - Bottom-center: Pure Single-Layer 6-View Dock (Map/Table/Gallery/Kanban/Calendar/Timeline)
+     ------------------------------------------------------------------------ */
+  body.layout-floating .global-app-rail { display: none !important; }
+  body.layout-floating .top-center-cluster { display: none !important; }
+  body.layout-floating .floating-global-tabs { display: inline-flex; }
+  body.layout-floating .top-settings-btn { display: grid; }
+  body.layout-floating .top-cta-btn { display: none; }
+  body.layout-floating.view-plaza .bottom-dock { display: none; }
+  body.layout-floating.view-plaza #btn-active-layer-picker { display: none; }
+  body.layout-floating .page-overlay { padding: 76px 28px 104px; }
+}
+
+/* Mobile <= 720px: clean compact fallback regardless of desktop layout setting */
+@media (max-width: 720px) {
+  .global-app-rail,
+  .top-center-cluster,
+  .floating-global-tabs,
+  .layer-picker-trigger,
+  .kbd-trigger-btn,
+  .top-cta-btn,
+  .lang-pill-btn,
+  .map-display-bar {
+    display: none !important;
+  }
+  body.view-overlay #left-rail { display: none !important; }
+  .top-settings-btn { display: grid; }
+  .layout-option-grid,
+  .settings-row-grid,
+  .onb-grid { grid-template-columns: 1fr; }
 }
