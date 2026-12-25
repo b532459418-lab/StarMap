@@ -35,6 +35,18 @@ dotnet run --project desktop/windows/StarMap.Windows.Core.Tests/StarMap.Windows.
 dotnet build desktop/windows/StarMap.Windows.App/StarMap.Windows.App.csproj -c Release -p:Platform=x64
 ```
 
+## Candidate Packaging, Authenticode Signing & Upgrade/Rollback Verification (`AC_WIN`)
+
+- `packaging/package-windows-candidate.ps1`: builds a versioned Windows x64 candidate bundle with `release-manifest.json` (SHA-256 of every file), zero-Esri asset audit, and Authenticode code signing (`-PfxPath`, `-CertificateThumbprint`, or in-memory `-SelfSignedTestCert` for CI).
+- `packaging/verify-windows-install-upgrade-rollback.ps1`: executes an isolated end-to-end `AC_WIN` lifecycle check (clean install `v1` → Authenticode + SHA-256 tamper guard → offline SQLite v5 write → atomic upgrade `v1 → v2` → rollback `v2 → v1` → clean-directory portable restore).
+
+```powershell
+desktop/windows/packaging/verify-windows-install-upgrade-rollback.ps1 `
+  -PayloadDir dist-candidate/windows-x64 `
+  -FromVersion 1.5.0-rc1 `
+  -ToVersion 1.5.1-rc2
+```
+
 ## Status Note
 
 - **`StarMap.Windows.Core` + `StarMap.Windows.Core.Tests`** require only the standard `.NET 8` SDK and `starmap_bridge.dll`, and are directly runnable on `windows-latest` CI without external NuGet packages or Windows App SDK workloads.

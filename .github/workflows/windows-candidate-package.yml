@@ -92,4 +92,17 @@ jobs:
             throw "StarMap.Windows.AuditCli.exe exited with code $LASTEXITCODE"
           }
           Get-Content -Path "dist-candidate/windows-sqlite-runtime-audit.json"
-          # Public CI verifies compilation and runtime audit only; no installer ZIP/binaries are published or uploaded.
+
+      - name: Run AC_WIN Signing, Tamper Guard, Install -> Upgrade -> Rollback -> Clean Restore Verification
+        shell: pwsh
+        run: |
+          & "desktop/windows/packaging/verify-windows-install-upgrade-rollback.ps1" `
+            -PayloadDir "dist-candidate/windows-x64" `
+            -FromVersion "1.5.0-ci" `
+            -ToVersion "1.5.1-ci" `
+            -CommitSha "${{ github.sha }}" `
+            -ReportJsonPath "dist-candidate/windows-ac-win-lifecycle-report.json"
+          if ($LASTEXITCODE -ne 0) {
+            throw "AC_WIN lifecycle verification exited with code $LASTEXITCODE"
+          }
+          # Public CI verifies compilation, signing/tamper guard, and upgrade/rollback durability only; no installer ZIP/binaries are uploaded.
