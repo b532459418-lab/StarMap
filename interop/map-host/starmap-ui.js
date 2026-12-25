@@ -634,11 +634,13 @@
       btnOpenImport: "打开本地批量导入 / 备份", lsTitle: "图层设置与地图标签样式", lsColorLbl: "图层标识色",
       lsLabelStyleTitle: "地图标注呈现样式（应用到本图层所有落点）", lsSizeLbl: "标注尺寸", lsSummaryLbl: "副标题展示字段", lsSchemaTitle: "当前图层自定义字段",
       impTitle: "本地批量导入与离线备份", impTrust: "所有解析均在本机完成，0 字节上传云端，直接写入当前图层或本地备份文件。",
-      impTabPhotos: "照片 EXIF 批量落点", impTabFile: "CSV / GeoJSON 导入", impTabBackup: "导出与离线备份",
+      impTabPhotos: "照片 EXIF 批量落点", impTabFile: "GPX / KML / CSV / PDF 导入", impTabBackup: "导出与离线备份",
       impPhotoPrompt: "选择多张实拍照片或本地相册文件夹", impPhotoHint: "自动提取 JPEG EXIF 中的经纬度、拍摄日期与机型；无 GPS 照片将归入「待定位」列表。",
       impBtnPhotos: "选择多张照片", impBtnFolder: "选择照片文件夹", impAttachCover: "同时将照片缩略图存为地点封面",
-      impCommitBtn: "确认导入到当前图层", impPickFile: "选择 .csv / .geojson / .json 文件", impParsePreview: "解析并预览",
-      onbC4T: "本地批量导入资料", onbC4D: "本机解析照片 EXIF GPS、CSV 或 GeoJSON，0 字节上传",
+      impFileDropPrompt: "拖拽或选择空间轨迹、地标表格与 PDF 攻略", impFileDropHint: "离线解析 GPX 轨迹/航点、KML 地标、CSV、GeoJSON 与 PDF 文本层（自动识别扫描件），0 字节上传云端。",
+      impPasteHint: "或在下方直接粘贴 GPX / KML / CSV / GeoJSON 文本：", impPastePh: "支持粘贴 GPX (<gpx>...)、KML (<kml>...)、CSV 或 GeoJSON 文本…", impSampleGpx: "GPX 示例", impSampleKml: "KML 示例", impSampleGeoJson: "GeoJSON 示例",
+      impCommitBtn: "确认导入到当前图层", impPickFile: "选择 .gpx / .kml / .csv / .geojson / .pdf 文件", impParsePreview: "解析并预览",
+      onbC4T: "本地批量导入资料", onbC4D: "本机解析照片 EXIF、GPX / KML / CSV / GeoJSON 与 PDF，0 字节上传",
       navTemplateCenter: "4 级模板中心与新建图层", navCompare: "双层 / 双人空间对比",
       ctxCompare: "双层空间对比", ctxShare: "脱敏分享与精度导出",
       plazaSearchPh: "筛选地图包、城市或创作者…", btnPlazaCompare: "双层空间对比", btnOpenTemplates: "4 级模板中心",
@@ -708,11 +710,13 @@
       btnOpenImport: "Open Local Import / Backup", lsTitle: "Layer Settings & Map Label Style", lsColorLbl: "Layer Accent",
       lsLabelStyleTitle: "Map Pin Label Presentation (Applied to Active Layer)", lsSizeLbl: "Label Size", lsSummaryLbl: "Secondary Field", lsSchemaTitle: "Custom Layer Fields",
       impTitle: "Local Batch Import & Offline Backup", impTrust: "100% parsed locally on this device · 0 bytes uploaded · writes straight to local library.",
-      impTabPhotos: "Photo EXIF GPS Import", impTabFile: "CSV / GeoJSON Import", impTabBackup: "Export & Local Backup",
+      impTabPhotos: "Photo EXIF GPS Import", impTabFile: "GPX / KML / CSV / PDF Import", impTabBackup: "Export & Local Backup",
       impPhotoPrompt: "Choose multiple photos or a local photo folder", impPhotoHint: "Extracts JPEG EXIF GPS coordinates, capture date & camera locally; photos without GPS enter Unplaced.",
       impBtnPhotos: "Choose Photos", impBtnFolder: "Choose Photo Folder", impAttachCover: "Save photo thumbnails as place covers",
-      impCommitBtn: "Import into Active Layer", impPickFile: "Choose .csv / .geojson / .json", impParsePreview: "Parse & Preview",
-      onbC4T: "Local Batch Import", onbC4D: "Parse photo EXIF GPS, CSV or GeoJSON offline with 0 bytes uploaded",
+      impFileDropPrompt: "Drop or choose GPX trails, KML pins, CSV, GeoJSON, or PDF guides", impFileDropHint: "Parses GPX waypoints/tracks, KML placemarks, CSV, GeoJSON & PDF text layers (auto-detects scanned PDFs) offline with 0 bytes uploaded.",
+      impPasteHint: "Or paste GPX / KML / CSV / GeoJSON text below:", impPastePh: "Paste GPX (<gpx>...), KML (<kml>...), CSV, or GeoJSON text here…", impSampleGpx: "GPX Sample", impSampleKml: "KML Sample", impSampleGeoJson: "GeoJSON Sample",
+      impCommitBtn: "Import into Active Layer", impPickFile: "Choose .gpx / .kml / .csv / .geojson / .pdf", impParsePreview: "Parse & Preview",
+      onbC4T: "Local Batch Import", onbC4D: "Parse EXIF GPS, GPX/KML/CSV/GeoJSON & PDF text layers offline (0 bytes uploaded)",
       navTemplateCenter: "4-Tier Template Center", navCompare: "Dual-Layer Spatial Compare",
       ctxCompare: "Compare With Another Layer", ctxShare: "Privacy-Clamped Share",
       plazaSearchPh: "Filter packs, cities, or creators…", btnPlazaCompare: "Spatial Compare", btnOpenTemplates: "Template Center",
@@ -5457,8 +5461,10 @@
      Local Batch Import (Photo EXIF GPS / CSV / GeoJSON) & Portable Backup
      ======================================================================== */
   var localIO = window.StarMapLocalIO || null;
+  var docParsers = window.StarMapLocalDocParsers || null;
   var pendingPhotoImport = [];
   var pendingFileImport = [];
+  var pendingPdfInspection = null;
 
   function triggerDownloadFile(filename, content, mimeType) {
     var blob = new Blob([content], { type: mimeType || "application/octet-stream" });
@@ -5518,7 +5524,7 @@
     });
   }
 
-  function renderImportPreview(list, summaryId, listId, commitBtnId) {
+  function renderImportPreview(list, summaryId, listId, commitBtnId, summaryOverride) {
     var sumEl = el(summaryId);
     var listEl = el(listId);
     var btn = el(commitBtnId);
@@ -5526,19 +5532,22 @@
     var withGps = list.filter(function (it) { return typeof it.lat === "number" && typeof it.lon === "number"; }).length;
     if (sumEl) {
       sumEl.hidden = list.length === 0;
-      sumEl.textContent = appState.locale === "en"
+      sumEl.textContent = summaryOverride || (appState.locale === "en"
         ? ("Parsed " + list.length + " items · " + withGps + " with GPS coordinates · " + (list.length - withGps) + " unplaced")
-        : ("共解析 " + list.length + " 条记录 · 含精确坐标 " + withGps + " 条 · 待定位 " + (list.length - withGps) + " 条");
+        : ("共解析 " + list.length + " 条记录 · 含精确坐标 " + withGps + " 条 · 待定位 " + (list.length - withGps) + " 条"));
     }
     listEl.innerHTML = list.slice(0, 60).map(function (it, idx) {
       var coordStr = (typeof it.lat === "number" && typeof it.lon === "number")
         ? (it.lat.toFixed(4) + ", " + it.lon.toFixed(4))
         : tr("stUnplaced", "待定位");
+      var metaBadge = it.camera
+        || (typeof it.elevation === "number" ? (it.elevation + "m") : "")
+        || (it.extraValues && it.extraValues.f_route_points ? (it.extraValues.f_route_points + (appState.locale === "en" ? " pts" : " 轨迹点")) : "");
       return (
         '<div class="imp-preview-row">' +
           '<input type="checkbox" data-imp-idx="' + idx + '" ' + (it.selected !== false ? "checked" : "") + ' />' +
           '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>' + escapeHtml(it.title) + '</strong>' +
-            (it.camera ? (' <span style="color:var(--ink-muted);font-size:11px;">' + escapeHtml(it.camera) + '</span>') : '') + '</span>' +
+            (metaBadge ? (' <span style="color:var(--ink-muted);font-size:11px;">' + escapeHtml(metaBadge) + '</span>') : '') + '</span>' +
           '<span class="mono" style="font-size:11px;color:var(--accent-sky);">' + escapeHtml(coordStr) + '</span>' +
           '<span style="font-size:11px;color:var(--ink-muted);">' + escapeHtml(it.date || (it.year ? String(it.year) : "—")) + '</span>' +
         '</div>'
@@ -5578,20 +5587,180 @@
     renderImportPreview(pendingPhotoImport, "imp-photo-summary", "imp-photo-preview", "btn-imp-photos-commit");
   }
 
-  function handleImportDataText(text, filename) {
-    if (!localIO) return;
-    var trimmed = String(text || "").trim();
-    if (!trimmed) return showToast("请先选择文件或粘贴 CSV / GeoJSON 内容");
-    var isJson = trimmed[0] === "{" || trimmed[0] === "[" || /\.geo?json$/i.test(filename || "");
-    var parsed = isJson ? localIO.parseGeoJsonText(trimmed) : localIO.parseCsvText(trimmed);
-    if (!parsed.ok) {
-      showToast(parsed.error || "解析失败");
+  function renderPdfInspectionPanel(pdfRes, filename, extractedCount) {
+    var panel = el("imp-pdf-panel");
+    if (!panel) return;
+    if (!pdfRes) {
+      panel.hidden = true;
+      panel.innerHTML = "";
       return;
+    }
+    var isEn = appState.locale === "en";
+    var isScanned = pdfRes.classification === "scanned_pdf";
+    var safeName = filename || "document.pdf";
+    var badgeText = isScanned
+      ? (isEn ? ("Scanned / Image PDF · " + pdfRes.totalPages + " pages (" + pdfRes.charsPerPage + " chars/pg)") : ("扫描型 / 图片型 PDF · 共 " + pdfRes.totalPages + " 页（平均 " + pdfRes.charsPerPage + " 字/页）"))
+      : (isEn ? ("Text-Layer PDF · " + pdfRes.totalPages + " pages (" + pdfRes.charsPerPage + " chars/pg)") : ("文本型 PDF · 本机已提取 " + pdfRes.totalPages + " 页（平均 " + pdfRes.charsPerPage + " 字/页）"));
+    var descText = isScanned
+      ? (isEn
+        ? "No embedded text layer detected (< 30 effective chars/page). Offline extraction cannot read rasterized scans directly; save as an unplaced local draft or pass to an optional multimodal OCR plugin."
+        : "未检测到可用文字层（平均有效字符 < 30 字/页）。离线文本层解析无法直接读取扫描图片，可先保存为本机未定位档案草稿，或交由可选多模态 OCR 扩展处理。")
+      : (extractedCount > 0
+        ? (isEn
+          ? ("Offline text layer extracted cleanly with " + extractedCount + " coordinate-bearing place candidates ready to import below.")
+          : ("本机已无损提取文字层，并自动识别出 " + extractedCount + " 条含坐标的候选地点，可在下方直接勾选导入。"))
+        : (isEn
+          ? "Offline text layer extracted cleanly (0 explicit lat/lon pairs detected). You can copy the text or save it as an offline guide note in the active layer."
+          : "本机已无损提取文字层（未包含显式经纬度坐标）。你可以复制纯文本，或一键存为当前图层的离线攻略笔记记录。"));
+
+    var excerptHtml = !isScanned && pdfRes.text
+      ? ('<div class="imp-pdf-excerpt">' + escapeHtml(pdfRes.text.slice(0, 1200)) + (pdfRes.text.length > 1200 ? "\n…" : "") + '</div>')
+      : "";
+
+    panel.hidden = false;
+    panel.innerHTML =
+      '<div class="imp-pdf-head">' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+          '<strong style="font-size:12.5px;color:var(--ink);">' + escapeHtml(safeName) + '</strong>' +
+          '<span class="imp-pdf-badge ' + (isScanned ? "scanned-pdf" : "text-pdf") + '">' + escapeHtml(badgeText) + '</span>' +
+        '</div>' +
+        '<span style="font-size:11px;color:var(--ink-muted);">' + (isEn ? "0 bytes uploaded" : "0 字节上传云端") + '</span>' +
+      '</div>' +
+      '<div style="font-size:12px;color:var(--ink-secondary);line-height:1.55;">' + escapeHtml(descText) + '</div>' +
+      excerptHtml +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">' +
+        (!isScanned && pdfRes.text ? '<button id="btn-imp-pdf-copy" class="mini-action-btn" type="button">' + (isEn ? "Copy Extracted Text" : "复制提取文本") + '</button>' : '') +
+        '<button id="btn-imp-pdf-save-note" class="btn-ghost" type="button">' +
+          (isScanned
+            ? (isEn ? "Save Scanned PDF as Unplaced Draft" : "存为未定位 PDF 档案草稿")
+            : (isEn ? "Save Extracted Guide as Offline Note" : "存为本机离线攻略笔记")) +
+        '</button>' +
+      '</div>';
+
+    var copyBtn = el("btn-imp-pdf-copy");
+    if (copyBtn) {
+      copyBtn.onclick = function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(pdfRes.text || "").catch(function () {});
+        }
+        showToast(isEn ? "Copied extracted PDF text" : "已复制 PDF 提取文本");
+      };
+    }
+    var saveNoteBtn = el("btn-imp-pdf-save-note");
+    if (saveNoteBtn) {
+      saveNoteBtn.onclick = function () {
+        var baseName = String(safeName).replace(/\.pdf$/i, "") || (isEn ? "PDF Guide" : "PDF 攻略");
+        var blocks = isScanned
+          ? [{ id: generateUuidV4(), type: "callout", text: (isEn ? "Scanned PDF detected (" : "扫描型 PDF（") + pdfRes.totalPages + (isEn ? " pages, no text layer). Add coordinates or OCR notes manually." : " 页，无文字层）。请手动补录地点或使用多模态 OCR。") }]
+          : [
+              { id: generateUuidV4(), type: "heading", text: baseName },
+              { id: generateUuidV4(), type: "paragraph", text: (pdfRes.text || "").slice(0, 4000) }
+            ];
+        commitImportedRecords([{
+          selected: true,
+          title: baseName,
+          lat: null,
+          lon: null,
+          status: "queued",
+          note: isScanned
+            ? (isEn ? ("Scanned PDF (" + pdfRes.totalPages + " pages, OCR required)") : ("扫描型 PDF（" + pdfRes.totalPages + " 页，待识别）"))
+            : (pdfRes.text || "").slice(0, 280),
+          extraValues: { _blocks: blocks }
+        }], false);
+      };
+    }
+  }
+
+  async function handleImportPdfBuffer(arrayBuffer, filename) {
+    if (!docParsers || typeof docParsers.extractPdfTextLayer !== "function") {
+      showToast(appState.locale === "en" ? "Local PDF parser unavailable" : "本地 PDF 解析模块未就绪");
+      return null;
+    }
+    var pdfRes = await docParsers.extractPdfTextLayer(arrayBuffer);
+    if (!pdfRes || !pdfRes.ok) {
+      showToast((pdfRes && pdfRes.error) || (appState.locale === "en" ? "Invalid PDF file" : "无效的 PDF 文件"));
+      return pdfRes;
+    }
+    pendingPdfInspection = Object.assign({ filename: filename || "document.pdf" }, pdfRes);
+    var extracted = (!pdfRes.needsMultimodalOcr && typeof docParsers.extractGeoLinesFromPdfText === "function")
+      ? docParsers.extractGeoLinesFromPdfText(pdfRes.text)
+      : [];
+    pendingFileImport = extracted.map(function (r) { return Object.assign({ selected: true }, r); });
+    renderPdfInspectionPanel(pdfRes, filename, pendingFileImport.length);
+    var isEn = appState.locale === "en";
+    var summaryText = pendingFileImport.length > 0
+      ? (isEn
+        ? ("PDF text layer · Extracted " + pendingFileImport.length + " coordinate places · 0 bytes uploaded")
+        : ("PDF 文本层预解析 · 自动识别 " + pendingFileImport.length + " 处含坐标地点 · 0 字节上传"))
+      : "";
+    renderImportPreview(pendingFileImport, "imp-file-summary", "imp-file-preview", "btn-imp-file-commit", summaryText);
+    window.dispatchEvent(new CustomEvent("starmap:import-pdf-inspected", {
+      detail: { filename: filename || "document.pdf", result: pdfRes, extractedCount: pendingFileImport.length }
+    }));
+    return pdfRes;
+  }
+
+  async function handleImportDataFile(file) {
+    if (!file) return null;
+    var name = String(file.name || "");
+    var isPdf = /\.pdf$/i.test(name) || String(file.type || "").toLowerCase() === "application/pdf";
+    if (isPdf) {
+      var buf = await file.arrayBuffer();
+      return handleImportPdfBuffer(buf, name);
+    }
+    var txt = await file.text();
+    if (el("import-data-paste")) el("import-data-paste").value = txt;
+    return handleImportDataText(txt, name);
+  }
+
+  function handleImportDataText(text, filename) {
+    if (!localIO && !docParsers) return;
+    pendingPdfInspection = null;
+    renderPdfInspectionPanel(null);
+    var trimmed = String(text || "").trim();
+    if (!trimmed) {
+      showToast(appState.locale === "en" ? "Select a file or paste GPX / KML / CSV / GeoJSON content first" : "请先选择文件或粘贴 GPX / KML / CSV / GeoJSON 内容");
+      return null;
+    }
+    var fname = String(filename || "");
+    var isGpx = /\.gpx$/i.test(fname) || /<gpx\b/i.test(trimmed);
+    var isKml = !isGpx && (/\.kml$/i.test(fname) || /<kml\b/i.test(trimmed) || /<Placemark\b/i.test(trimmed));
+    var isJson = !isGpx && !isKml && (trimmed[0] === "{" || trimmed[0] === "[" || /\.geo?json$/i.test(fname));
+    var parsed;
+    if (isGpx && docParsers && typeof docParsers.parseGpxText === "function") {
+      parsed = docParsers.parseGpxText(trimmed);
+    } else if (isKml && docParsers && typeof docParsers.parseKmlText === "function") {
+      parsed = docParsers.parseKmlText(trimmed);
+    } else if (isJson && localIO) {
+      parsed = localIO.parseGeoJsonText(trimmed);
+    } else if (localIO) {
+      parsed = localIO.parseCsvText(trimmed);
+    } else {
+      parsed = { ok: false, error: "Parser unavailable", records: [] };
+    }
+    if (!parsed.ok) {
+      showToast(parsed.error || (appState.locale === "en" ? "Parse failed" : "解析失败"));
+      return parsed;
     }
     pendingFileImport = (parsed.records || []).map(function (r) {
       return Object.assign({ selected: true }, r);
     });
-    renderImportPreview(pendingFileImport, "imp-file-summary", "imp-file-preview", "btn-imp-file-commit");
+    var isEn = appState.locale === "en";
+    var withGps = pendingFileImport.filter(function (it) { return typeof it.lat === "number" && typeof it.lon === "number"; }).length;
+    var summaryOverride = "";
+    if (parsed.format === "gpx") {
+      var trkCount = (parsed.tracks || []).length;
+      var trkPts = (parsed.tracks || []).reduce(function (s, trk) { return s + (trk.pointCount || 0); }, 0);
+      summaryOverride = isEn
+        ? ("GPX parsed · " + pendingFileImport.length + " items" + (trkCount ? (" (" + trkCount + " tracks · " + trkPts + " pts)") : "") + " · " + withGps + " placed · 0 AI cost")
+        : ("GPX 解析完成 · 共 " + pendingFileImport.length + " 条记录" + (trkCount ? ("（含 " + trkCount + " 条轨迹 · " + trkPts + " 个轨迹点）") : "") + " · 精确坐标 " + withGps + " 条 · 0 AI 消耗");
+    } else if (parsed.format === "kml") {
+      summaryOverride = isEn
+        ? ("KML parsed · " + pendingFileImport.length + " placemarks · " + withGps + " placed (auto-centroids) · 0 AI cost")
+        : ("KML 解析完成 · 共 " + pendingFileImport.length + " 处地标 · 含精确坐标 " + withGps + " 条（含质心计算）· 0 AI 消耗");
+    }
+    renderImportPreview(pendingFileImport, "imp-file-summary", "imp-file-preview", "btn-imp-file-commit", summaryOverride);
+    return parsed;
   }
 
   async function commitImportedRecords(items, attachCovers) {
@@ -6545,11 +6714,49 @@
     if (el("import-data-file")) el("import-data-file").onchange = function (ev) {
       var file = ev.target.files && ev.target.files[0];
       if (!file) return;
-      file.text().then(function (txt) {
-        el("import-data-paste").value = txt;
-        handleImportDataText(txt, file.name);
-      });
+      handleImportDataFile(file);
     };
+    var fileDropzone = el("import-file-dropzone");
+    if (fileDropzone) {
+      fileDropzone.addEventListener("dragover", function (ev) {
+        ev.preventDefault();
+        fileDropzone.classList.add("drag-over");
+      });
+      fileDropzone.addEventListener("dragleave", function () {
+        fileDropzone.classList.remove("drag-over");
+      });
+      fileDropzone.addEventListener("drop", function (ev) {
+        ev.preventDefault();
+        fileDropzone.classList.remove("drag-over");
+        var f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+        if (f) handleImportDataFile(f);
+      });
+    }
+    document.querySelectorAll("[data-imp-sample]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var kind = btn.getAttribute("data-imp-sample");
+        var sampleText = "";
+        var sampleName = "";
+        if (kind === "gpx") {
+          sampleName = "kyoto-trail.gpx";
+          sampleText = '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1">\n  <wpt lat="35.0268" lon="135.7955"><ele>58.4</ele><time>2026-04-06T07:45:00Z</time><name>哲学之道北口</name><desc>晨间樱花运河步道</desc></wpt>\n  <trk><name>岚山竹林环线</name><trkseg><trkpt lat="35.0168" lon="135.6713"/><trkpt lat="35.0184" lon="135.6745"/><trkpt lat="35.0201" lon="135.6778"/></trkseg></trk>\n</gpx>';
+        } else if (kind === "kml") {
+          sampleName = "tokyo-art.kml";
+          sampleText = '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document>\n  <Placemark><name>国立新美术馆</name><description>黑川纪章波浪玻璃幕墙</description><Point><coordinates>139.7264,35.6653,24</coordinates></Point></Placemark>\n  <Placemark><name>青山建筑散步区</name><Polygon><outerBoundaryIs><LinearRing><coordinates>139.710,35.662,0 139.718,35.662,0 139.718,35.668,0 139.710,35.668,0</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>\n</Document></kml>';
+        } else {
+          sampleName = "spots.geojson";
+          sampleText = JSON.stringify({
+            type: "FeatureCollection",
+            features: [
+              { type: "Feature", geometry: { type: "Point", coordinates: [135.5321, 34.8188] }, properties: { title: "大阪光之教堂", year: 1989, material: "concrete", city: "大阪 · 日本" } },
+              { type: "Feature", geometry: { type: "Point", coordinates: [139.7264, 35.6652] }, properties: { title: "21_21 Design Sight", year: 2007, material: "steel", city: "东京 · 日本" } }
+            ]
+          }, null, 2);
+        }
+        if (el("import-data-paste")) el("import-data-paste").value = sampleText;
+        handleImportDataText(sampleText, sampleName);
+      });
+    });
     if (el("btn-imp-parse-text")) el("btn-imp-parse-text").onclick = function () { handleImportDataText(el("import-data-paste").value, ""); };
     if (el("btn-imp-file-commit")) el("btn-imp-file-commit").onclick = function () { commitImportedRecords(pendingFileImport, false); };
     if (el("btn-bak-csv")) el("btn-bak-csv").onclick = function () { exportActiveLayer("csv"); };
@@ -7008,6 +7215,8 @@
     setKanbanGroupBy: function (fk) { appState.kanbanGroupBy = fk || "f_status"; if (appState.view === "kanban") renderKanban(); },
     setCalendarMode: function (mode) { appState.calendarMode = mode || "split"; if (appState.view === "calendar") renderCalendar(); },
     handleImportDataText: handleImportDataText,
+    handleImportDataFile: handleImportDataFile,
+    handleImportPdfBuffer: handleImportPdfBuffer,
     commitImportedFilePreview: function () { return commitImportedRecords(pendingFileImport, false); },
     openTemplateCenter: openTemplateCenter,
     saveCurrentLayerAsTemplate: saveCurrentLayerAsTemplate,

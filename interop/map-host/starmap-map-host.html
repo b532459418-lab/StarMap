@@ -1149,7 +1149,7 @@
 
       <div id="import-tabs" class="place-full-tabs" role="tablist">
         <button class="place-tab-btn active" data-imp-tab="photos" type="button" data-i18n="impTabPhotos">照片 EXIF 批量落点</button>
-        <button class="place-tab-btn" data-imp-tab="file" type="button" data-i18n="impTabFile">CSV / GeoJSON 导入</button>
+        <button class="place-tab-btn" data-imp-tab="file" type="button" data-i18n="impTabFile">GPX / KML / CSV / PDF 导入</button>
         <button class="place-tab-btn" data-imp-tab="backup" type="button" data-i18n="impTabBackup">导出与离线备份</button>
       </div>
 
@@ -1176,17 +1176,36 @@
         </div>
       </div>
 
-      <!-- Import Tab 2: CSV / GeoJSON -->
+      <!-- Import Tab 2: GPX / KML / CSV / GeoJSON / PDF -->
       <div id="imp-pane-file" class="place-tab-pane">
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
-          <button id="btn-imp-pick-data" class="btn-primary" type="button" data-i18n="impPickFile">选择 .csv / .geojson / .json 文件</button>
-          <input id="import-data-file" type="file" accept=".csv,.geojson,.json,text/csv,application/json" style="display:none;" />
-          <span style="font-size:11.5px;color:var(--ink-muted);">或在下方直接粘贴 CSV / GeoJSON 文本</span>
+        <div id="import-file-dropzone" class="import-drop-zone imp-file-dropzone">
+          <div style="font-size:13px;font-weight:650;" data-i18n="impFileDropPrompt">拖拽或选择空间轨迹、地标表格与 PDF 攻略</div>
+          <div style="font-size:11.5px;color:var(--ink-muted);margin-top:4px;" data-i18n="impFileDropHint">离线解析 GPX 轨迹/航点、KML 地标、CSV、GeoJSON 与 PDF 文本层（自动识别扫描件），0 字节上传云端。</div>
+          <div class="imp-format-chips">
+            <span class="imp-format-chip">GPX</span>
+            <span class="imp-format-chip">KML</span>
+            <span class="imp-format-chip">CSV</span>
+            <span class="imp-format-chip">GeoJSON</span>
+            <span class="imp-format-chip">PDF</span>
+          </div>
+          <div style="display:flex;gap:8px;justify-content:center;margin-top:10px;flex-wrap:wrap;">
+            <button id="btn-imp-pick-data" class="btn-primary" type="button" data-i18n="impPickFile">选择 .gpx / .kml / .csv / .geojson / .pdf 文件</button>
+            <input id="import-data-file" type="file" accept=".gpx,.kml,.csv,.geojson,.json,.pdf,application/gpx+xml,application/vnd.google-earth.kml+xml,text/csv,application/json,application/pdf" style="display:none;" />
+          </div>
         </div>
-        <textarea id="import-data-paste" class="field-textarea mono" rows="4" placeholder='{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[139.7671,35.6812]},"properties":{"title":"东京站","year":2026}}]}'></textarea>
+        <div class="imp-sample-row">
+          <span style="font-size:11.5px;color:var(--ink-muted);" data-i18n="impPasteHint">或在下方直接粘贴 GPX / KML / CSV / GeoJSON 文本：</span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="mini-action-btn" data-imp-sample="gpx" data-i18n="impSampleGpx">GPX 示例</button>
+            <button type="button" class="mini-action-btn" data-imp-sample="kml" data-i18n="impSampleKml">KML 示例</button>
+            <button type="button" class="mini-action-btn" data-imp-sample="geojson" data-i18n="impSampleGeoJson">GeoJSON 示例</button>
+          </div>
+        </div>
+        <textarea id="import-data-paste" class="field-textarea mono" rows="4" data-i18n-ph="impPastePh" placeholder='支持粘贴 GPX (<gpx>...)、KML (<kml>...)、CSV 或 GeoJSON 文本…'></textarea>
         <div style="display:flex;justify-content:flex-end;margin-top:6px;">
           <button id="btn-imp-parse-text" class="mini-action-btn" type="button" data-i18n="impParsePreview">解析并预览</button>
         </div>
+        <div id="imp-pdf-panel" class="imp-pdf-card" hidden></div>
         <div id="imp-file-summary" class="imp-summary-bar" hidden></div>
         <div id="imp-file-preview" class="imp-preview-list"></div>
         <div style="display:flex;justify-content:flex-end;margin-top:10px;">
@@ -1359,6 +1378,7 @@
   <script src="starmap-workspace.js"></script>
   <script src="starmap-beta-edit.js"></script>
   <script src="starmap-local-io.js"></script>
+  <script src="starmap-local-doc-parsers.js"></script>
   <script src="starmap-ui.js"></script>
 </body>
 </html>

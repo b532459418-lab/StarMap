@@ -611,3 +611,83 @@ test('Phase 3: 4-Tier Template Center, Plaza Pack Detail + Overlay Clone, Dual-L
   expect(finalState.entriesACount).toBe(4)
   expect(finalState.hasOverlay).toBe(true)
 })
+
+test('Offline GPX, KML, text-layer PDF & scanned-PDF local pre-parser integrates end-to-end in Import Wizard', async ({ page }) => {
+  // Ensure an active local layer exists
+  await page.evaluate(async () => {
+    const app = window.StarMapApp
+    const ws = await app.getWorkspace()
+    const layer = window.StarMapWorkspace.instantiate({ layerId: 'doc-imp-layer', displayName: '离线导入测试层' }, 'travel')
+    await ws.save([layer], [])
+    app.applyWorkspace()
+    document.querySelector('#layer-pills [data-layer-id="doc-imp-layer"]').click()
+  })
+
+  // 1. GPX import via sample / text paste + commit
+  await page.evaluate(() => window.StarMapApp.openImportModal('file'))
+  await page.locator('[data-imp-sample="gpx"]').click()
+  await expect(page.locator('#imp-file-summary')).toContainText('GPX')
+  await expect(page.locator('#imp-file-preview .imp-preview-row')).toHaveCount(2)
+  await page.locator('#btn-imp-file-commit').click()
+  await settled(page)
+
+  // 2. KML import (Point + Polygon centroid) + commit
+  await page.evaluate(() => window.StarMapApp.openImportModal('file'))
+  await page.locator('[data-imp-sample="kml"]').click()
+  await expect(page.locator('#imp-file-summary')).toContainText('KML')
+  await expect(page.locator('#imp-file-preview .imp-preview-row')).toHaveCount(2)
+  await page.locator('#btn-imp-file-commit').click()
+  await settled(page)
+
+  // 3. Text-layer PDF import -> extracts 2 coordinate-bearing places offline & commits
+  await page.evaluate(async () => {
+    window.StarMapApp.openImportModal('file')
+    const s1 = 'BT /F1 12 Tf (Tokyo Field Guide: National Art Center 35.6653, 139.7264) Tj ET'
+    const s2 = 'BT /F1 12 Tf [(Page Two: ) -10 (SunnyHills Aoyama 35.6641, 139.7138)] TJ ET'
+    const pdfStr =
+      '%PDF-1.4\n' +
+      `1 0 obj\n<< /Type /Page /Length ${s1.length} >>\nstream\n${s1}\nendstream\nendobj\n` +
+      `2 0 obj\n<< /Type /Page /Length ${s2.length} >>\nstream\n${s2}\nendstream\nendobj\n%%EOF\n`
+    const bytes = new Uint8Array(pdfStr.length)
+    for (let i = 0; i < pdfStr.length; i += 1) bytes[i] = pdfStr.charCodeAt(i)
+    await window.StarMapApp.handleImportPdfBuffer(bytes, 'tokyo-arch-guide.pdf')
+  })
+  await expect(page.locator('#imp-pdf-panel')).toBeVisible()
+  await expect(page.locator('#imp-pdf-panel .imp-pdf-badge.text-pdf')).toBeVisible()
+  await expect(page.locator('#imp-file-preview .imp-preview-row')).toHaveCount(2)
+  await page.locator('#btn-imp-file-commit').click()
+  await settled(page)
+
+  // 4. Scanned / image-only PDF -> detects scanned_pdf & saves unplaced draft note offline
+  await page.evaluate(async () => {
+    window.StarMapApp.openImportModal('file')
+    const imgStream = 'q 500 0 0 700 0 0 cm /Im0 Do Q'
+    const pdfStr =
+      '%PDF-1.4\n' +
+      `1 0 obj\n<< /Type /Page /Length ${imgStream.length} >>\nstream\n${imgStream}\nendstream\nendobj\n%%EOF\n`
+    const bytes = new Uint8Array(pdfStr.length)
+    for (let i = 0; i < pdfStr.length; i += 1) bytes[i] = pdfStr.charCodeAt(i)
+    await window.StarMapApp.handleImportPdfBuffer(bytes, 'scanned-brochure.pdf')
+  })
+  await expect(page.locator('#imp-pdf-panel .imp-pdf-badge.scanned-pdf')).toBeVisible()
+  await expect(page.locator('#btn-imp-file-commit')).toBeDisabled()
+  await page.locator('#btn-imp-pdf-save-note').click()
+  await settled(page)
+
+  // Verify all 7 imported records (2 GPX + 2 KML + 2 Text-PDF + 1 Scanned-PDF draft) survive reload
+  await page.reload()
+  await page.waitForFunction(() => window.StarMapApp && !document.body.inert)
+  const persisted = await page.evaluate(async () => {
+    const ws = await window.StarMapApp.getWorkspace()
+    const entries = [...ws.rows.entries.values()].filter(e => e.layerId === 'doc-imp-layer')
+    return {
+      count: entries.length,
+      titles: entries.map(e => e.values.f_title),
+    }
+  })
+  expect(persisted.count).toBe(7)
+  expect(persisted.titles).toContain('哲学之道北口')
+  expect(persisted.titles).toContain('国立新美术馆')
+  expect(persisted.titles).toContain('National Art Center')
+  expect(persisted.titles).toContain('scanned-brochure')
+})

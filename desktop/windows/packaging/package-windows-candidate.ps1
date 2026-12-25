@@ -59,6 +59,7 @@ $requiredFiles = @(
   "Assets/starmap-workspace.js",
   "Assets/starmap-beta-edit.js",
   "Assets/starmap-local-io.js",
+  "Assets/starmap-local-doc-parsers.js",
   "Assets/starmap-ui.js",
   "Assets/vendor/maplibre-gl.js",
   "Assets/vendor/world-countries-110m.js"
