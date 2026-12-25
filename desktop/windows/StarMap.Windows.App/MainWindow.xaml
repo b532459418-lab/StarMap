@@ -7,13 +7,14 @@
 
     <Grid
         x:Name="RootGrid"
-        Background="#030816"
+        Background="#030712"
         AutomationProperties.AutomationId="WorkspaceRootGrid"
         AutomationProperties.Name="StarMap Spatial Atlas">
 
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="OnUndoAcceleratorInvoked" />
             <KeyboardAccelerator Key="N" Modifiers="Control" Invoked="OnNewRecordAcceleratorInvoked" />
+            <KeyboardAccelerator Key="K" Modifiers="Control" Invoked="OnSearchAcceleratorInvoked" />
         </Grid.KeyboardAccelerators>
 
         <Grid.RowDefinitions>
@@ -25,7 +26,7 @@
         <Grid
             x:Name="AppTitleBar"
             Grid.Row="0"
-            Background="#030816"
+            Background="#030712"
             Padding="14,0">
             <StackPanel
                 Orientation="Horizontal"
@@ -35,18 +36,18 @@
                 <TextBlock
                     Text="✦"
                     FontSize="12"
-                    Foreground="#38BDF8"
+                    Foreground="#7DD3FC"
                     VerticalAlignment="Center" />
                 <TextBlock
                     x:Name="TitleBarLabel"
                     Text="StarMap"
                     FontSize="12"
                     FontWeight="SemiBold"
-                    Foreground="#CBD5E1"
+                    Foreground="#E2E8F0"
                     VerticalAlignment="Center" />
                 <TextBlock
                     x:Name="TitleBarMeta"
-                    Text="SQLite 3.55.0 · 本地离线"
+                    Text="本地已就绪"
                     FontSize="11"
                     Foreground="#64748B"
                     VerticalAlignment="Center"
@@ -54,11 +55,11 @@
             </StackPanel>
         </Grid>
 
-        <!-- Full-Bleed 2026 Spatial Glass UI + MapLibre GL v5 3D Earth -->
+        <!-- Full-Bleed Obsidian Glass UI + MapLibre GL v5 3D Earth -->
         <Grid Grid.Row="1">
             <WebView2
                 x:Name="MapWebView"
-                DefaultBackgroundColor="#030816"
+                DefaultBackgroundColor="#030712"
                 HorizontalAlignment="Stretch"
                 VerticalAlignment="Stretch"
                 AutomationProperties.AutomationId="MapWebView"

@@ -88,6 +88,12 @@ public sealed partial class MainWindow : Window
         _ = ExecuteScriptAsync("if (window.StarMapApp) window.StarMapApp.openCheckinModal();");
     }
 
+    private void OnSearchAcceleratorInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        _ = ExecuteScriptAsync("if (window.StarMapApp && window.StarMapApp.openCommandPalette) window.StarMapApp.openCommandPalette();");
+    }
+
     private async Task InitializeMapWebViewAsync()
     {
         if (_webViewInitStarted)
@@ -286,15 +292,15 @@ public sealed partial class MainWindow : Window
     {
         var audit = _viewModel.RuntimeAudit;
         TitleBarMeta.Text = audit is not null
-            ? $"SQLite {audit.Version} · 本地离线"
-            : "本地离线就绪";
+            ? "本地已保存"
+            : "本地已就绪";
     }
 
     private void ApplyTitleBarTheme(bool isLight)
     {
-        var bgColor = isLight ? Color.FromArgb(255, 232, 240, 250) : Color.FromArgb(255, 3, 8, 22);
-        var titleColor = isLight ? Color.FromArgb(255, 15, 23, 42) : Color.FromArgb(255, 203, 213, 225);
-        var metaColor = isLight ? Color.FromArgb(255, 100, 116, 139) : Color.FromArgb(255, 100, 116, 139);
+        var bgColor = isLight ? Color.FromArgb(255, 232, 239, 248) : Color.FromArgb(255, 3, 7, 18);
+        var titleColor = isLight ? Color.FromArgb(255, 15, 23, 42) : Color.FromArgb(255, 226, 232, 240);
+        var metaColor = isLight ? Color.FromArgb(255, 93, 112, 138) : Color.FromArgb(255, 127, 146, 174);
 
         RootGrid.Background = new SolidColorBrush(bgColor);
         AppTitleBar.Background = new SolidColorBrush(bgColor);
