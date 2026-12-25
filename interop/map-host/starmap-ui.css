@@ -3391,6 +3391,102 @@ body.theme-light .ls-swatch-btn.active { border-color: #0f172a; }
   border: 1.5px dashed var(--border-strong);
   background: var(--input-bg);
   text-align: center;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+.import-drop-zone.drag-over {
+  border-color: var(--accent);
+  background: rgba(96, 165, 250, 0.08);
+}
+.imp-file-dropzone {
+  padding: 14px 16px;
+  margin-bottom: 10px;
+}
+.imp-format-chips {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.imp-format-chip {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--glass-card);
+  color: var(--ink-secondary);
+}
+.imp-sample-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.imp-pdf-card {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--glass-card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.imp-pdf-card[hidden] {
+  display: none;
+}
+.imp-pdf-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.imp-pdf-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+.imp-pdf-badge.text-pdf {
+  color: var(--emerald);
+  border-color: rgba(52, 211, 153, 0.4);
+  background: rgba(52, 211, 153, 0.1);
+}
+.imp-pdf-badge.scanned-pdf {
+  color: var(--amber);
+  border-color: rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.1);
+}
+body.theme-light .imp-pdf-badge.text-pdf {
+  color: #047857;
+  background: rgba(16, 185, 129, 0.1);
+}
+body.theme-light .imp-pdf-badge.scanned-pdf {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.12);
+}
+.imp-pdf-excerpt {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  max-height: 110px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .imp-summary-bar {
   margin-top: 10px;

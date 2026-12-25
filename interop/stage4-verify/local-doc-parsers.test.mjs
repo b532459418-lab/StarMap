@@ -101,6 +101,15 @@ test('extractPdfTextLayer extracts text PDFs (plain & FlateDecode) and classifie
   assert.equal(parsedScanned.classification, 'scanned_pdf')
   assert.equal(parsedScanned.needsMultimodalOcr, true)
   assert.equal(parsedScanned.charsPerPage, 0)
+
+  const geoPlaces = Parsers.extractGeoLinesFromPdfText(parsedText.text)
+  assert.equal(geoPlaces.length, 2)
+  assert.equal(geoPlaces[0].title, 'National Art Center')
+  assert.equal(geoPlaces[0].lat, 35.6653)
+  assert.equal(geoPlaces[0].lon, 139.7264)
+  assert.equal(geoPlaces[1].title, 'SunnyHills Aoyama by Kengo Kuma')
+  assert.equal(geoPlaces[1].lat, 35.6641)
+  assert.equal(geoPlaces[1].lon, 139.7138)
 })
 
 test('inspectLocalImportFile routes structured GPX/KML/CSV to 0-AI local mode and PDFs to text/scanned classification', async () => {

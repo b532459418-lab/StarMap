@@ -364,10 +364,49 @@
     };
   }
 
+  function extractGeoLinesFromPdfText(text) {
+    var lines = String(text || "").split(/\r?\n/);
+    var out = [];
+    var seen = new Set();
+    var coordRe = /(-?\d{1,2}\.\d{3,})\s*[,，]\s*(-?\d{1,3}\.\d{3,})/;
+    for (var i = 0; i < lines.length; i += 1) {
+      var raw = lines[i].trim();
+      if (!raw || /^---\s*Page\s+\d+\s*---$/i.test(raw)) continue;
+      var m = coordRe.exec(raw);
+      if (!m) continue;
+      var lat = parseValidNum(m[1], -90, 90);
+      var lon = parseValidNum(m[2], -180, 180);
+      if (lat === null || lon === null) continue;
+      var before = raw.slice(0, m.index).trim();
+      var cleaned = before
+        .replace(/^(?:page\s+[a-z0-9]+\s*[:：\-–—]\s*)/i, "")
+        .replace(/^[\d.\-•*)\]]+\s*/, "")
+        .replace(/[:：\-–—(,，\s]+$/, "")
+        .trim();
+      if (cleaned.indexOf(":") > 0 && cleaned.length > 36) {
+        var afterColon = cleaned.slice(cleaned.indexOf(":") + 1).trim();
+        if (afterColon.length >= 4) cleaned = afterColon;
+      }
+      var title = cleaned || ("PDF 提取坐标 #" + (out.length + 1));
+      var key = title.toLowerCase() + "|" + lat.toFixed(4) + "|" + lon.toFixed(4);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        title: title,
+        lat: lat,
+        lon: lon,
+        note: raw,
+        status: "queued"
+      });
+    }
+    return out;
+  }
+
   root.StarMapLocalDocParsers = {
     parseGpxText: parseGpxText,
     parseKmlText: parseKmlText,
     extractPdfTextLayer: extractPdfTextLayer,
+    extractGeoLinesFromPdfText: extractGeoLinesFromPdfText,
     inspectLocalImportFile: inspectLocalImportFile
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);
