@@ -7,7 +7,7 @@
 
     <Grid
         x:Name="RootGrid"
-        Background="#030712"
+        Background="#050608"
         AutomationProperties.AutomationId="WorkspaceRootGrid"
         AutomationProperties.Name="StarMap Spatial Atlas">
 
@@ -26,7 +26,7 @@
         <Grid
             x:Name="AppTitleBar"
             Grid.Row="0"
-            Background="#030712"
+            Background="#050608"
             Padding="14,0">
             <StackPanel
                 Orientation="Horizontal"
@@ -59,7 +59,7 @@
         <Grid Grid.Row="1">
             <WebView2
                 x:Name="MapWebView"
-                DefaultBackgroundColor="#030712"
+                DefaultBackgroundColor="#050608"
                 HorizontalAlignment="Stretch"
                 VerticalAlignment="Stretch"
                 AutomationProperties.AutomationId="MapWebView"

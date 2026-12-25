@@ -441,3 +441,97 @@ test('N37/S1: Kanban & Calendar views share canonical records without duplicatin
   expect(after.layerHits).toBe(1)
   expect(after.allHits).toBe(2)
 })
+
+test('Phase 2: Tier 3 Full Place Page (blocks + N35 repeatable records), Table sort, Kanban group-by, Calendar month grid, Layer Style & Local GeoJSON import survive reload', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.StarMapApp
+    const ws = await app.getWorkspace()
+    const arch = window.StarMapWorkspace.instantiate({ layerId: 'p2-arch', displayName: '东亚建筑' }, 'architecture')
+    await ws.save([arch], [
+      { entryId: 'p2-a', layerId: 'p2-arch', values: { f_title: '直岛地中美术馆', f_status: 'visited', f_year: 2004, f_date: '2026-12-10', building_type: 'building_type_0', f_point: { lat: 34.4519, lon: 133.9854 } } },
+      { entryId: 'p2-b', layerId: 'p2-arch', values: { f_title: '轻井泽石之教堂', f_status: 'queued', f_year: 1988, f_date: '2026-12-18', building_type: 'building_type_1', f_point: { lat: 36.3612, lon: 138.5877 } } },
+    ])
+    app.applyWorkspace()
+    document.querySelector('#layer-pills [data-layer-id="p2-arch"]').click()
+    app.selectEntry('p2-a', true)
+  })
+
+  // Open Tier 3 Full Place Page from Detail Card
+  await page.locator('#btn-detail-fullpage').click()
+  await expect(page.locator('#page-place-full')).toHaveClass(/active/)
+  await expect(page.locator('#place-full-title-input')).toHaveValue('直岛地中美术馆')
+
+  // Add Notion Content Blocks
+  await page.locator('#place-full-tabs [data-place-tab="blocks"]').click()
+  await page.locator('[data-add-block="heading"]').click()
+  await page.locator('[data-add-block="checklist"]').click()
+  await settled(page)
+  await expect(page.locator('#place-blocks-list .doc-block-row')).toHaveCount(2)
+
+  // Add Independent Repeatable Sub-Record (N35: 0 extra layers)
+  const layersBefore = await page.evaluate(async () => (await window.StarMapApp.getWorkspace()).rows.layers.size)
+  await page.locator('#place-full-tabs [data-place-tab="repeatable"]').click()
+  await page.locator('#rep-date').fill('2026-12-20')
+  await page.locator('#rep-title').fill('冬日清晨复访')
+  await page.locator('#rep-metric').fill('4.9 分')
+  await page.locator('#form-rep-add [type=submit]').click()
+  await settled(page)
+  await expect(page.locator('#rep-records-list .rep-item-card')).toHaveCount(1)
+
+  // Verify Calendar Month Grid + Archive Buckets both render
+  await page.evaluate(() => window.StarMapApp.setView('calendar'))
+  await expect(page.locator('#calendar-month-panel .cal-day-cell').first()).toBeVisible()
+  await expect(page.locator('#calendar-grid .calendar-bucket').first()).toBeVisible()
+
+  // Verify Kanban Group-By custom select field
+  await page.evaluate(() => window.StarMapApp.setView('kanban'))
+  await page.locator('#kanban-group-by').selectOption('building_type')
+  await expect(page.locator('#kanban-board [data-kanban-col="building_type_0"] [data-kanban-entry-id="p2-a"]')).toHaveCount(1)
+
+  // Verify Table Sort
+  await page.evaluate(() => window.StarMapApp.setView('table'))
+  await page.locator('[data-sort-col="f_year"]').click()
+  await expect(page.locator('#pro-table-body tr[data-entry-id]').first()).toHaveAttribute('data-entry-id', 'p2-b')
+
+  // Verify Layer Settings & Map Label Style Modal
+  await page.locator('#btn-table-layer-settings').click()
+  await page.locator('#ls-form-grid [data-ls-form="pill"]').click()
+  await page.locator('#btn-ls-save').click()
+  await settled(page)
+
+  // Verify Local GeoJSON Import Wizard (0 bytes uploaded)
+  await page.locator('#btn-table-import').click()
+  await page.locator('#import-data-paste').fill(JSON.stringify({
+    type: 'FeatureCollection',
+    features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [121.5471, 29.8184] }, properties: { title: '宁波历史博物馆', year: 2008 } }],
+  }))
+  await page.locator('#btn-imp-parse-text').click()
+  await expect(page.locator('#imp-file-preview .imp-preview-row')).toHaveCount(1)
+  await page.locator('#btn-imp-file-commit').click()
+  await settled(page)
+
+  // Reload and confirm blocks, repeatable records (0 extra layers), label style, and imported record persisted
+  await page.reload()
+  await page.waitForFunction(() => window.StarMapApp && !document.body.inert)
+  const persisted = await page.evaluate(async () => {
+    const ws = await window.StarMapApp.getWorkspace()
+    const layer = ws.rows.layers.get('p2-arch')
+    const recA = ws.rows.entries.get('p2-a')
+    const entries = [...ws.rows.entries.values()].filter(e => e.layerId === 'p2-arch')
+    return {
+      layerCount: ws.rows.layers.size,
+      blockCount: (recA.values._blocks || []).length,
+      repCount: (recA.values._repeatable || []).length,
+      repTitle: recA.values._repeatable?.[0]?.title,
+      labelForm: layer.labelStyle?.form,
+      entryTitles: entries.map(e => e.values.f_title),
+    }
+  })
+
+  expect(persisted.layerCount).toBe(layersBefore)
+  expect(persisted.blockCount).toBe(2)
+  expect(persisted.repCount).toBe(1)
+  expect(persisted.repTitle).toBe('冬日清晨复访')
+  expect(persisted.labelForm).toBe('pill')
+  expect(persisted.entryTitles).toContain('宁波历史博物馆')
+})
