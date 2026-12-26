@@ -2394,6 +2394,15 @@
       const p=document.createElement("div"); p.textContent=value;
       document.getElementById("detail-story").appendChild(p);
     }
+    if (rec.values && rec.values._preservedRaw && typeof rec.values._preservedRaw === "object" && !Array.isArray(rec.values._preservedRaw)) {
+      var rawEntries = Object.entries(rec.values._preservedRaw).filter(function (kv) { return kv[1] != null && kv[1] !== ""; });
+      if (rawEntries.length) {
+        var rawDiv = document.createElement("div");
+        rawDiv.dataset.preservedRaw = "1";
+        rawDiv.textContent = "保留原文 · " + rawEntries.map(function (kv) { return kv[0] + ": " + kv[1]; }).join(" | ");
+        document.getElementById("detail-story").appendChild(rawDiv);
+      }
+    }
     renderDetailFieldBlocks(layer, rec);
     var repCountEl = document.getElementById("detail-rep-count");
     if (repCountEl) {
@@ -5171,6 +5180,23 @@
           cfHost.appendChild(wrap);
         });
       }
+      if (rec.values && rec.values._preservedRaw && typeof rec.values._preservedRaw === "object" && !Array.isArray(rec.values._preservedRaw)) {
+        var pfRawPairs = Object.entries(rec.values._preservedRaw).filter(function (kv) { return kv[1] != null && kv[1] !== ""; });
+        if (pfRawPairs.length) {
+          var rawRow = document.createElement("div");
+          rawRow.className = "notion-prop-row";
+          rawRow.dataset.preservedRaw = "1";
+          var rawLbl = document.createElement("label");
+          rawLbl.className = "notion-prop-lbl";
+          rawLbl.textContent = isEn ? "Preserved Raw" : "保留原文";
+          var rawVal = document.createElement("div");
+          rawVal.className = "notion-prop-input";
+          rawVal.textContent = pfRawPairs.map(function (kv) { return kv[0] + ": " + kv[1]; }).join(" | ");
+          rawRow.appendChild(rawLbl);
+          rawRow.appendChild(rawVal);
+          cfHost.appendChild(rawRow);
+        }
+      }
     }
 
     // Tab 2: Notion-Style Content Blocks
@@ -5559,7 +5585,11 @@
   var fileInputVersion = 0;
   var photoReadSeq = 0;
   var photoInputVersion = 0;
-  var fileColumnDraft = null; // { headers: string[], selectedColumns: string[] }
+  var fileColumnDraft = null; // { headers: string[], targetLayerId: string, selectedColumns: string[], plan: ColumnPlanItem[] }
+  var backupRestoreDraft = null; // { status, sessionId, readSeq, parsed, rawDigest, workspaceRef }
+  var backupReadSeq = 0;
+  var lastCsvExportNotice = null;
+  var pendingCsvExportLayerId = null;
   var committedImportBatchKeys = new Set();
 
   function createEmptyImportBatch(kind) {
@@ -5581,12 +5611,15 @@
       targetLayerId: "",
       headers: [],
       selectedColumns: null,
+      columnPlan: null,
+      newFieldsToCreate: [],
       columnSignature: "",
       items: [],
       page: 0,
       pageSize: IMPORT_PREVIEW_PAGE_SIZE,
       summaryOverride: "",
       invalidReason: "",
+      preparedLayers: null,
       preparedRecords: null,
       workspaceRef: null
     };
@@ -5644,15 +5677,33 @@
     if (desired) sel.value = desired;
   }
 
-  function getColumnSignature(headers, selectedColumns) {
+  function getColumnSignature(headers, selectedColumns, columnPlan) {
+    if (Array.isArray(columnPlan) && columnPlan.length) {
+      return columnPlan.map(function (p) {
+        return [
+          p.column || "",
+          p.mode || "unassigned",
+          p.targetFieldKey || "",
+          p.newFieldKey || "",
+          p.newFieldLabel || "",
+          p.newFieldType || ""
+        ].join("\u001e");
+      }).join("\u001f");
+    }
     if (!Array.isArray(headers) || !headers.length) return "";
     var active = Array.isArray(selectedColumns) ? selectedColumns.slice() : headers.slice();
     return headers.join("\u001f") + "=>" + active.join("\u001f");
   }
 
   function getLiveFileColumnSignature(batch) {
+    if (fileColumnDraft && Array.isArray(fileColumnDraft.plan) && fileColumnDraft.plan.length) {
+      return getColumnSignature(fileColumnDraft.headers, fileColumnDraft.selectedColumns, fileColumnDraft.plan);
+    }
     if (fileColumnDraft && Array.isArray(fileColumnDraft.headers) && fileColumnDraft.headers.length) {
       return getColumnSignature(fileColumnDraft.headers, fileColumnDraft.selectedColumns);
+    }
+    if (batch && Array.isArray(batch.columnPlan) && batch.columnPlan.length) {
+      return getColumnSignature(batch.headers, batch.selectedColumns, batch.columnPlan);
     }
     if (batch && batch.headers && batch.headers.length) {
       return getColumnSignature(batch.headers, batch.selectedColumns);
@@ -5682,7 +5733,54 @@
     }
   }
 
-  function renderImportFileColumns(headers, selectedColumns) {
+  function getImportColumnPlan() {
+    if (fileColumnDraft && Array.isArray(fileColumnDraft.plan)) {
+      return cloneDeep(fileColumnDraft.plan);
+    }
+    if (importState.file && Array.isArray(importState.file.columnPlan)) {
+      return cloneDeep(importState.file.columnPlan);
+    }
+    return [];
+  }
+
+  function updateColumnDraftAndInvalidate(columnName, mutator) {
+    if (!fileColumnDraft || !Array.isArray(fileColumnDraft.plan)) return false;
+    var item = fileColumnDraft.plan.find(function (p) { return p.column === columnName; });
+    if (!item) return false;
+    mutator(item);
+    var targetsByKey = new Map();
+    (item.compatibleTargets || []).forEach(function (t) { targetsByKey.set(t.key, t); });
+    if (item.mode !== "unassigned") item.error = "";
+    if (localIO && typeof localIO.describeColumnDisposition === "function") {
+      item.explanation = localIO.describeColumnDisposition(item, targetsByKey);
+    }
+    fileColumnDraft.selectedColumns = fileColumnDraft.plan
+      .filter(function (p) { return p.mode !== "ignore"; })
+      .map(function (p) { return p.column; });
+    fileReadSeq++;
+    renderImportFileColumns(fileColumnDraft.headers, fileColumnDraft.selectedColumns, fileColumnDraft.plan);
+    invalidateImportBatch("file", "columns_changed", { keepColumnsUi: true, keepColumnDraft: true });
+    return true;
+  }
+
+  function setImportColumnDisposition(columnName, patch) {
+    if (!patch || typeof patch !== "object") return false;
+    return updateColumnDraftAndInvalidate(columnName, function (item) {
+      if (typeof patch.mode === "string") {
+        if (item.mode !== "ignore" && patch.mode === "ignore") item._prevMode = item.mode;
+        item.mode = patch.mode;
+      }
+      if (patch.targetFieldKey !== undefined) item.targetFieldKey = String(patch.targetFieldKey || "").trim();
+      if (patch.newFieldKey !== undefined) item.newFieldKey = String(patch.newFieldKey || "").trim();
+      if (patch.newFieldLabel !== undefined) item.newFieldLabel = String(patch.newFieldLabel || "").trim();
+      if (patch.newFieldType !== undefined) item.newFieldType = String(patch.newFieldType || "").trim();
+      if (item.mode === "map" && !item.targetFieldKey && Array.isArray(item.compatibleTargets) && item.compatibleTargets.length) {
+        item.targetFieldKey = item.compatibleTargets[0].key;
+      }
+    });
+  }
+
+  function renderImportFileColumns(headers, selectedColumns, columnPlan) {
     var box = el("imp-file-columns");
     if (!box) return;
     if (!Array.isArray(headers) || !headers.length) {
@@ -5691,31 +5789,145 @@
       return;
     }
     var isEn = appState.locale === "en";
-    var selectedSet = new Set(Array.isArray(selectedColumns) ? selectedColumns : headers);
+    var plan = Array.isArray(columnPlan) && columnPlan.length
+      ? columnPlan
+      : (fileColumnDraft && Array.isArray(fileColumnDraft.plan) ? fileColumnDraft.plan : null);
+
     box.hidden = false;
-    box.innerHTML =
-      '<span style="color:var(--ink-muted);font-weight:600;">' +
-        (isEn ? "CSV Columns:" : "导入列选择：") +
-      '</span>' +
-      headers.map(function (col) {
-        var checked = selectedSet.has(col) ? " checked" : "";
-        return (
-          '<label class="imp-col-chip">' +
-            '<input type="checkbox" data-imp-col="' + escapeHtml(col) + '"' + checked + ' />' +
-            '<span>' + escapeHtml(col) + '</span>' +
-          '</label>'
-        );
-      }).join("");
-    box.querySelectorAll("input[data-imp-col]").forEach(function (cb) {
-      cb.onchange = function () {
-        var nextCols = [];
-        box.querySelectorAll("input[data-imp-col]").forEach(function (item) {
-          if (item.checked) nextCols.push(item.getAttribute("data-imp-col"));
-        });
-        fileColumnDraft = { headers: headers.slice(), selectedColumns: nextCols };
-        fileReadSeq++;
-        invalidateImportBatch("file", "columns_changed", { keepColumnsUi: true });
-      };
+    if (!plan) {
+      var selectedSet = new Set(Array.isArray(selectedColumns) ? selectedColumns : headers);
+      box.innerHTML =
+        '<div class="imp-col-plan-head"><span>' +
+          (isEn ? "CSV Columns:" : "导入列选择：") +
+        '</span></div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:6px;">' +
+        headers.map(function (col) {
+          var checked = selectedSet.has(col) ? " checked" : "";
+          return (
+            '<label class="imp-col-chip">' +
+              '<input type="checkbox" data-imp-col="' + escapeHtml(col) + '"' + checked + ' />' +
+              '<span>' + escapeHtml(col) + '</span>' +
+            '</label>'
+          );
+        }).join("") + '</div>';
+      box.querySelectorAll("input[data-imp-col]").forEach(function (cb) {
+        cb.onchange = function () {
+          var nextCols = [];
+          box.querySelectorAll("input[data-imp-col]").forEach(function (item) {
+            if (item.checked) nextCols.push(item.getAttribute("data-imp-col"));
+          });
+          fileColumnDraft = { headers: headers.slice(), targetLayerId: getImportTargetLayerId(), selectedColumns: nextCols, plan: null };
+          fileReadSeq++;
+          invalidateImportBatch("file", "columns_changed", { keepColumnsUi: true, keepColumnDraft: true });
+        };
+      });
+      return;
+    }
+
+    var creatableTypes = [
+      ["text", "文本"],
+      ["number", "数字"],
+      ["integer", "整数"],
+      ["date", "日期"],
+      ["boolean", "是非"],
+      ["url", "网址"],
+      ["email", "邮箱"]
+    ];
+
+    var headHtml =
+      '<div class="imp-col-plan-head">' +
+        '<span>' + (isEn ? "CSV Column Destinations (unhandled columns are never silently dropped)" : "逐列导入去向说明（未处理列不会静默舍弃；变更去向后需重新解析预览）") + '</span>' +
+        '<span>' + plan.length + (isEn ? " cols" : " 列") + '</span>' +
+      '</div>';
+
+    var rowsHtml = plan.map(function (item) {
+      var col = item.column;
+      var activeChecked = item.mode !== "ignore" ? " checked" : "";
+      var hasErr = Boolean(item.error || item.mode === "unassigned");
+      var sampleHint = Array.isArray(item.samples) && item.samples.length
+        ? (" · 示例：" + item.samples.slice(0, 2).join(" / "))
+        : "";
+      var modeOpts =
+        (item.mode === "unassigned" ? '<option value="unassigned">未处理（必选去向）</option>' : '') +
+        '<option value="create">新建字段</option>' +
+        '<option value="map">映射同类型已有字段</option>' +
+        '<option value="preserve_raw">保留原文</option>' +
+        '<option value="ignore">明确忽略</option>';
+      var extraCtrl = "";
+      if (item.mode === "map") {
+        var targets = Array.isArray(item.compatibleTargets) ? item.compatibleTargets : [];
+        var targetOpts = targets.length
+          ? '<option value="">请选择同类型字段…</option>' + targets.map(function (t) {
+              return '<option value="' + escapeHtml(t.key) + '">' + escapeHtml(t.label + " (" + t.key + ")") + '</option>';
+            }).join("")
+          : '<option value="">无同类型已有字段</option>';
+        extraCtrl = '<select class="imp-col-select" data-imp-col-target="' + escapeHtml(col) + '" aria-label="目标字段">' + targetOpts + '</select>';
+      } else if (item.mode === "create") {
+        extraCtrl =
+          '<select class="imp-col-select" data-imp-col-type="' + escapeHtml(col) + '" aria-label="新建字段类型">' +
+            creatableTypes.map(function (pair) {
+              return '<option value="' + pair[0] + '">' + pair[1] + '</option>';
+            }).join("") +
+          '</select>';
+      }
+      var descText = item.error ? ("⚠ " + item.error) : (item.explanation || "");
+      return (
+        '<div class="imp-col-row' + (hasErr ? ' has-error' : '') + '" data-imp-col-row="' + escapeHtml(col) + '" data-imp-col-mode-state="' + escapeHtml(item.mode) + '">' +
+          '<input type="checkbox" data-imp-col="' + escapeHtml(col) + '"' + activeChecked + ' />' +
+          '<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' +
+            '<strong>' + escapeHtml(col) + '</strong>' +
+            '<span style="color:var(--ink-muted);font-size:10.5px;">' + escapeHtml(sampleHint) + '</span>' +
+          '</div>' +
+          '<div class="imp-col-controls">' +
+            '<select class="imp-col-select" data-imp-col-mode="' + escapeHtml(col) + '" aria-label="列去向">' + modeOpts + '</select>' +
+            extraCtrl +
+          '</div>' +
+          '<div class="imp-col-desc' + (hasErr ? ' error' : '') + '" data-imp-col-desc="' + escapeHtml(col) + '">' + escapeHtml(descText) + '</div>' +
+        '</div>'
+      );
+    }).join("");
+
+    box.innerHTML = headHtml + rowsHtml;
+
+    // Bind values & handlers explicitly so both real browsers and DOM harnesses stay in sync
+    plan.forEach(function (item) {
+      var col = item.column;
+      var cb = box.querySelector('input[data-imp-col="' + col.replace(/"/g, '\\"') + '"]');
+      var modeSel = box.querySelector('select[data-imp-col-mode="' + col.replace(/"/g, '\\"') + '"]');
+      var targetSel = box.querySelector('select[data-imp-col-target="' + col.replace(/"/g, '\\"') + '"]');
+      var typeSel = box.querySelector('select[data-imp-col-type="' + col.replace(/"/g, '\\"') + '"]');
+      if (modeSel) {
+        modeSel.value = item.mode;
+        modeSel.onchange = function () {
+          var nextMode = modeSel.value;
+          setImportColumnDisposition(col, { mode: nextMode });
+        };
+      }
+      if (targetSel) {
+        targetSel.value = item.targetFieldKey || "";
+        targetSel.onchange = function () {
+          setImportColumnDisposition(col, { mode: "map", targetFieldKey: targetSel.value });
+        };
+      }
+      if (typeSel) {
+        typeSel.value = item.newFieldType || "text";
+        typeSel.onchange = function () {
+          setImportColumnDisposition(col, { mode: "create", newFieldType: typeSel.value });
+        };
+      }
+      if (cb) {
+        cb.checked = item.mode !== "ignore";
+        cb.onchange = function () {
+          if (!cb.checked) {
+            setImportColumnDisposition(col, { mode: "ignore" });
+          } else {
+            var restored = item._prevMode && item._prevMode !== "ignore"
+              ? item._prevMode
+              : (item.targetFieldKey ? "map" : "create");
+            setImportColumnDisposition(col, { mode: restored });
+          }
+        };
+      }
     });
   }
 
@@ -5770,13 +5982,17 @@
     photoReadSeq++;
     invalidateImportBatch("file", reason || "layer_changed");
     invalidateImportBatch("photos", reason || "layer_changed");
+    renderBackupExportNotice();
   }
 
   function onWorkspaceAppliedForImport() {
     syncImportTargetLayerSelect();
+    renderBackupExportNotice();
     if (suppressImportInvalidationOnApply) return;
     fileReadSeq++;
     photoReadSeq++;
+    backupReadSeq++;
+    clearBackupRestoreDraft();
     invalidateImportBatch("file", "workspace_reloaded");
     invalidateImportBatch("photos", "workspace_reloaded");
   }
@@ -5789,14 +6005,42 @@
     if (el("import-backup-file")) el("import-backup-file").value = "";
   }
 
+  function setBackupStatusBanner(message, level) {
+    var node = el("imp-backup-status");
+    if (!node) return;
+    if (!message) {
+      node.hidden = true;
+      node.textContent = "";
+      node.classList.remove("error");
+      return;
+    }
+    node.hidden = false;
+    node.textContent = message;
+    node.classList.toggle("error", level === "error");
+  }
+
+  function clearBackupRestoreDraft(message, level) {
+    backupRestoreDraft = null;
+    var panel = el("imp-backup-restore-panel");
+    var summary = el("imp-backup-restore-summary");
+    var btn = el("btn-bak-restore-commit");
+    if (panel) panel.hidden = true;
+    if (summary) summary.textContent = "";
+    if (btn) btn.disabled = true;
+    if (el("import-backup-file")) el("import-backup-file").value = "";
+    setBackupStatusBanner(message || "", level);
+  }
+
   function closeImportModal(reason) {
     var modal = el("modal-import");
     importSessionId++;
     fileReadSeq++;
     photoReadSeq++;
+    backupReadSeq++;
     fileInputVersion++;
     photoInputVersion++;
     fileColumnDraft = null;
+    clearBackupRestoreDraft();
     clearImportSourceInputs();
     invalidateImportBatch("file", "session_closed");
     invalidateImportBatch("photos", "session_closed");
@@ -5814,12 +6058,74 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
-  function exportActiveLayer(format) {
+  function inspectCsvExport(layerId, mediaOverride) {
+    if (!localIO || typeof localIO.inspectCsvExportLimitations !== "function") return null;
+    var targetLayer = layerId
+      ? (appState.layers.find(function (l) { return l.layerId === layerId; }) || getActiveLayer())
+      : getActiveLayer();
+    var records = targetLayer && targetLayer.layerId ? recordsFor(targetLayer.layerId) : [];
+    var mediaInfo = mediaOverride || { photosByEntry: localPhotos };
+    var report = localIO.inspectCsvExportLimitations(targetLayer, records, mediaInfo);
+    lastCsvExportNotice = report;
+    return report;
+  }
+
+  async function inspectCsvExportAsync(layerId) {
+    var originals = [];
+    var photos = [];
+    if (workspace && typeof workspace.originals === "function") {
+      try { originals = await workspace.originals(); } catch (_) { originals = []; }
+    }
+    if (workspace && typeof workspace.photos === "function") {
+      try { photos = await workspace.photos(); } catch (_) { photos = []; }
+    }
+    return inspectCsvExport(layerId, {
+      photos: photos.length ? photos : Object.keys(localPhotos).map(function (eid) { return { entryId: eid }; }),
+      originals: originals
+    });
+  }
+
+  function renderBackupExportNotice() {
+    var node = el("imp-csv-loss-notice");
+    if (!node || !localIO) return;
+    var report = inspectCsvExport(appState.activeLayerId);
+    if (!report) {
+      node.textContent = "";
+      return;
+    }
+    node.textContent = "导出前说明：" + report.summary;
+  }
+
+  async function openCsvExportWarningModal(layerId) {
+    pendingCsvExportLayerId = layerId || appState.activeLayerId;
+    var report = await inspectCsvExportAsync(pendingCsvExportLayerId);
+    var sumEl = el("csv-warn-summary");
+    var listEl = el("csv-warn-list");
+    if (sumEl && report) sumEl.textContent = report.summary;
+    if (listEl && report) {
+      listEl.innerHTML = (report.limitations || []).map(function (item) {
+        return '<li><strong>' + escapeHtml(item.label) + '</strong>：' + escapeHtml(item.detail) + '</li>';
+      }).join("");
+    }
+    var m = el("modal-csv-export-warn");
+    if (m) m.classList.add("open");
+    return report;
+  }
+
+  function exportActiveLayer(format, opts) {
     if (!localIO) return showToast("本地导入导出模块未加载");
-    var layer = getActiveLayer();
-    var records = getActiveRecords();
-    var safeName = String(layer.displayName || "starmap-layer").replace(/[\\/:*?"<>|]/g, "_");
+    var options = opts && typeof opts === "object" ? opts : {};
+    var layer = options.layerId
+      ? (appState.layers.find(function (l) { return l.layerId === options.layerId; }) || getActiveLayer())
+      : getActiveLayer();
+    var records = layer && layer.layerId ? recordsFor(layer.layerId) : [];
+    var safeName = String((layer && layer.displayName) || "starmap-layer").replace(/[\\/:*?"<>|]/g, "_");
     if (format === "csv") {
+      inspectCsvExport(layer && layer.layerId);
+      if (options.requireConfirm && !options.confirmed) {
+        openCsvExportWarningModal(layer && layer.layerId);
+        return null;
+      }
       var csv = localIO.exportLayerToCsv(layer, records, formatTagLabel);
       triggerDownloadFile(safeName + ".csv", csv, "text/csv;charset=utf-8");
       showToast(appState.locale === "en" ? ("Exported " + records.length + " rows to CSV") : ("已导出 " + records.length + " 条记录到 CSV"));
@@ -5831,19 +6137,266 @@
       showToast(appState.locale === "en" ? ("Exported " + records.length + " features to GeoJSON") : ("已导出 " + records.length + " 条记录到 GeoJSON"));
       return gj;
     }
-    var full = exportFullBackup();
-    return full;
+    return exportFullBackup();
   }
 
-  function exportFullBackup() {
+  function uint8ToBase64(bytes) {
+    var u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    var binary = "";
+    for (var i = 0; i < u8.length; i += 8192) {
+      binary += String.fromCharCode.apply(null, u8.subarray(i, Math.min(u8.length, i + 8192)));
+    }
+    return btoa(binary);
+  }
+
+  function base64ToUint8(b64) {
+    var binary = atob(String(b64 || ""));
+    var out = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+    return out;
+  }
+
+  async function readOriginalBytesForBackup(orig) {
+    if (!orig) return null;
+    var blob = orig.blob;
+    if (blob && typeof blob.arrayBuffer === "function") {
+      return new Uint8Array(await blob.arrayBuffer());
+    }
+    if (blob && blob._bytes instanceof Uint8Array) {
+      return new Uint8Array(blob._bytes);
+    }
+    if (typeof orig.dataBase64 === "string" && orig.dataBase64) {
+      return base64ToUint8(orig.dataBase64);
+    }
+    return null;
+  }
+
+  async function exportFullBackup() {
     if (!localIO) return null;
     var mapByLayer = Object.create(null);
     appState.layers.forEach(function (l) { mapByLayer[l.layerId] = recordsFor(l.layerId); });
-    var json = localIO.exportWorkspaceBackupJson(appState.layers, mapByLayer);
+    var photos = [];
+    var rawOriginals = [];
+    if (workspace && typeof workspace.photos === "function") {
+      try { photos = await workspace.photos(); } catch (_) { photos = []; }
+    }
+    if (!photos.length) {
+      Object.keys(localPhotos).forEach(function (eid) {
+        if (localPhotos[eid]) photos.push({ entryId: eid, dataUrl: localPhotos[eid] });
+      });
+    }
+    if (workspace && typeof workspace.originals === "function") {
+      try { rawOriginals = await workspace.originals(); } catch (_) { rawOriginals = []; }
+    }
+    var serializedOriginals = [];
+    for (var i = 0; i < rawOriginals.length; i++) {
+      var orig = rawOriginals[i];
+      var bytes = await readOriginalBytesForBackup(orig);
+      if (!bytes || !bytes.byteLength) continue;
+      var digest = orig.sha256 || await computeSha256Hex(bytes);
+      serializedOriginals.push({
+        mediaId: orig.mediaId,
+        entryId: orig.entryId,
+        name: orig.name || "attachment.bin",
+        type: orig.type || (orig.blob && orig.blob.type) || "application/octet-stream",
+        size: bytes.byteLength,
+        sha256: digest,
+        dataBase64: uint8ToBase64(bytes)
+      });
+    }
+    var json = localIO.exportWorkspaceBackupJson(appState.layers, mapByLayer, {
+      photos: photos,
+      originals: serializedOriginals
+    });
     var stamp = new Date().toISOString().slice(0, 10);
     triggerDownloadFile("StarMap-Backup-" + stamp + ".starmap.json", json, "application/json;charset=utf-8");
-    showToast(appState.locale === "en" ? "Full local backup exported" : "已导出全库离线备份文件 (.starmap.json)");
+    showToast(appState.locale === "en"
+      ? ("Full local backup exported (" + appState.layers.length + " layers, " + photos.length + " covers, " + serializedOriginals.length + " originals)")
+      : ("已导出完整备份（" + appState.layers.length + " 个图层 · " + photos.length + " 张封面 · " + serializedOriginals.length + " 个原始附件）"));
     return json;
+  }
+
+  function stageBackupRestoreFromText(text, filename, ctx) {
+    if (!localIO || typeof localIO.parseWorkspaceBackupJson !== "function") return { ok: false, error: "备份解析器不可用" };
+    var mySession = ctx ? ctx.sessionId : importSessionId;
+    var mySeq = ctx ? ctx.readSeq : (++backupReadSeq);
+    var wsRef = ctx ? ctx.workspaceRef : workspace;
+    var parsed = localIO.parseWorkspaceBackupJson(text);
+    if (!parsed.ok) {
+      clearBackupRestoreDraft(parsed.error || "无效的备份文件", "error");
+      showToast(parsed.error || "无效的备份文件");
+      return parsed;
+    }
+    backupRestoreDraft = {
+      status: "ready",
+      sessionId: mySession,
+      readSeq: mySeq,
+      workspaceRef: wsRef,
+      parsed: parsed,
+      rawDigest: hashStringPair(String(text || ""))
+    };
+    var panel = el("imp-backup-restore-panel");
+    var summary = el("imp-backup-restore-summary");
+    var btn = el("btn-bak-restore-commit");
+    if (panel) panel.hidden = false;
+    if (summary) {
+      var s = parsed.summary;
+      summary.textContent =
+        "备份已校验（" + (filename || parsed.backupFormat) + "）：" +
+        "图层 " + s.layerCount + " 个 · 记录 " + s.entryCount + " 条 · " +
+        "关联关系 " + s.relationCount + " 条 · 封面附件 " + s.photoCount + " 张 · 原始附件 " + s.originalCount + " 个" +
+        (s.attachmentFieldItemCount ? (" · 附件字段项 " + s.attachmentFieldItemCount + " 条") : "") +
+        "。恢复将保留图层结构、关系引用与附件原件，不保留备份源文件。";
+    }
+    if (btn) btn.disabled = failed;
+    setBackupStatusBanner("");
+    return parsed;
+  }
+
+  async function handleBackupRestoreFile(file) {
+    if (!file) return null;
+    var mySession = importSessionId;
+    var mySeq = ++backupReadSeq;
+    var wsRef = workspace;
+    clearBackupRestoreDraft();
+    var txt;
+    try {
+      txt = await file.text();
+    } catch (err) {
+      if (mySession !== importSessionId || mySeq !== backupReadSeq || wsRef !== workspace) return { ok: false, stale: true };
+      clearBackupRestoreDraft((err && err.message) || "备份文件读取失败", "error");
+      return { ok: false, error: err && err.message };
+    }
+    if (mySession !== importSessionId || mySeq !== backupReadSeq || wsRef !== workspace) {
+      return { ok: false, stale: true };
+    }
+    if (el("import-backup-file")) el("import-backup-file").value = "";
+    return stageBackupRestoreFromText(txt, file.name || "backup.starmap.json", {
+      sessionId: mySession,
+      readSeq: mySeq,
+      workspaceRef: wsRef
+    });
+  }
+
+  async function restoreParsedBackup(parsed) {
+    if (!parsed || !parsed.ok || !workspace || failed) return { ok: false, error: "无法执行恢复" };
+    var layersToSave = parsed.layers.map(function (l) { return model.layer(l); });
+    var entriesToSave = parsed.entries.map(function (e) {
+      var vals = e.values ? cloneDeep(e.values) : {};
+      delete vals._sourceFile;
+      delete vals._rawCsv;
+      return {
+        entryId: e.entryId,
+        layerId: e.layerId,
+        entityId: e.entityId ?? null,
+        revision: Number(e.revision) || 1,
+        values: vals
+      };
+    });
+    await workspace.save(layersToSave, entriesToSave);
+
+    var photosByEntry = new Map();
+    for (var p = 0; p < (parsed.attachments.photos || []).length; p++) {
+      var ph = parsed.attachments.photos[p];
+      photosByEntry.set(ph.entryId, ph);
+    }
+    var originalsByEntry = new Map();
+    for (var o = 0; o < (parsed.attachments.originals || []).length; o++) {
+      var og = parsed.attachments.originals[o];
+      if (!originalsByEntry.has(og.entryId)) originalsByEntry.set(og.entryId, []);
+      originalsByEntry.get(og.entryId).push(og);
+    }
+
+    var photosRestored = 0;
+    var originalsRestored = 0;
+    var entryIdsWithMedia = new Set([...photosByEntry.keys(), ...originalsByEntry.keys()]);
+    for (const eid of entryIdsWithMedia) {
+      if (!workspace.rows.entries.has(eid)) continue;
+      var photoObj = photosByEntry.get(eid) || null;
+      var origList = originalsByEntry.get(eid) || [];
+      if (photoObj && !origList.length) {
+        await workspace.saveMedia(eid, { dataUrl: photoObj.dataUrl, width: photoObj.width, height: photoObj.height }, null);
+        photosRestored++;
+      } else {
+        for (var j = 0; j < origList.length; j++) {
+          var item = origList[j];
+          var bytes = base64ToUint8(item.dataBase64);
+          var actualSha = await computeSha256Hex(bytes);
+          if (item.sha256 && actualSha !== item.sha256) {
+            throw new Error("附件原件校验摘要不匹配：" + (item.name || item.mediaId));
+          }
+          var blob = new Blob([bytes], { type: item.type || "application/octet-stream" });
+          var phPayload = (j === 0 && photoObj) ? { dataUrl: photoObj.dataUrl, width: photoObj.width, height: photoObj.height } : null;
+          await workspace.saveMedia(eid, phPayload, {
+            mediaId: item.mediaId,
+            name: item.name || "attachment.bin",
+            type: item.type || "application/octet-stream",
+            size: bytes.byteLength,
+            sha256: actualSha,
+            blob: blob
+          });
+          if (phPayload) photosRestored++;
+          originalsRestored++;
+        }
+      }
+    }
+
+    await loadPhotos(false);
+    var preferredLayerId = layersToSave[0] ? layersToSave[0].layerId : appState.activeLayerId;
+    suppressImportInvalidationOnApply = true;
+    try {
+      applyWorkspace();
+      if (preferredLayerId && appState.layers.some(function (l) { return l.layerId === preferredLayerId; })) {
+        appState.activeLayerId = preferredLayerId;
+        resetScope(true);
+        renderAll();
+      }
+    } finally {
+      suppressImportInvalidationOnApply = false;
+    }
+    window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+    return {
+      ok: true,
+      layersRestored: layersToSave.length,
+      entriesRestored: entriesToSave.length,
+      relationsRestored: (parsed.relations || []).length,
+      photosRestored: photosRestored,
+      originalsRestored: originalsRestored
+    };
+  }
+
+  async function commitBackupRestore() {
+    if (!backupRestoreDraft || backupRestoreDraft.status !== "ready" ||
+        backupRestoreDraft.sessionId !== importSessionId ||
+        backupRestoreDraft.readSeq !== backupReadSeq ||
+        backupRestoreDraft.workspaceRef !== workspace) {
+      clearBackupRestoreDraft("备份预览已失效，请重新选择备份文件", "error");
+      return { ok: false, error: "backup_draft_invalid" };
+    }
+    var parsed = backupRestoreDraft.parsed;
+    backupRestoreDraft.status = "committing";
+    if (el("btn-bak-restore-commit")) el("btn-bak-restore-commit").disabled = true;
+    try {
+      var report = await restoreParsedBackup(parsed);
+      closeImportModal("committed");
+      showToast(
+        "已无损恢复备份：" + report.layersRestored + " 个图层 · " +
+        report.entriesRestored + " 条记录 · " + report.relationsRestored + " 条关系 · " +
+        report.photosRestored + " 张封面 · " + report.originalsRestored + " 个附件原件"
+      );
+      if (appState.view === "map") fitGlobeToPlaced(true);
+      return report;
+    } catch (err) {
+      clearBackupRestoreDraft("备份恢复失败：" + ((err && err.message) || err), "error");
+      showToast("备份恢复失败：" + ((err && err.message) || err));
+      return { ok: false, error: (err && err.message) || String(err) };
+    }
+  }
+
+  async function restoreFullBackupJson(jsonText, filename) {
+    var staged = stageBackupRestoreFromText(jsonText, filename || "backup.starmap.json");
+    if (!staged.ok) return staged;
+    return commitBackupRestore();
   }
 
   function openImportModal(tab) {
@@ -5853,9 +6406,11 @@
       importSessionId++;
       fileReadSeq++;
       photoReadSeq++;
+      backupReadSeq++;
       fileInputVersion++;
       photoInputVersion++;
       fileColumnDraft = null;
+      clearBackupRestoreDraft();
       clearImportSourceInputs();
       invalidateImportBatch("file", "clear");
       invalidateImportBatch("photos", "clear");
@@ -5863,6 +6418,7 @@
     syncImportTargetLayerSelect();
     setImportTab(tab || "photos");
     renderPhotoRecoveryPanel();
+    renderBackupExportNotice();
     if (modal) modal.classList.add("open");
   }
 
@@ -5877,6 +6433,9 @@
       } else if (prevKey === "photos" && importState.photos.status !== "empty") {
         photoReadSeq++;
         invalidateImportBatch("photos", "source_switched");
+      } else if (prevKey === "backup" && backupRestoreDraft) {
+        backupReadSeq++;
+        clearBackupRestoreDraft();
       }
     }
     document.querySelectorAll("#import-tabs [data-imp-tab]").forEach(function (b) {
@@ -5888,6 +6447,7 @@
     });
     var targetBar = el("imp-target-bar");
     if (targetBar) targetBar.hidden = k === "backup";
+    if (k === "backup") renderBackupExportNotice();
   }
 
   function normalizeImportCompareTitle(raw) {
@@ -7205,21 +7765,52 @@
     } else if (isJson && localIO) {
       fileColumnDraft = null;
       parsed = localIO.parseGeoJsonText(trimmed);
+      if (parsed && parsed.ok && parsed.format === "starmap_backup") {
+        // Route StarMap full backup files to the lossless Backup Restore flow so relations & attachments are preserved
+        if (el("import-data-paste")) el("import-data-paste").value = "";
+        invalidateImportBatch("file", "clear");
+        setImportTab("backup");
+        return stageBackupRestoreFromText(trimmed, fname || "backup.starmap.json", {
+          sessionId: mySession,
+          readSeq: ++backupReadSeq,
+          workspaceRef: wsRef
+        });
+      }
     } else if (localIO) {
-      var probe = localIO.parseCsvText(trimmed);
-      if (probe.ok && Array.isArray(probe.headers) && fileColumnDraft &&
+      var targetLayerForCsv = getImportTargetLayer(targetLayerId);
+      var inspected = typeof localIO.inspectCsvColumns === "function"
+        ? localIO.inspectCsvColumns(trimmed, targetLayerForCsv)
+        : null;
+      if (inspected && inspected.ok) {
+        var useExistingDraft = Boolean(
+          fileColumnDraft &&
           Array.isArray(fileColumnDraft.headers) &&
-          fileColumnDraft.headers.join("\u001f") === probe.headers.join("\u001f")) {
-        csvSelectedColumns = fileColumnDraft.selectedColumns.slice();
-        parsed = localIO.parseCsvText(trimmed, { selectedColumns: csvSelectedColumns });
-      } else {
-        parsed = probe;
-        if (parsed.ok && Array.isArray(parsed.headers)) {
-          csvSelectedColumns = Array.isArray(parsed.selectedColumns) ? parsed.selectedColumns.slice() : parsed.headers.slice();
-          fileColumnDraft = { headers: parsed.headers.slice(), selectedColumns: csvSelectedColumns.slice() };
+          fileColumnDraft.headers.join("\u001f") === inspected.headers.join("\u001f") &&
+          fileColumnDraft.targetLayerId === targetLayerId &&
+          Array.isArray(fileColumnDraft.plan) &&
+          fileColumnDraft.plan.length > 0
+        );
+        var planToUse = useExistingDraft ? fileColumnDraft.plan : inspected.columnPlan;
+        parsed = localIO.parseCsvText(trimmed, {
+          columnPlan: planToUse,
+          targetLayer: targetLayerForCsv
+        });
+        if (Array.isArray(parsed.columnPlan) && parsed.columnPlan.length) {
+          csvSelectedColumns = parsed.columnPlan
+            .filter(function (p) { return p.mode !== "ignore"; })
+            .map(function (p) { return p.column; });
+          fileColumnDraft = {
+            headers: inspected.headers.slice(),
+            targetLayerId: targetLayerId,
+            selectedColumns: csvSelectedColumns.slice(),
+            plan: cloneDeep(parsed.columnPlan)
+          };
         } else {
           fileColumnDraft = null;
         }
+      } else {
+        fileColumnDraft = null;
+        parsed = inspected ? { ok: false, error: inspected.error, records: [] } : localIO.parseCsvText(trimmed);
       }
     } else {
       fileColumnDraft = null;
@@ -7233,7 +7824,7 @@
         keepColumnDraft: keepCols,
         statusMessage: (parsed && parsed.error) || (appState.locale === "en" ? "Parse failed" : "解析失败")
       });
-      if (keepCols) renderImportFileColumns(fileColumnDraft.headers, fileColumnDraft.selectedColumns);
+      if (keepCols) renderImportFileColumns(fileColumnDraft.headers, fileColumnDraft.selectedColumns, fileColumnDraft.plan);
       showToast((parsed && parsed.error) || (appState.locale === "en" ? "Parse failed" : "解析失败"));
       return parsed;
     }
@@ -7270,10 +7861,16 @@
     }
 
     var headers = Array.isArray(parsed.headers) ? parsed.headers.slice() : [];
+    var parsedPlan = Array.isArray(parsed.columnPlan) ? cloneDeep(parsed.columnPlan) : null;
     var selCols = headers.length ? (csvSelectedColumns || parsed.selectedColumns || headers.slice()) : null;
     if (headers.length) {
-      fileColumnDraft = { headers: headers.slice(), selectedColumns: selCols.slice() };
-      renderImportFileColumns(headers, selCols);
+      fileColumnDraft = {
+        headers: headers.slice(),
+        targetLayerId: targetLayerId,
+        selectedColumns: selCols.slice(),
+        plan: parsedPlan ? cloneDeep(parsedPlan) : null
+      };
+      renderImportFileColumns(headers, selCols, parsedPlan);
     } else {
       clearImportFileColumnsUi();
     }
@@ -7293,7 +7890,9 @@
     batch.targetLayerId = targetLayerId;
     batch.headers = headers;
     batch.selectedColumns = selCols ? selCols.slice() : null;
-    batch.columnSignature = getColumnSignature(headers, selCols);
+    batch.columnPlan = parsedPlan;
+    batch.newFieldsToCreate = Array.isArray(parsed.newFieldsToCreate) ? cloneDeep(parsed.newFieldsToCreate) : [];
+    batch.columnSignature = getColumnSignature(headers, selCols, parsedPlan);
     batch.items = parsedItems;
     batch.summaryOverride = summaryOverride;
     batch.workspaceRef = wsRef;
@@ -7304,15 +7903,63 @@
     return parsed;
   }
 
+  function buildPreparedLayerForImport(batch, layerId) {
+    var newFields = batch && Array.isArray(batch.newFieldsToCreate) ? batch.newFieldsToCreate : [];
+    if (!newFields.length) return [];
+    var targetLayer = getImportTargetLayer(layerId);
+    if (!targetLayer || targetLayer.layerId !== layerId) return [];
+    var def = model.layer(targetLayer);
+    var added = [];
+    for (var i = 0; i < newFields.length; i++) {
+      var nf = newFields[i];
+      if (!nf || !nf.key) continue;
+      if (def.fields.some(function (f) { return f.key === nf.key; })) continue;
+      var fieldObj = {
+        key: nf.key,
+        label: typeof nf.label === "string" ? { "zh-Hans": nf.label } : cloneDeep(nf.label || { "zh-Hans": nf.key }),
+        type: nf.type || "text",
+        required: false,
+        searchable: nf.searchable !== false
+      };
+      def.fields.push(fieldObj);
+      added.push(fieldObj.key);
+    }
+    if (!added.length) return [];
+    if (Array.isArray(def.views)) {
+      def.views = def.views.map(function (v) {
+        if (v && v.id === "table" && Array.isArray(v.columns)) {
+          var nextCols = v.columns.slice();
+          added.forEach(function (k) { if (!nextCols.includes(k)) nextCols.push(k); });
+          return Object.assign({}, v, { columns: nextCols });
+        }
+        return v;
+      });
+    }
+    if (Array.isArray(def.panels)) {
+      def.panels = def.panels.map(function (p) {
+        if (p && p.id === "place" && Array.isArray(p.fieldKeys)) {
+          var nextKeys = p.fieldKeys.slice();
+          added.forEach(function (k) { if (!nextKeys.includes(k)) nextKeys.push(k); });
+          return Object.assign({}, p, { fieldKeys: nextKeys });
+        }
+        return p;
+      });
+    }
+    def.definitionRevision = (def.definitionRevision || 1) + 1;
+    return [def];
+  }
+
   function buildPreparedRecordsForImport(chosen, layerId) {
     return chosen.map(function (it) {
       var eid = it.plannedEntryId || (it.plannedEntryId = generateUuidV4());
-      var vals = Object.assign({}, it.extraValues || {}, {
+      var vals = Object.assign({}, it.extraValues ? cloneDeep(it.extraValues) : {}, {
         f_title: it.title,
         f_status: it.status || "visited",
         f_date: it.date || undefined
       });
       if (!vals.f_date) delete vals.f_date;
+      delete vals._sourceFile;
+      delete vals._rawCsv;
       return {
         entryId: eid,
         layerId: layerId,
@@ -7370,6 +8017,9 @@
       if (getLiveFileColumnSignature(batch) !== batch.columnSignature) {
         return { ok: false, reason: "columns_changed", invalidate: true };
       }
+      if (Array.isArray(batch.columnPlan) && batch.columnPlan.some(function (p) { return !p || p.mode === "unassigned" || Boolean(p.error); })) {
+        return { ok: false, reason: "columns_changed", invalidate: true };
+      }
     }
     var chosen = batch.items.filter(function (it) { return it.selected !== false; });
     if (!chosen.length) return { ok: false, reason: "no_selection", invalidate: false };
@@ -7388,12 +8038,18 @@
 
   async function readPersistedEntryIdsReadOnly(ws) {
     var entryIds = new Set();
+    var layersById = new Map();
     var page = await ws.storage(undefined, {});
+    if (Array.isArray(page.layers)) {
+      for (var l = 0; l < page.layers.length; l++) {
+        if (page.layers[l] && page.layers[l].layerId) layersById.set(page.layers[l].layerId, page.layers[l]);
+      }
+    }
     if (Array.isArray(page.entries)) {
       for (var i = 0; i < page.entries.length; i++) {
         if (page.entries[i] && page.entries[i].entryId) entryIds.add(page.entries[i].entryId);
       }
-      return { version: page.version, entryIds: entryIds };
+      return { version: page.version, entryIds: entryIds, layersById: layersById };
     }
     var version = page.version;
     for (;;) {
@@ -7406,12 +8062,24 @@
       if (page.next === null) break;
       page = await ws.storage(undefined, { version: version, after: page.next });
     }
-    return { version: version, entryIds: entryIds };
+    return { version: version, entryIds: entryIds, layersById: layersById };
   }
 
-  function applyConfirmedImportRecordsToState(layerId, records) {
+  function applyConfirmedImportRecordsToState(layerId, records, savedLayers) {
     clearSelection();
     pinData = null;
+    var schemaChanged = false;
+    if (Array.isArray(savedLayers) && savedLayers.length) {
+      savedLayers.forEach(function (nextDef) {
+        var idxL = appState.layers.findIndex(function (l) { return l.layerId === nextDef.layerId; });
+        if (idxL >= 0) appState.layers[idxL] = cloneDeep(nextDef);
+        else appState.layers.push(cloneDeep(nextDef));
+      });
+      schemaChanged = true;
+      index = null;
+      preparedIndex = null;
+      firstScreenRows.clear();
+    }
     if (!appState.recordsByLayer[layerId]) appState.recordsByLayer[layerId] = [];
     var existing = new Set(appState.recordsByLayer[layerId].map(function (r) { return r.entryId; }));
     for (var i = records.length - 1; i >= 0; i--) {
@@ -7423,16 +8091,23 @@
       }
     }
     if (preparedIndex && preparedIndex.rows[0] && preparedIndex.rows[0].layerId === layerId) preparedIndex = null;
-    if (index && index.rows === getActiveRecords() && layerId === appState.activeLayerId) {
+    if (!schemaChanged && index && index.rows === getActiveRecords() && layerId === appState.activeLayerId) {
       for (var k = 0; k < records.length; k++) index.update(records[k], false);
     }
   }
 
-  async function savePreparedRecordsWithVerification(batch, preparedRecords) {
+  async function savePreparedRecordsWithVerification(batch, preparedRecords, preparedLayers) {
+    var layersList = Array.isArray(preparedLayers) ? preparedLayers : [];
     if (batch.status === "receipt_unknown" || batch.status === "failed") {
       var probe = await readPersistedEntryIdsReadOnly(workspace);
       var missing = preparedRecords.filter(function (rec) { return !probe.entryIds.has(rec.entryId); });
-      if (missing.length === 0) {
+      var missingLayers = layersList.filter(function (def) {
+        var diskLayer = probe.layersById.get(def.layerId);
+        if (!diskLayer || !Array.isArray(diskLayer.fields)) return true;
+        var diskKeys = new Set(diskLayer.fields.map(function (f) { return f.key; }));
+        return (def.fields || []).some(function (f) { return !diskKeys.has(f.key); });
+      });
+      if (missing.length === 0 && missingLayers.length === 0) {
         // Already committed on disk! Reconcile without issuing a second write.
         await workspace.open(false);
         suppressImportInvalidationOnApply = true;
@@ -7446,10 +8121,10 @@
         try { applyWorkspace(); }
         finally { suppressImportInvalidationOnApply = false; }
       }
-      await workspace.save([], missing);
+      await workspace.save(missingLayers, missing);
       return { written: preparedRecords.length, reconciled: false };
     }
-    await workspace.save([], preparedRecords);
+    await workspace.save(layersList, preparedRecords);
     return { written: preparedRecords.length, reconciled: false };
   }
 
@@ -7499,6 +8174,8 @@
     batch.commitKey = commitKey;
     var prepared = batch.preparedRecords || buildPreparedRecordsForImport(chosen, layerId);
     batch.preparedRecords = prepared;
+    var preparedLayers = batch.preparedLayers || buildPreparedLayerForImport(batch, layerId);
+    batch.preparedLayers = preparedLayers;
 
     var prevStatus = batch.status;
     var coverJobs = [];
@@ -7582,13 +8259,14 @@
     try {
       saveOutcome = await savePreparedRecordsWithVerification(
         Object.assign({}, batch, { status: prevStatus }),
-        prepared
+        prepared,
+        preparedLayers
       );
       batch.status = "committed";
       batch.valid = false;
       committedImportBatchKeys.add(commitKey);
       if (!saveOutcome.reconciled) {
-        applyConfirmedImportRecordsToState(layerId, prepared);
+        applyConfirmedImportRecordsToState(layerId, prepared, preparedLayers);
       }
       if (kind !== "photos" || !coverJobs.length) {
         window.dispatchEvent(new CustomEvent("starmap:local-commit"));
@@ -8506,7 +9184,7 @@
       expPop.style.top = (rect.bottom + 6) + "px";
       expPop.classList.toggle("open");
     });
-    if (el("exp-layer-csv")) el("exp-layer-csv").onclick = function () { expPop.classList.remove("open"); exportActiveLayer("csv"); };
+    if (el("exp-layer-csv")) el("exp-layer-csv").onclick = function () { expPop.classList.remove("open"); openCsvExportWarningModal(); };
     if (el("exp-layer-geojson")) el("exp-layer-geojson").onclick = function () { expPop.classList.remove("open"); exportActiveLayer("geojson"); };
     if (el("exp-workspace-json")) el("exp-workspace-json").onclick = function () { expPop.classList.remove("open"); exportFullBackup(); };
 
@@ -8544,7 +9222,7 @@
     });
     if (el("ls-summary-field")) el("ls-summary-field").onchange = function () { lsDraft.summaryField = el("ls-summary-field").value; };
     if (el("btn-ls-add-field")) el("btn-ls-add-field").onclick = function () { el("modal-layer-settings").classList.remove("open"); editField(null); };
-    if (el("btn-ls-export-csv")) el("btn-ls-export-csv").onclick = function () { exportActiveLayer("csv"); };
+    if (el("btn-ls-export-csv")) el("btn-ls-export-csv").onclick = function () { openCsvExportWarningModal(); };
     if (el("btn-ls-export-geojson")) el("btn-ls-export-geojson").onclick = function () { exportActiveLayer("geojson"); };
     if (el("btn-ls-save")) el("btn-ls-save").onclick = saveLayerSettingsModal;
 
@@ -8640,15 +9318,32 @@
     if (el("btn-imp-file-next")) el("btn-imp-file-next").onclick = function () { stepImportPreviewPage("file", 1); };
     if (el("btn-imp-file-cancel")) el("btn-imp-file-cancel").onclick = function () { closeImportModal("cancel"); };
     if (el("btn-imp-file-commit")) el("btn-imp-file-commit").onclick = function () { commitImportBatch("file", false); };
-    if (el("btn-bak-csv")) el("btn-bak-csv").onclick = function () { exportActiveLayer("csv"); };
+    if (el("btn-bak-csv")) el("btn-bak-csv").onclick = function () { openCsvExportWarningModal(); };
     if (el("btn-bak-geojson")) el("btn-bak-geojson").onclick = function () { exportActiveLayer("geojson"); };
     if (el("btn-bak-full-export")) el("btn-bak-full-export").onclick = function () { exportFullBackup(); };
     if (el("btn-bak-restore")) el("btn-bak-restore").onclick = function () { el("import-backup-file").value = ""; el("import-backup-file").click(); };
+    if (el("btn-bak-restore-cancel")) el("btn-bak-restore-cancel").onclick = function () { clearBackupRestoreDraft(); };
+    if (el("btn-bak-restore-commit")) el("btn-bak-restore-commit").onclick = function () { commitBackupRestore(); };
     if (el("import-backup-file")) el("import-backup-file").onchange = function (ev) {
       var file = ev.target.files && ev.target.files[0];
       if (!file) return;
-      setImportTab("file");
-      handleImportDataFile(file);
+      setImportTab("backup");
+      handleBackupRestoreFile(file);
+    };
+    if (el("btn-csv-warn-cancel")) el("btn-csv-warn-cancel").onclick = function () {
+      pendingCsvExportLayerId = null;
+      if (el("modal-csv-export-warn")) el("modal-csv-export-warn").classList.remove("open");
+    };
+    if (el("btn-csv-warn-confirm")) el("btn-csv-warn-confirm").onclick = function () {
+      var lid = pendingCsvExportLayerId || appState.activeLayerId;
+      pendingCsvExportLayerId = null;
+      if (el("modal-csv-export-warn")) el("modal-csv-export-warn").classList.remove("open");
+      exportActiveLayer("csv", { layerId: lid, confirmed: true });
+    };
+    if (el("btn-csv-warn-backup")) el("btn-csv-warn-backup").onclick = function () {
+      pendingCsvExportLayerId = null;
+      if (el("modal-csv-export-warn")) el("modal-csv-export-warn").classList.remove("open");
+      exportFullBackup();
     };
     var topBtnSettings = document.getElementById("btn-top-settings");
     if (topBtnSettings) topBtnSettings.addEventListener("click", openSettingsModal);
@@ -9096,8 +9791,17 @@
     openLayerSettingsModal: openLayerSettingsModal,
     openImportModal: openImportModal,
     closeImportModal: closeImportModal,
+    getImportColumnPlan: getImportColumnPlan,
+    setImportColumnDisposition: setImportColumnDisposition,
+    inspectCsvExport: inspectCsvExport,
+    inspectCsvExportAsync: inspectCsvExportAsync,
+    openCsvExportWarningModal: openCsvExportWarningModal,
+    getLastCsvExportNotice: function () { return lastCsvExportNotice ? cloneDeep(lastCsvExportNotice) : null; },
     exportActiveLayer: exportActiveLayer,
     exportFullBackup: exportFullBackup,
+    handleBackupRestoreFile: handleBackupRestoreFile,
+    commitBackupRestore: commitBackupRestore,
+    restoreFullBackupJson: restoreFullBackupJson,
     setTableSort: setTableSort,
     setKanbanGroupBy: function (fk) { appState.kanbanGroupBy = fk || "f_status"; if (appState.view === "kanban") renderKanban(); },
     setCalendarMode: function (mode) { appState.calendarMode = mode || "split"; if (appState.view === "calendar") renderCalendar(); },
@@ -9146,7 +9850,9 @@
         page: b.page,
         pageSize: b.pageSize,
         headers: b.headers.slice(),
-        selectedColumns: b.selectedColumns ? b.selectedColumns.slice() : null
+        selectedColumns: b.selectedColumns ? b.selectedColumns.slice() : null,
+        columnPlan: Array.isArray(b.columnPlan) ? cloneDeep(b.columnPlan) : null,
+        newFieldsToCreate: Array.isArray(b.newFieldsToCreate) ? cloneDeep(b.newFieldsToCreate) : []
       };
     },
     openTemplateCenter: openTemplateCenter,

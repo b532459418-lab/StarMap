@@ -3524,15 +3524,64 @@ body.theme-light .imp-pdf-badge.scanned-pdf {
   border: 1px solid var(--border);
   background: var(--input-bg);
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
   gap: 6px;
   font-size: 11.5px;
+  max-height: 220px;
+  overflow-y: auto;
 }
 .imp-columns-bar[hidden],
 .imp-controls-bar[hidden],
-.imp-status-banner[hidden] {
+.imp-status-banner[hidden],
+.imp-backup-restore-card[hidden] {
   display: none;
+}
+.imp-col-plan-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+.imp-col-row {
+  display: grid;
+  grid-template-columns: auto minmax(120px, 1fr) auto;
+  gap: 6px 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--glass-card);
+}
+.imp-col-row.has-error {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: rgba(239, 68, 68, 0.08);
+}
+.imp-col-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.imp-col-select {
+  height: 26px;
+  padding: 0 6px;
+  font-size: 11.5px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--ink);
+}
+.imp-col-desc {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+.imp-col-desc.error {
+  color: #f87171;
+  font-weight: 600;
 }
 .imp-col-chip {
   display: inline-flex;
@@ -3544,6 +3593,34 @@ body.theme-light .imp-pdf-badge.scanned-pdf {
   background: var(--glass-card);
   color: var(--ink-secondary);
   cursor: pointer;
+}
+.imp-loss-notice {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(245, 158, 11, 0.36);
+  background: rgba(245, 158, 11, 0.1);
+  color: var(--ink);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.csv-warn-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.imp-backup-restore-card {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  background: rgba(125, 211, 252, 0.08);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .imp-status-banner {
   margin-top: 8px;

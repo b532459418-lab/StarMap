@@ -133,6 +133,7 @@
       this.byId=new Map();
       this.recent=[];
       this.columns=fields(def).filter(f=>f.searchable!==false && !f.hidden);
+      this.nonSearchableKeys=new Set((def.fields || []).filter(f=>f.searchable===false || f.hidden).map(f=>f.key));
       this.describe=describe;
       this.counts={visited:0,wishlist:0,unplaced:0};
       // Keep search strings in display order. Lookups by ID are for edits;
@@ -179,6 +180,14 @@
         if (value==null) continue;
         hay+="\n"+this.label(f,value);
         if (typeof value==='boolean') hay+="\n"+String(value);
+      }
+      const preserved=row.values?._preservedRaw;
+      if (preserved && typeof preserved==='object' && !Array.isArray(preserved)) {
+        for (const [k,v] of Object.entries(preserved)) {
+          if (v==null || v==='') continue;
+          if (this.nonSearchableKeys?.has(k)) continue;
+          hay+="\n"+String(v);
+        }
       }
       return {row,state,hay:fold(hay),block:null};
     }
