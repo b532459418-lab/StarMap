@@ -14,8 +14,13 @@ test('R10/R11: map-host contains zero unverified Esri arcgisonline default basem
   assert.equal(/arcgisonline\.com|World_Imagery|World_Dark_Gray_Base|World_Street_Map/i.test(uiJs), false,
     'starmap-ui.js must not hardcode unverified Esri raster tile URLs')
   assert.match(uiJs, /starmap-protomaps/)
+  assert.match(uiJs, /ensurePmtilesProtocol/)
+  assert.match(uiJs, /addProtocol\("pmtiles"/)
+  assert.match(uiJs, /setBasemapConfig/)
   assert.match(uiJs, /fill-extrusion/)
   assert.match(uiJs, /BASEMAP_DENSITY_PRESETS/)
+  assert.match(hostHtml, /vendor\/pmtiles\.js/)
+  assert.doesNotMatch(hostHtml, /<span class="pro-mini-tag">Pro<\/span>/)
   assert.match(hostHtml, /id="btn-map-density"/)
   assert.match(hostHtml, /id="btn-vector-3d"/)
 })

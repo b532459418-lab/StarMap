@@ -1998,7 +1998,10 @@ body.theme-light .tool-btn.tool-active {
   transition: opacity 120ms ease;
   z-index: 65;
 }
-.tool-btn[data-tooltip]:hover::after { opacity: 1; }
+.tool-btn[data-tooltip]:hover:not(:active)::after {
+  opacity: 1;
+  transition-delay: 180ms;
+}
 
 .rail-nav-btn[data-tooltip]::after {
   content: attr(data-tooltip);
@@ -2017,10 +2020,15 @@ body.theme-light .tool-btn.tool-active {
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 120ms ease;
+  transition: opacity 120ms ease 0ms;
   z-index: 80;
 }
-.rail-nav-btn[data-tooltip]:hover::after { opacity: 1; }
+@media (hover: hover) {
+  .rail-nav-btn[data-tooltip]:hover:not(:active)::after {
+    opacity: 1;
+    transition-delay: 220ms;
+  }
+}
 
 /* Original StarMap Obsidian Brand Orb */
 .brand-orb {
@@ -3898,20 +3906,32 @@ body.theme-light .place-mini.active {
   body.layout-docked .map-display-bar {
     top: auto;
     right: auto;
-    left: 50%;
+    left: calc(50% + 150px);
     bottom: 16px;
     transform: translateX(-50%);
     gap: 6px;
   }
+  body.layout-hybrid.rail-is-collapsed .map-display-bar,
+  body.layout-docked.rail-is-collapsed .map-display-bar {
+    left: calc(50% + 24px);
+  }
   body.layout-hybrid .map-display-bar.shifted,
   body.layout-docked .map-display-bar.shifted {
     right: auto;
-    left: calc(50% - 140px);
+    left: calc(50% - 20px);
+  }
+  body.layout-hybrid.rail-is-collapsed .map-display-bar.shifted,
+  body.layout-docked.rail-is-collapsed .map-display-bar.shifted {
+    left: calc(50% - 160px);
   }
   body.layout-hybrid .map-readout,
   body.layout-docked .map-readout {
     bottom: 58px;
     left: 336px;
+    max-width: calc(100vw - 360px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     padding: 4px 10px;
     font-size: 11px;
     color: var(--ink-muted);
@@ -5021,6 +5041,76 @@ body.theme-light .modal-card {
   }
   .top-cta-btn {
     padding: 0 9px;
+  }
+}
+
+/* Medium desktop / split-window (721px–1180px): zero topbar clipping & collision-free bottom HUD */
+@media (min-width: 721px) and (max-width: 1180px) {
+  .top-floating {
+    gap: 6px;
+  }
+  .brand-name,
+  .search-kbd {
+    display: none !important;
+  }
+  .brand-mark {
+    padding-right: 4px;
+    gap: 0;
+  }
+  .brand-search-pill {
+    max-width: 230px;
+    padding: 0 5px;
+    gap: 4px;
+  }
+  .layer-picker-trigger {
+    max-width: 88px;
+    padding: 0 5px;
+    font-size: 11.5px;
+  }
+  .search-input {
+    width: 62px;
+    min-width: 44px;
+    font-size: 11.5px;
+  }
+  .top-view-tabs .seg-btn {
+    padding: 4px 6px;
+    font-size: 11px;
+  }
+  .top-right-cluster {
+    gap: 4px;
+  }
+  .top-cta-btn {
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+  .detail-card {
+    width: 312px;
+  }
+  body.layout-hybrid .map-display-bar,
+  body.layout-docked .map-display-bar {
+    gap: 4px;
+  }
+  body.layout-hybrid .map-display-bar .seg-btn,
+  body.layout-docked .map-display-bar .seg-btn {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+  body.layout-hybrid .map-display-bar.shifted,
+  body.layout-docked .map-display-bar.shifted {
+    left: calc(50% - 8px);
+  }
+  body.layout-hybrid .map-readout,
+  body.layout-docked .map-readout {
+    max-width: calc(100vw - 680px);
+  }
+}
+
+@media (min-width: 721px) and (max-width: 920px) {
+  .search-wrap {
+    display: none !important;
+  }
+  .brand-search-pill {
+    max-width: 148px;
   }
 }
 

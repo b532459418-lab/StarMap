@@ -83,10 +83,38 @@
     detailed: { label: "详细", showRoads: true, showMinorRoads: true, showLabels: true, showPois: true }
   };
 
+  var pmtilesProtocolInstance = null;
+  var pendingBasemapStyleSync = false;
+
+  function ensurePmtilesProtocol() {
+    if (pmtilesProtocolInstance) return true;
+    if (typeof maplibregl === "undefined" || typeof maplibregl.addProtocol !== "function") return false;
+    var lib = (typeof pmtiles !== "undefined" ? pmtiles : (window && window.pmtiles)) || null;
+    if (!lib || typeof lib.Protocol !== "function") return false;
+    try {
+      pmtilesProtocolInstance = new lib.Protocol();
+      maplibregl.addProtocol("pmtiles", pmtilesProtocolInstance.tile.bind(pmtilesProtocolInstance));
+      return true;
+    } catch (_) {
+      pmtilesProtocolInstance = null;
+      return false;
+    }
+  }
+
+  function normalizeBasemapConfigInput(raw) {
+    if (!raw || typeof raw !== "object") return {};
+    var inner = raw.basemap && typeof raw.basemap === "object" ? raw.basemap : raw;
+    var merged = Object.assign({}, raw, inner);
+    if (merged.basemap) delete merged.basemap;
+    return merged;
+  }
+
   function getBasemapConfig() {
-    var cfg = (window && window.STARMAP_BASEMAP_CONFIG && typeof window.STARMAP_BASEMAP_CONFIG === "object")
-      ? window.STARMAP_BASEMAP_CONFIG
-      : {};
+    var cfg = normalizeBasemapConfigInput(
+      (window && window.STARMAP_BASEMAP_CONFIG && typeof window.STARMAP_BASEMAP_CONFIG === "object")
+        ? window.STARMAP_BASEMAP_CONFIG
+        : {}
+    );
     var vectorTiles = Array.isArray(cfg.vectorTiles) ? cfg.vectorTiles.filter(Boolean) : [];
     var pmtilesUrl = typeof cfg.pmtilesUrl === "string" && cfg.pmtilesUrl.trim() ? cfg.pmtilesUrl.trim() : "";
     var satelliteTiles = Array.isArray(cfg.satelliteTiles) ? cfg.satelliteTiles.filter(Boolean) : [];
@@ -105,6 +133,21 @@
         : "© StarMap Authorized Imagery",
       entitledPaidBasemap: Boolean(cfg.entitledPaidBasemap || satelliteTiles.length > 0)
     };
+  }
+
+  function setBasemapConfig(nextCfg) {
+    if (!nextCfg || typeof nextCfg !== "object") return getBasemapConfig();
+    var normalized = normalizeBasemapConfigInput(nextCfg);
+    window.STARMAP_BASEMAP_CONFIG = Object.assign({}, window.STARMAP_BASEMAP_CONFIG || {}, normalized);
+    ensurePmtilesProtocol();
+    if (map && appState.mapReady && appState.basemap !== "offline") {
+      pendingBasemapStyleSync = false;
+      rebuildMapStylePreserveCamera();
+    } else {
+      pendingBasemapStyleSync = true;
+    }
+    updateReadout();
+    return getBasemapConfig();
   }
 
   var BASEMAP_SOURCES = {
@@ -584,7 +627,7 @@
       navSearch: "全局搜索 (Ctrl+K)", navNewLayer: "新建图层与模板", navSettings: "外观、布局与偏好设置",
       searchPlaceholder: "搜索记录或字段值…", scopeLayer: "当前层", scopeView: "当前视图", scopeAll: "全部资料",
       viewMap: "地图", viewTable: "表格", viewGallery: "画廊", viewKanban: "看板", viewCalendar: "日历", viewTimeline: "时间线",
-      proj3d: "3D 地球", proj2d: "2D 平面", baseLight: "浅色", baseDark: "深色", baseSat: "卫星", baseOffline: "离线",
+      proj3d: "3D 地球", proj2d: "2D 平面", baseLight: "浅色", baseDark: "深色", baseSat: "卫星", memberBadge: "会员", baseOffline: "离线",
       btnNewShort: "新建", btnNewRecord: "+ 新建记录", btnNewLayer: "+ 新建",
       mobProj: "视图投影", mobBase: "底图风格", cancel: "取消", close: "关闭",
       onbTitle: "从这里开始建立你的世界图谱",
@@ -660,7 +703,7 @@
       navSearch: "Global Search (Ctrl+K)", navNewLayer: "New Layer & Templates", navSettings: "Appearance, Layout & Settings",
       searchPlaceholder: "Search places or fields…", scopeLayer: "This Layer", scopeView: "This View", scopeAll: "All Library",
       viewMap: "Map", viewTable: "Table", viewGallery: "Gallery", viewKanban: "Kanban", viewCalendar: "Calendar", viewTimeline: "Timeline",
-      proj3d: "3D Globe", proj2d: "2D Map", baseLight: "Light", baseDark: "Dark", baseSat: "Satellite", baseOffline: "Offline",
+      proj3d: "3D Globe", proj2d: "2D Map", baseLight: "Light", baseDark: "Dark", baseSat: "Satellite", memberBadge: "Member", baseOffline: "Offline",
       btnNewShort: "New", btnNewRecord: "+ New Record", btnNewLayer: "+ New",
       mobProj: "Projection", mobBase: "Basemap", cancel: "Cancel", close: "Close",
       onbTitle: "Start your personal world graph",
@@ -1243,19 +1286,30 @@
           paint: { "raster-opacity": 0.72 }
         });
       }
-    } else if (!isOffline && (bmCfg.pmtilesUrl || bmCfg.vectorTiles.length > 0)) {
+    } else if (!isOffline && ((bmCfg.pmtilesUrl && ensurePmtilesProtocol()) || bmCfg.vectorTiles.length > 0)) {
       /* Self-hosted Protomaps PMTiles or open vector tile basemap (R10/R11) */
-      sources["starmap-protomaps"] = bmCfg.pmtilesUrl
-        ? { type: "vector", url: bmCfg.pmtilesUrl, attribution: bmCfg.attribution }
+      var hasPmtilesSource = Boolean(bmCfg.pmtilesUrl && ensurePmtilesProtocol());
+      var pmtilesSourceUrl = hasPmtilesSource
+        ? (/^pmtiles:\/\//i.test(bmCfg.pmtilesUrl) ? bmCfg.pmtilesUrl : "pmtiles://" + bmCfg.pmtilesUrl)
+        : "";
+      sources["starmap-protomaps"] = hasPmtilesSource
+        ? { type: "vector", url: pmtilesSourceUrl, attribution: bmCfg.attribution }
         : { type: "vector", tiles: bmCfg.vectorTiles, attribution: bmCfg.attribution, maxzoom: 15 };
 
       layers.push(
+        {
+          id: "starmap-pm-earth",
+          type: "fill",
+          source: "starmap-protomaps",
+          "source-layer": "earth",
+          paint: { "fill-color": isDarkCanvas ? "#101b2e" : "#f4f6f8" }
+        },
         {
           id: "starmap-pm-water",
           type: "fill",
           source: "starmap-protomaps",
           "source-layer": "water",
-          paint: { "fill-color": isDarkCanvas ? "#0f1c33" : "#dce6f0" }
+          paint: { "fill-color": isDarkCanvas ? "#0a1628" : "#d8e6f3" }
         },
         {
           id: "starmap-pm-landuse",
@@ -1263,8 +1317,18 @@
           source: "starmap-protomaps",
           "source-layer": "landuse",
           paint: {
-            "fill-color": isDarkCanvas ? "#16263d" : "#eef2ee",
+            "fill-color": isDarkCanvas ? "#16263d" : "#eaf1ea",
             "fill-opacity": densityKey === "minimal" ? 0.35 : 0.7
+          }
+        },
+        {
+          id: "starmap-pm-boundaries",
+          type: "line",
+          source: "starmap-protomaps",
+          "source-layer": "boundaries",
+          paint: {
+            "line-color": isDarkCanvas ? "rgba(148,163,184,0.28)" : "rgba(100,116,139,0.32)",
+            "line-width": ["interpolate", ["linear"], ["zoom"], 2, 0.5, 10, 1.2]
           }
         }
       );
@@ -1388,6 +1452,7 @@
       return;
     }
 
+    ensurePmtilesProtocol();
     map = new maplibregl.Map({
       container: "map",
       // Resize on visible map changes only. A keyboard can resize the table every frame.
@@ -1403,6 +1468,10 @@
 
     map.on("load", function () {
       appState.mapReady = true;
+      if (pendingBasemapStyleSync && appState.basemap !== "offline") {
+        pendingBasemapStyleSync = false;
+        rebuildMapStylePreserveCamera();
+      }
       if (appState.view!=="map") return;
       if (!appState.hasAutoFitted) fitGlobeToPlaced(false);
       renderMapMarkers();
@@ -2780,7 +2849,7 @@
     }
     var badge = raw.badge != null && String(raw.badge).trim()
       ? String(raw.badge).trim()
-      : "编辑精选 · 开源离线包";
+      : "编辑精选 · 主题地图包";
     var artKey = raw.artKey && String(raw.artKey).trim()
       ? String(raw.artKey).trim()
       : pickArtKey({ title: title, material: category, layerId: templateKey });
@@ -2869,7 +2938,7 @@
     heroEl.innerHTML =
       '<div class="plaza-hero-copy">' +
         '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-          '<span class="status-badge status-visited">' + escapeHtml(heroPack.badge || "编辑精选 · 开源离线包") + '</span>' +
+          '<span class="status-badge status-visited">' + escapeHtml(heroPack.badge || "编辑精选 · 主题地图包") + '</span>' +
           '<span style="font-size:12px;color:var(--ink-muted);">' + escapeHtml(heroPack.pins.length + " 处精选坐标 · " + heroPack.saves) + '</span>' +
         '</div>' +
         '<h2 class="plaza-hero-title">' + escapeHtml(heroPack.title) + '</h2>' +
@@ -7176,6 +7245,7 @@
     openCommandPalette: openCommandPalette,
     openSettingsModal: openSettingsModal,
     setBasemap: applyBasemap,
+    setBasemapConfig: setBasemapConfig,
     setBasemapDensity: applyBasemapDensity,
     setVector3dBuildings: setVector3dBuildings,
     buildMapStyle: buildMapStyle,
