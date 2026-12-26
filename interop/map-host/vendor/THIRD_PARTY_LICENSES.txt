@@ -10,3 +10,8 @@ Third-Party Open Source Assets in interop/map-host/vendor/
    World Atlas packaging: ISC License (Copyright (c) 2013-2019 Michael Bostock)
    Underlying Natural Earth 110m cultural vectors: Public Domain
    https://www.naturalearthdata.com/
+
+3. Protomaps PMTiles JS (v4.5.0) — pmtiles.js
+   License: BSD-3-Clause
+   Copyright (c) Protomaps contributors
+   https://github.com/protomaps/PMTiles
