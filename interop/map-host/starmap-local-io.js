@@ -382,22 +382,44 @@
     return { ok: true, format: "geojson", records: records };
   }
 
-  function parseCsvText(text) {
+  function parseCsvText(text, options) {
     var rows = parseCsvRows(text);
     if (rows.length < 2) {
       return { ok: false, error: "CSV 至少需要 1 行表头和 1 行数据", records: [] };
     }
     var headers = rows[0].map(function (h) { return h.trim(); });
+    var opts = options && typeof options === "object" ? options : null;
+    var selectedSet = null;
+    if (opts && Array.isArray(opts.selectedColumns)) {
+      selectedSet = new Set(opts.selectedColumns.map(function (c) { return String(c).trim(); }).filter(Boolean));
+    } else if (opts && opts.selectedColumns instanceof Set) {
+      selectedSet = new Set(Array.from(opts.selectedColumns, function (c) { return String(c).trim(); }).filter(Boolean));
+    }
+    var activeHeaders = headers.filter(function (h) {
+      return h && (!selectedSet || selectedSet.has(h));
+    });
+    if (selectedSet && activeHeaders.length === 0) {
+      return { ok: false, error: "请至少保留 1 个有效 CSV 列", headers: headers, selectedColumns: [], records: [] };
+    }
     var records = [];
     for (var i = 1; i < rows.length; i++) {
       var row = rows[i];
       var props = Object.create(null);
       for (var c = 0; c < headers.length; c++) {
-        if (headers[c]) props[headers[c]] = row[c] !== undefined ? row[c].trim() : "";
+        var col = headers[c];
+        if (!col) continue;
+        if (selectedSet && !selectedSet.has(col)) continue;
+        props[col] = row[c] !== undefined ? row[c].trim() : "";
       }
       records.push(extractRecordFromProps(props, null, null, "导入地点 #" + i));
     }
-    return { ok: true, format: "csv", headers: headers, records: records };
+    return {
+      ok: true,
+      format: "csv",
+      headers: headers,
+      selectedColumns: activeHeaders,
+      records: records
+    };
   }
 
   /* ========================================================================

@@ -1153,6 +1153,11 @@
         <button class="place-tab-btn" data-imp-tab="backup" type="button" data-i18n="impTabBackup">导出与离线备份</button>
       </div>
 
+      <div id="imp-target-bar" class="imp-target-bar">
+        <label for="imp-target-layer" class="imp-target-lbl" data-i18n="impTargetLayerLbl">目标图层</label>
+        <select id="imp-target-layer" class="field-select imp-target-select" aria-label="导入目标图层"></select>
+      </div>
+
       <!-- Import Tab 1: Local Photo EXIF GPS -->
       <div id="imp-pane-photos" class="place-tab-pane active">
         <div class="import-drop-zone">
@@ -1165,14 +1170,30 @@
           <input id="import-photo-input" type="file" accept="image/jpeg,image/jpg,image/png,image/*" multiple style="display:none;" />
           <input id="import-folder-input" type="file" accept="image/*" webkitdirectory multiple style="display:none;" />
         </div>
+        <div id="imp-photo-status" class="imp-status-banner" hidden></div>
         <div id="imp-photo-summary" class="imp-summary-bar" hidden></div>
+        <div id="imp-photo-controls" class="imp-controls-bar" hidden>
+          <div class="imp-sel-actions">
+            <button id="btn-imp-photo-select-all" class="mini-action-btn" type="button" data-i18n="impSelectAll">全选</button>
+            <button id="btn-imp-photo-invert" class="mini-action-btn" type="button" data-i18n="impInvert">反选</button>
+            <button id="btn-imp-photo-select-none" class="mini-action-btn" type="button" data-i18n="impSelectNone">全不选</button>
+          </div>
+          <div class="imp-pager">
+            <button id="btn-imp-photo-prev" class="mini-action-btn" type="button" disabled data-i18n="impPrevPage">上一页</button>
+            <span id="imp-photo-page-info" class="imp-page-info"></span>
+            <button id="btn-imp-photo-next" class="mini-action-btn" type="button" disabled data-i18n="impNextPage">下一页</button>
+          </div>
+        </div>
         <div id="imp-photo-preview" class="imp-preview-list"></div>
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;">
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-secondary);">
             <input id="imp-attach-cover" type="checkbox" checked />
             <span data-i18n="impAttachCover">同时将照片缩略图存为地点封面</span>
           </label>
-          <button id="btn-imp-photos-commit" class="btn-primary" type="button" disabled data-i18n="impCommitBtn">确认导入到当前图层</button>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button id="btn-imp-photos-cancel" class="btn-ghost" type="button" data-i18n="cancel">取消</button>
+            <button id="btn-imp-photos-commit" class="btn-primary" type="button" disabled data-i18n="impCommitBtn">确认导入到当前图层</button>
+          </div>
         </div>
       </div>
 
@@ -1205,10 +1226,25 @@
         <div style="display:flex;justify-content:flex-end;margin-top:6px;">
           <button id="btn-imp-parse-text" class="mini-action-btn" type="button" data-i18n="impParsePreview">解析并预览</button>
         </div>
+        <div id="imp-file-columns" class="imp-columns-bar" hidden></div>
         <div id="imp-pdf-panel" class="imp-pdf-card" hidden></div>
+        <div id="imp-file-status" class="imp-status-banner" hidden></div>
         <div id="imp-file-summary" class="imp-summary-bar" hidden></div>
+        <div id="imp-file-controls" class="imp-controls-bar" hidden>
+          <div class="imp-sel-actions">
+            <button id="btn-imp-file-select-all" class="mini-action-btn" type="button" data-i18n="impSelectAll">全选</button>
+            <button id="btn-imp-file-invert" class="mini-action-btn" type="button" data-i18n="impInvert">反选</button>
+            <button id="btn-imp-file-select-none" class="mini-action-btn" type="button" data-i18n="impSelectNone">全不选</button>
+          </div>
+          <div class="imp-pager">
+            <button id="btn-imp-file-prev" class="mini-action-btn" type="button" disabled data-i18n="impPrevPage">上一页</button>
+            <span id="imp-file-page-info" class="imp-page-info"></span>
+            <button id="btn-imp-file-next" class="mini-action-btn" type="button" disabled data-i18n="impNextPage">下一页</button>
+          </div>
+        </div>
         <div id="imp-file-preview" class="imp-preview-list"></div>
-        <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
+          <button id="btn-imp-file-cancel" class="btn-ghost" type="button" data-i18n="cancel">取消</button>
           <button id="btn-imp-file-commit" class="btn-primary" type="button" disabled data-i18n="impCommitBtn">确认导入到当前图层</button>
         </div>
       </div>
