@@ -4950,3 +4950,139 @@ body.theme-light .modal-card {
   }
   .cmp-picker-row { flex-direction: column; align-items: stretch; }
 }
+
+/* ==========================================================================
+   Cross-Platform Real-Device Polish (Windows 150% DPI & Android 412px Mobile)
+   - F1: 1080p/1440p 150% DPI (1100-1380px CSS width) topbar zero-clipping
+   - F2: Short desktop viewports (<= 820px height) modal-import scroll + fit
+   - F5: Android 412px narrow mobile topbar zero right-edge overflow
+   - F6: Mobile modal underline tabs single-row horizontal swipe
+   ========================================================================== */
+.import-modal-card {
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+@media (max-height: 820px) {
+  .imp-file-dropzone {
+    padding: 10px 14px;
+    margin-bottom: 8px;
+  }
+  .imp-preview-list {
+    max-height: 156px;
+  }
+}
+
+@media (min-width: 721px) and (max-width: 1400px) {
+  .top-floating {
+    gap: 8px;
+  }
+  .top-left-cluster {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  .brand-search-pill {
+    min-width: 0;
+    max-width: 390px;
+    padding: 0 5px 0 7px;
+    gap: 4px;
+  }
+  .brand-mark {
+    padding-right: 5px;
+    gap: 5px;
+  }
+  .brand-name {
+    font-size: 12.5px;
+  }
+  .layer-picker-trigger {
+    max-width: 104px;
+    padding: 0 6px;
+    font-size: 12px;
+  }
+  .search-wrap {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .search-input {
+    width: 96px;
+    min-width: 64px;
+    font-size: 12px;
+  }
+  .search-scope-select {
+    display: none;
+  }
+  .top-view-tabs .seg-btn {
+    padding: 4px 8px;
+    font-size: 11.5px;
+  }
+  .top-right-cluster {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .top-cta-btn {
+    padding: 0 9px;
+  }
+}
+
+@media (max-width: 720px) {
+  .top-floating {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    gap: 5px;
+    flex-wrap: nowrap;
+  }
+  .top-left-cluster {
+    flex: 1 1 0;
+    min-width: 0;
+    gap: 4px;
+  }
+  .brand-search-pill {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+    height: 36px;
+    padding: 0 6px;
+    gap: 5px;
+  }
+  .brand-mark {
+    padding-right: 2px;
+    border-right: 0;
+    gap: 0;
+  }
+  .brand-name,
+  .search-scope-select {
+    display: none !important;
+  }
+  .search-wrap {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .search-input {
+    width: 100%;
+    min-width: 48px;
+    font-size: 12px;
+  }
+  .top-right-cluster {
+    flex-shrink: 0;
+    gap: 4px;
+  }
+  .top-right-cluster .theme-btn {
+    width: 34px;
+    height: 34px;
+  }
+  .place-full-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 14px;
+  }
+  .place-full-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .place-tab-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+}
