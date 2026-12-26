@@ -970,3 +970,371 @@ test('CLI --grant file live revocation: same-process next request detects revoca
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })
+
+test('Batch idempotency key is an unambiguous 2-tuple, stores SHA-256 digests without raw values, and rejects missing/undefined values without breaking persistence', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'starmap-batch-hardening-'))
+  try {
+    const wsFile = path.join(tmpDir, 'workspace.json')
+    const baseWs = makeSampleWorkspace()
+    baseWs.entries.push({
+      entryId: 'e3',
+      layerId: 'arch',
+      revision: 1,
+      values: { f_title: '南岸灯塔', f_status: 'queued', f_note: '初勘' },
+    })
+    fs.writeFileSync(wsFile, JSON.stringify(baseWs), 'utf8')
+
+    const grant = {
+      grantId: 'g-batch-hardening',
+      allowedLayers: ['arch'],
+      allowedFieldsByLayer: { arch: ['f_status', 'f_note'] },
+      allowedOps: ['read', 'write_field'],
+    }
+    const loadHost = () => {
+      const ws = JSON.parse(fs.readFileSync(wsFile, 'utf8'))
+      return {
+        ws,
+        host: createLocalAgentHost({
+          workspace: ws,
+          grant,
+          onPersist(updated) {
+            fs.writeFileSync(wsFile, JSON.stringify(updated, null, 2) + '\n', 'utf8')
+          },
+        }),
+      }
+    }
+
+    // 1. Unambiguous (batchId, opId) 2-tuple: ('m', 't::p') and ('m::t', 'p') must never collide in preview or apply
+    {
+      const { host } = loadHost()
+      const opA = { opId: 't::p', kind: 'write_field', layerId: 'arch', entryId: 'e1', fieldKey: 'f_status', value: 'visited' }
+      const opB = { opId: 'p', kind: 'write_field', layerId: 'arch', entryId: 'e2', fieldKey: 'f_status', value: 'revisit' }
+
+      const applyA = host.applyChanges({ batchId: 'm', operations: [opA] })
+      assert.equal(applyA.ok, true)
+      assert.equal(applyA.persisted, true)
+      assert.equal(applyA.completed.length, 1)
+
+      const previewB = host.previewChanges({ batchId: 'm::t', operations: [opB] })
+      assert.equal(previewB.ok, true)
+      assert.equal(previewB.items[0].allowed, true)
+      assert.equal(previewB.items[0].alreadyApplied, undefined)
+      assert.equal(previewB.items[0].errorCode, undefined)
+
+      const applyB = host.applyChanges({ batchId: 'm::t', operations: [opB] })
+      assert.equal(applyB.ok, true)
+      assert.equal(applyB.persisted, true)
+      assert.equal(applyB.completed.length, 1)
+      assert.equal(applyB.alreadyApplied.length, 0)
+      assert.equal(applyB.rejected.length, 0)
+
+      // Both pairs remain independently idempotent and conflict-checked
+      const previewReplayA = host.previewChanges({ batchId: 'm', operations: [opA] })
+      assert.equal(previewReplayA.ok, true)
+      assert.equal(previewReplayA.items[0].alreadyApplied, true)
+
+      const previewReplayB = host.previewChanges({ batchId: 'm::t', operations: [opB] })
+      assert.equal(previewReplayB.ok, true)
+      assert.equal(previewReplayB.items[0].alreadyApplied, true)
+
+      const conflictA = host.previewChanges({
+        batchId: 'm',
+        operations: [{ ...opA, value: 'tampered' }],
+      })
+      assert.equal(conflictA.ok, false)
+      assert.equal(conflictA.items[0].errorCode, 'STARMAP_AGENT_OP_ID_CONFLICT')
+
+      const conflictB = host.previewChanges({
+        batchId: 'm::t',
+        operations: [{ ...opB, value: 'tampered' }],
+      })
+      assert.equal(conflictB.ok, false)
+      assert.equal(conflictB.items[0].errorCode, 'STARMAP_AGENT_OP_ID_CONFLICT')
+    }
+
+    // 2. Fingerprint uses SHA-256 digest of normalized operation and never retains raw field value in ledger
+    {
+      const { ws, host } = loadHost()
+      const secretVal = 'SYNTHETIC_SECRET_NOTE_98765'
+      const writeSecret = host.applyChanges({
+        batchId: 'b-digest',
+        operations: [
+          { opId: 'sec-1', kind: 'write_field', layerId: 'arch', entryId: 'e1', fieldKey: 'f_note', value: secretVal },
+        ],
+      })
+      assert.equal(writeSecret.ok, true)
+      assert.equal(writeSecret.persisted, true)
+
+      // Overwrite e1.f_note to clear the value; ledger must NOT retain the previous plaintext value
+      const overwrite = host.applyChanges({
+        batchId: 'b-digest',
+        operations: [
+          { opId: 'sec-2', kind: 'write_field', layerId: 'arch', entryId: 'e1', fieldKey: 'f_note', value: 'redacted' },
+        ],
+      })
+      assert.equal(overwrite.ok, true)
+      assert.equal(overwrite.persisted, true)
+
+      const ledgerEntries = Object.values(ws._agentAppliedOps || {})
+      assert.ok(ledgerEntries.length >= 4)
+      for (const rec of ledgerEntries) {
+        assert.match(rec.fingerprint, /^sha256:[0-9a-f]{64}$/)
+      }
+      assert.equal(JSON.stringify(ws._agentAppliedOps).includes(secretVal), false, 'idempotency ledger must not store raw field values')
+      assert.equal(fs.readFileSync(wsFile, 'utf8').includes(secretVal), false, 'persisted workspace must not retain cleared secret value in ledger')
+
+      // Replaying the original op with identical value hits alreadyApplied (no rollback to secret, no rev bump)
+      const revBeforeReplay = host.verifyRecords({ layerId: 'arch', entryIds: ['e1'] }).records[0].revision
+      const replaySame = host.applyChanges({
+        batchId: 'b-digest',
+        operations: [
+          { opId: 'sec-1', kind: 'write_field', layerId: 'arch', entryId: 'e1', fieldKey: 'f_note', value: secretVal },
+        ],
+      })
+      assert.equal(replaySame.ok, true)
+      assert.equal(replaySame.completed.length, 0)
+      assert.deepEqual(replaySame.alreadyApplied.map(a => a.opId), ['sec-1'])
+      const afterReplay = host.verifyRecords({ layerId: 'arch', entryIds: ['e1'] }).records[0]
+      assert.equal(afterReplay.revision, revBeforeReplay)
+      assert.equal(afterReplay.values.f_note, 'redacted')
+
+      // Replaying with a different value is rejected as STARMAP_AGENT_OP_ID_CONFLICT
+      const replayConflict = host.applyChanges({
+        batchId: 'b-digest',
+        operations: [
+          { opId: 'sec-1', kind: 'write_field', layerId: 'arch', entryId: 'e1', fieldKey: 'f_note', value: 'OTHER_VALUE' },
+        ],
+      })
+      assert.equal(replayConflict.ok, false)
+      assert.equal(replayConflict.rejected[0].errorCode, 'STARMAP_AGENT_OP_ID_CONFLICT')
+
+      // Canonical object key order produces identical SHA-256 digest on retry
+      const objWrite = host.applyChanges({
+        batchId: 'b-canon',
+        operations: [
+          { opId: 'obj-1', kind: 'write_field', layerId: 'arch', entryId: 'e2', fieldKey: 'f_note', value: { b: 2, a: 1 } },
+        ],
+      })
+      assert.equal(objWrite.ok, true)
+      const objReplay = host.applyChanges({
+        batchId: 'b-canon',
+        operations: [
+          { opId: 'obj-1', kind: 'write_field', layerId: 'arch', entryId: 'e2', fieldKey: 'f_note', value: { a: 1, b: 2 } },
+        ],
+      })
+      assert.equal(objReplay.ok, true)
+      assert.equal(objReplay.completed.length, 0)
+      assert.deepEqual(objReplay.alreadyApplied.map(a => a.opId), ['obj-1'])
+    }
+
+    // 3. Missing or undefined value is rejected per-item in preview & apply without throwing;
+    //    explicit null stays allowed; valid items persist and match the receipt.
+    {
+      const freshFile = path.join(tmpDir, 'workspace-values.json')
+      const freshWs = makeSampleWorkspace()
+      freshWs.entries.push({
+        entryId: 'e3',
+        layerId: 'arch',
+        revision: 1,
+        values: { f_title: '南岸灯塔', f_status: 'queued', f_note: '初勘' },
+      })
+      fs.writeFileSync(freshFile, JSON.stringify(freshWs), 'utf8')
+
+      const wsMem = JSON.parse(fs.readFileSync(freshFile, 'utf8'))
+      const host = createLocalAgentHost({
+        workspace: wsMem,
+        grant,
+        onPersist(updated) {
+          fs.writeFileSync(freshFile, JSON.stringify(updated, null, 2) + '\n', 'utf8')
+        },
+      })
+
+      const mixedOps = [
+        { opId: 'v1', kind: 'write_field', layerId: 'arch', entryId: 'e1', fieldKey: 'f_status', value: 'visited' },
+        { opId: 'v2', kind: 'write_field', layerId: 'arch', entryId: 'e2', fieldKey: 'f_status' }, // missing value
+        { opId: 'v3', kind: 'write_field', layerId: 'arch', entryId: 'e2', fieldKey: 'f_note', value: undefined }, // explicit undefined
+        { opId: 'v4', kind: 'write_field', layerId: 'arch', entryId: 'e3', fieldKey: 'f_status', value: null }, // legal explicit null
+      ]
+
+      const preview = host.previewChanges({ batchId: 'b-vals', operations: mixedOps })
+      assert.equal(preview.ok, false)
+      assert.equal(preview.committed, false)
+      assert.equal(preview.allowedCount, 2)
+      assert.equal(preview.deniedCount, 2)
+      assert.equal(preview.items[0].allowed, true)
+      assert.equal(preview.items[1].allowed, false)
+      assert.equal(preview.items[1].errorCode, 'STARMAP_AGENT_VALUE_REQUIRED')
+      assert.equal(preview.items[2].allowed, false)
+      assert.equal(preview.items[2].errorCode, 'STARMAP_AGENT_VALUE_REQUIRED')
+      assert.equal(preview.items[3].allowed, true)
+
+      const applied = host.applyChanges({ batchId: 'b-vals', operations: mixedOps })
+      assert.equal(applied.ok, false)
+      assert.equal(applied.persisted, true)
+      assert.deepEqual(applied.completed.map(c => c.opId), ['v1', 'v4'])
+      assert.deepEqual(applied.rejected.map(r => r.opId), ['v2', 'v3'])
+      assert.equal(applied.rejected[0].errorCode, 'STARMAP_AGENT_VALUE_REQUIRED')
+      assert.equal(applied.rejected[1].errorCode, 'STARMAP_AGENT_VALUE_REQUIRED')
+      assert.equal(applied.unexecuted.length, 0)
+
+      // Disk state must match in-memory state and receipt (op1 & op4 persisted, e2 untouched)
+      const persisted = JSON.parse(fs.readFileSync(freshFile, 'utf8'))
+      const p1 = persisted.entries.find(e => e.entryId === 'e1')
+      const p2 = persisted.entries.find(e => e.entryId === 'e2')
+      const p3 = persisted.entries.find(e => e.entryId === 'e3')
+      assert.equal(p1.values.f_status, 'visited')
+      assert.equal(p1.revision, 2)
+      assert.equal(p2.values.f_status, 'queued')
+      assert.equal(p2.values.f_note, '待定位')
+      assert.equal(p2.revision, 1)
+      assert.equal(p3.values.f_status, null)
+      assert.equal(p3.revision, 2)
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('SQLite v5 batch hardening: unambiguous 2-tuple key, SHA-256 digest ledger, and missing value rejection persist consistently across reopen', (t) => {
+  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../..')
+  const libNames = process.platform === 'win32'
+    ? ['starmap_bridge.dll']
+    : process.platform === 'darwin'
+      ? ['libstarmap_bridge.dylib']
+      : ['libstarmap_bridge.so']
+  let bridgePath = process.env.STARMAP_BRIDGE_PATH || null
+  if (!bridgePath) {
+    for (const profile of ['release', 'debug']) {
+      for (const name of libNames) {
+        const candidate = path.join(repoRoot, 'native', 'target', profile, name)
+        if (fs.existsSync(candidate)) {
+          bridgePath = candidate
+          break
+        }
+      }
+      if (bridgePath) break
+    }
+  }
+  if (!bridgePath || !fs.existsSync(bridgePath)) {
+    t.skip('Compiled starmap_bridge shared library not present')
+    return
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'starmap-mcp-sqlite-batch-'))
+  try {
+    const dbPath = path.join(tmpDir, 'batch_hardening_v5.db')
+    const initRead = invokeSqliteBridge({ action: 'read', dbPath, bridgePath })
+    assert.equal(initRead.ok, true)
+
+    const seed = invokeSqliteBridge({
+      action: 'write',
+      dbPath,
+      bridgePath,
+      input: {
+        expected: initRead.version,
+        layers: [
+          {
+            layerId: 'arch',
+            name: { 'zh-Hans': '测试建筑', en: 'Arch' },
+            definitionRevision: 1,
+            spatialMapping: { mode: 'direct_or_binding', primaryGeometryField: 'f_point', allowUnplaced: true },
+            fields: [
+              { key: 'f_title', label: { 'zh-Hans': '名称' }, type: 'text', required: true },
+              { key: 'f_status', label: { 'zh-Hans': '状态' }, type: 'text', required: false },
+              { key: 'f_note', label: { 'zh-Hans': '笔记' }, type: 'text', required: false },
+            ],
+          },
+        ],
+        entries: [
+          { entryId: 'e1', layerId: 'arch', revision: 1, values: { f_title: '一号点', f_status: 'queued', f_note: '初始' } },
+          { entryId: 'e2', layerId: 'arch', revision: 1, values: { f_title: '二号点', f_status: 'queued', f_note: '初始' } },
+          { entryId: 'e3', layerId: 'arch', revision: 1, values: { f_title: '三号点', f_status: 'queued', f_note: '初始' } },
+        ],
+        state: { revision: 1 },
+      },
+    })
+    assert.equal(seed.ok, true)
+
+    const grant = {
+      grantId: 'g-sqlite-batch',
+      allowedLayers: ['arch'],
+      allowedFieldsByLayer: { arch: ['f_status', 'f_note'] },
+      allowedOps: ['read', 'write_field'],
+    }
+    const host = openSqliteBackedAgentHost({ dbPath, bridgePath, grant })
+
+    // 1. Disambiguate ('m', 't::p') vs ('m::t', 'p') and verify SHA-256 digest without plaintext leak
+    const secretVal = 'SQLITE_SECRET_PLAINTEXT_42'
+    const r1 = host.applyChanges({
+      batchId: 'm',
+      operations: [{ opId: 't::p', kind: 'write_field', layerId: 'arch', entryId: 'e1', fieldKey: 'f_note', value: secretVal }],
+    })
+    assert.equal(r1.ok, true)
+    assert.equal(r1.persisted, true)
+
+    const r2 = host.applyChanges({
+      batchId: 'm::t',
+      operations: [{ opId: 'p', kind: 'write_field', layerId: 'arch', entryId: 'e2', fieldKey: 'f_status', value: 'visited' }],
+    })
+    assert.equal(r2.ok, true)
+    assert.equal(r2.persisted, true)
+    assert.equal(r2.completed.length, 1)
+
+    // Overwrite secret value on e1; check persisted SQLite state has SHA-256 only and zero plaintext
+    const r3 = host.applyChanges({
+      batchId: 'm',
+      operations: [{ opId: 'clear-secret', kind: 'write_field', layerId: 'arch', entryId: 'e1', fieldKey: 'f_note', value: 'cleared' }],
+    })
+    assert.equal(r3.ok, true)
+    const rawAfterClear = invokeSqliteBridge({ action: 'read', dbPath, bridgePath })
+    assert.equal(rawAfterClear.ok, true)
+    const appliedLedger = rawAfterClear.state.agentAppliedOps || {}
+    assert.equal(JSON.stringify(appliedLedger).includes(secretVal), false)
+    for (const rec of Object.values(appliedLedger)) {
+      assert.match(rec.fingerprint, /^sha256:[0-9a-f]{64}$/)
+    }
+
+    // 2. Mixed batch with missing value rejects item 2 without throwing while persisting item 1 & explicit null item 3
+    const mixed = host.applyChanges({
+      batchId: 'b-sqlite-null',
+      operations: [
+        { opId: 'sq1', kind: 'write_field', layerId: 'arch', entryId: 'e1', fieldKey: 'f_status', value: 'visited' },
+        { opId: 'sq2', kind: 'write_field', layerId: 'arch', entryId: 'e2', fieldKey: 'f_note' },
+        { opId: 'sq3', kind: 'write_field', layerId: 'arch', entryId: 'e3', fieldKey: 'f_status', value: null },
+      ],
+    })
+    assert.equal(mixed.ok, false)
+    assert.equal(mixed.persisted, true)
+    assert.deepEqual(mixed.completed.map(c => c.opId), ['sq1', 'sq3'])
+    assert.deepEqual(mixed.rejected.map(r => r.opId), ['sq2'])
+    assert.equal(mixed.rejected[0].errorCode, 'STARMAP_AGENT_VALUE_REQUIRED')
+
+    // Reopen SQLite from disk and verify persisted state matches receipt & idempotency survives reopen
+    const reopened = openSqliteBackedAgentHost({ dbPath, bridgePath, grant })
+    const verified = reopened.verifyRecords({ layerId: 'arch', entryIds: ['e1', 'e2', 'e3'] })
+    const byId = new Map(verified.records.map(r => [r.entryId, r]))
+    assert.equal(byId.get('e1').values.f_status, 'visited')
+    assert.equal(byId.get('e1').values.f_note, 'cleared')
+    assert.equal(byId.get('e2').values.f_status, 'visited')
+    assert.equal(byId.get('e2').values.f_note, '初始')
+    assert.equal(byId.get('e3').values.f_status, null)
+
+    // Replay ('m', 't::p') with same value -> alreadyApplied; with different value -> conflict
+    const replayOk = reopened.applyChanges({
+      batchId: 'm',
+      operations: [{ opId: 't::p', kind: 'write_field', layerId: 'arch', entryId: 'e1', fieldKey: 'f_note', value: secretVal }],
+    })
+    assert.equal(replayOk.ok, true)
+    assert.equal(replayOk.completed.length, 0)
+    assert.deepEqual(replayOk.alreadyApplied.map(a => a.opId), ['t::p'])
+
+    const replayBad = reopened.applyChanges({
+      batchId: 'm',
+      operations: [{ opId: 't::p', kind: 'write_field', layerId: 'arch', entryId: 'e1', fieldKey: 'f_note', value: 'different' }],
+    })
+    assert.equal(replayBad.ok, false)
+    assert.equal(replayBad.rejected[0].errorCode, 'STARMAP_AGENT_OP_ID_CONFLICT')
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})

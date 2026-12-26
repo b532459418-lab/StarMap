@@ -9,6 +9,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -287,19 +288,30 @@ export function readGrantFile(grantPath) {
 
 function stableJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
-  if (Array.isArray(value)) return '[' + value.map(stableJson).join(',') + ']'
-  const keys = Object.keys(value).sort()
+  if (Array.isArray(value)) {
+    return '[' + value.map(item => (
+      item === undefined || typeof item === 'function' || typeof item === 'symbol' ? 'null' : stableJson(item)
+    )).join(',') + ']'
+  }
+  const keys = Object.keys(value)
+    .filter(k => value[k] !== undefined && typeof value[k] !== 'function' && typeof value[k] !== 'symbol')
+    .sort()
   return '{' + keys.map(k => JSON.stringify(k) + ':' + stableJson(value[k])).join(',') + '}'
 }
 
+function buildIdempotencyKey(batchId, opId) {
+  return JSON.stringify([batchId, opId])
+}
+
 function buildOpFingerprint(op) {
-  return stableJson({
+  const canonical = stableJson({
     kind: op.kind || 'write_field',
     layerId: op.layerId || '',
     entryId: op.entryId || '',
     fieldKey: op.fieldKey || '',
-    value: op.value === undefined ? null : op.value,
+    value: op.value === undefined ? null : copy(op.value),
   })
+  return 'sha256:' + createHash('sha256').update(canonical, 'utf8').digest('hex')
 }
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26'
@@ -568,6 +580,17 @@ export function createLocalAgentHost({
     if (!fieldAllow || typeof op.fieldKey !== 'string' || !fieldAllow.has(op.fieldKey)) {
       return { allowed: false, errorCode: 'STARMAP_AGENT_FIELD_NOT_GRANTED' }
     }
+    if (!Object.prototype.hasOwnProperty.call(op, 'value') || op.value === undefined) {
+      return { allowed: false, errorCode: 'STARMAP_AGENT_VALUE_REQUIRED' }
+    }
+    try {
+      const serialized = JSON.stringify(op.value)
+      if (serialized === undefined) {
+        return { allowed: false, errorCode: 'STARMAP_AGENT_VALUE_INVALID' }
+      }
+    } catch (_) {
+      return { allowed: false, errorCode: 'STARMAP_AGENT_VALUE_INVALID' }
+    }
     const entry = workspace.entries.find(e => e.layerId === op.layerId && e.entryId === op.entryId)
     if (!entry) return { allowed: false, errorCode: 'STARMAP_ENTRY_NOT_FOUND' }
     return { allowed: true, entry }
@@ -775,7 +798,7 @@ export function createLocalAgentHost({
         }
       }
       if (effectiveBatchId && rawOpId) {
-        const idemKey = `${effectiveBatchId}::${rawOpId}`
+        const idemKey = buildIdempotencyKey(effectiveBatchId, rawOpId)
         if (Object.prototype.hasOwnProperty.call(ledger, idemKey)) {
           const existing = ledger[idemKey]
           if (existing && existing.fingerprint === buildOpFingerprint(op)) {
@@ -954,7 +977,7 @@ export function createLocalAgentHost({
       }
 
       if (effectiveBatchId && rawOpId) {
-        const idemKey = `${effectiveBatchId}::${rawOpId}`
+        const idemKey = buildIdempotencyKey(effectiveBatchId, rawOpId)
         const fp = buildOpFingerprint(op)
         if (Object.prototype.hasOwnProperty.call(ledger, idemKey)) {
           const existing = ledger[idemKey]
@@ -1005,7 +1028,7 @@ export function createLocalAgentHost({
       if (effectiveBatchId && rawOpId) {
         workspace._agentAppliedOps = ledger
         touchedLedger = true
-        ledger[`${effectiveBatchId}::${rawOpId}`] = {
+        ledger[buildIdempotencyKey(effectiveBatchId, rawOpId)] = {
           batchId: effectiveBatchId,
           opId: rawOpId,
           fingerprint: buildOpFingerprint(op),
