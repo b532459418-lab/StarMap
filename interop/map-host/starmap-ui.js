@@ -15,10 +15,20 @@
   var STORAGE_LOCALE_KEY = "starmap_2026_locale";
   var STORAGE_NOTES_KEY = "starmap_2026_notes_v1";
   var STORAGE_PHOTOS_KEY = "starmap_2026_photos_v1";
-  var STORAGE_FAVS_KEY = "starmap_2026_favs_v1";
-  var STORAGE_PHOTO_RECOVERY_KEY = "starmap_2026_photo_recovery_v1";
+  var STORAGE_FAVS_KEY_BASE = "starmap_2026_favs_v1";
+  var STORAGE_PHOTO_RECOVERY_KEY_BASE = "starmap_2026_photo_recovery_v1";
+  var STORAGE_FAVS_KEY = STORAGE_FAVS_KEY_BASE;
+  var STORAGE_PHOTO_RECOVERY_KEY = STORAGE_PHOTO_RECOVERY_KEY_BASE;
   var STORAGE_BLOCK_TEMPLATES_KEY = "starmap_beta_block_templates_v1";
   var STORAGE_CUSTOM_LAYER_TPLS_KEY = "starmap_custom_layer_templates_v1";
+  var activeProfileScope = (typeof window.StarMapProfile === "function" && window.StarMapProfile()) || "local";
+  var accessState = {
+    authorizedLayerIds: null,
+    revokedLayerIds: new Set(),
+    readableFieldsByLayer: new Map(),
+    epoch: 0
+  };
+  var crossLayerIndexes = new Map();
   var WEBGL_PIN_THRESHOLD = 40;
   var WEBGL_PINS_SOURCE_ID = "starmap-webgl-pins";
   var WEBGL_CLUSTERS_LAYER_ID = "starmap-webgl-clusters";
@@ -309,6 +319,7 @@
     railOpen: !isMobileViewport(),
     mobileMenuOpen: false,
     filter: "all",
+    viewFilterPredicate: null,
     search: "",
     searchScope: "current_layer", /* current_layer | current_view | my_library */
     plazaCategory: "全部精选",
@@ -865,7 +876,10 @@
     if (typeof prefill === "string") inp.value = prefill;
     renderCommandPalette(inp.value || "");
     m.classList.add("open");
-    setTimeout(function () { inp.focus(); inp.select(); }, 25);
+    setTimeout(function () {
+      if (typeof inp.focus === "function") inp.focus();
+      if (typeof inp.select === "function") inp.select();
+    }, 25);
   }
 
   function renderCommandPalette(query) {
@@ -943,7 +957,7 @@
     var activeLayer = getActiveLayer();
     var lbl = document.getElementById("active-layer-label");
     var dot = document.getElementById("active-layer-dot");
-    if (lbl && activeLayer) lbl.textContent = activeLayer.displayName || "我的地图";
+    if (lbl) lbl.textContent = activeLayer && activeLayer.layerId ? (activeLayer.displayName || "我的地图") : "";
     if (dot && activeLayer) {
       var idx = Math.max(0, appState.layers.findIndex(function (l) { return l.layerId === activeLayer.layerId; }));
       dot.style.background = activeLayer.color || LAYER_COLORS[idx % LAYER_COLORS.length];
@@ -1009,10 +1023,52 @@
     return Boolean(entryId && localFavs[entryId]);
   }
 
+  function isLayerAccessible(layerId) {
+    if (!layerId) return false;
+    if (accessState.revokedLayerIds.has(layerId)) return false;
+    if (accessState.authorizedLayerIds && !accessState.authorizedLayerIds.has(layerId)) return false;
+    return true;
+  }
+
+  function getReadableFieldsForLayer(layerId) {
+    if (!layerId) return null;
+    return accessState.readableFieldsByLayer.get(layerId) || null;
+  }
+
+  function isFieldVisibleOnLayer(layerDef, field) {
+    if (!field || !field.key) return false;
+    const readable = getReadableFieldsForLayer(layerDef && layerDef.layerId);
+    if (model && typeof model.isFieldVisible === "function") {
+      return model.isFieldVisible(field, readable);
+    }
+    return !field.hidden && (!readable || readable.has(field.key));
+  }
+
+  function isFieldSearchableOnLayer(layerDef, field) {
+    if (!field || !field.key) return false;
+    const readable = getReadableFieldsForLayer(layerDef && layerDef.layerId);
+    if (model && typeof model.isFieldSearchable === "function") {
+      return model.isFieldSearchable(field, readable);
+    }
+    return isFieldVisibleOnLayer(layerDef, field) && field.searchable !== false;
+  }
+
+  function clearAllIndexes() {
+    if (index && typeof index.clear === "function") index.clear();
+    if (preparedIndex && typeof preparedIndex.clear === "function") preparedIndex.clear();
+    index = null;
+    preparedIndex = null;
+    crossLayerIndexes.forEach(function (cached) {
+      if (cached && cached.index && typeof cached.index.clear === "function") cached.index.clear();
+    });
+    crossLayerIndexes.clear();
+  }
+
   // Delay presentation objects for unopened layers. Only this layer pays
   // for display defaults and labels. The durable map stays canonical.
   let unopened = new Map();
   function recordsFor(layerId) {
+    if (!isLayerAccessible(layerId)) return [];
     const raw=unopened.get(layerId);
     if (raw) {
       appState.recordsByLayer[layerId]=raw.map(model.display);
@@ -1023,10 +1079,15 @@
   function getActiveRecords() { return recordsFor(appState.activeLayerId); }
 
   function getActiveLayer() {
-    for (var i = 0; i < appState.layers.length; i++) {
-      if (appState.layers[i].layerId === appState.activeLayerId) return appState.layers[i];
+    if (isLayerAccessible(appState.activeLayerId)) {
+      for (var i = 0; i < appState.layers.length; i++) {
+        if (appState.layers[i].layerId === appState.activeLayerId) return appState.layers[i];
+      }
     }
-    return appState.layers[0] || { layerId: appState.activeLayerId, displayName: "我的星图", color: "#38bdf8" };
+    for (var j = 0; j < appState.layers.length; j++) {
+      if (isLayerAccessible(appState.layers[j].layerId)) return appState.layers[j];
+    }
+    return { layerId: "", displayName: "", color: "#38bdf8", fields: [] };
   }
 
   let index = null, preparedIndex = null;
@@ -1046,25 +1107,98 @@
     }
     return text;
   }
-  function describeRecord(row) {
+  function describeRecord(row, layerDef, readableFields) {
     const status=statusMeta(row);
-    const tag=formatTagLabel(row.material);
-    return {state:status.key, text:row.title+"\n"+row.material+"\n"+tag+"\n"+
-      row.status+"\n"+status.label+"\n"+getRecordCity(row)+"\n"+getRawRecordNote(row)+"\n"+(row.year ?? "")};
+    const l = layerDef || appState.layers.find(x => x.layerId === row.layerId) || getActiveLayer();
+    const readable = readableFields !== undefined ? readableFields : getReadableFieldsForLayer(l && l.layerId);
+    const canSearch = key => model && typeof model.isBuiltinKeySearchable === "function"
+      ? model.isBuiltinKeySearchable(l, key, readable)
+      : true;
+    const parts = [];
+    if (canSearch("f_title")) parts.push(row.title || "");
+    if (canSearch("f_material")) {
+      const tag = formatTagLabel(row.material);
+      if (row.material) parts.push(row.material);
+      if (tag && tag !== row.material) parts.push(tag);
+    }
+    if (canSearch("f_status")) {
+      parts.push(row.status || "", status.label || "");
+    }
+    if (canSearch("f_city")) {
+      const cityText = getRecordCity(row);
+      if (cityText) parts.push(cityText);
+    }
+    if (canSearch("f_note")) {
+      const noteText = getRawRecordNote(row);
+      if (noteText) parts.push(noteText);
+    }
+    if (canSearch("f_year") && row.year != null && row.year !== "") {
+      parts.push(String(row.year));
+    }
+    if (canSearch("f_date") && row.values?.f_date) {
+      parts.push(String(row.values.f_date));
+    }
+    return { state: status.key, text: parts.join("\n") };
   }
 
   function displayedValue(field,value) {
-    if (field.type!=="relation" || !field.targetLayerId || value==null) return model.valueLabel(field,value);
-    const linked=workspace?.rows.entries.get(value);
-    return linked?.layerId===field.targetLayerId ? linked.values.f_title || "未命名物种" : "关联记录不可用";
+    if (value==null) return "";
+    if ((field.type==="relation" || field.type==="bidirectional_relation") && field.targetLayerId) {
+      if (!isLayerAccessible(field.targetLayerId)) return "关联记录不可用";
+      const resolveOne = id => {
+        const linked = workspace?.rows.entries.get(id);
+        return linked?.layerId===field.targetLayerId ? (linked.values.f_title || "未命名记录") : "关联记录不可用";
+      };
+      if (Array.isArray(value)) return value.map(resolveOne).join(", ");
+      return resolveOne(value);
+    }
+    if (Array.isArray(value)) {
+      return value.map(v => model.valueLabel(field, v)).filter(Boolean).join(", ");
+    }
+    return model.valueLabel(field,value);
   }
+
+  function getLayerSearchSignature(layerDef) {
+    const readable = getReadableFieldsForLayer(layerDef && layerDef.layerId);
+    const baseSig = model && typeof model.searchPolicySignature === "function"
+      ? model.searchPolicySignature(layerDef, readable)
+      : String(layerDef?.layerId || "");
+    const hasRelation = (layerDef?.fields || []).some(f => f && (f.type === "relation" || f.type === "bidirectional_relation"));
+    return baseSig + "|ep:" + accessState.epoch + (hasRelation ? ("|v:" + (workspace?.version || 0)) : "");
+  }
+
+  function getIndexForLayer(layerId) {
+    if (!isLayerAccessible(layerId)) return null;
+    const layerDef = appState.layers.find(l => l.layerId === layerId);
+    if (!layerDef) return null;
+    const rows = recordsFor(layerId);
+    const sig = getLayerSearchSignature(layerDef);
+    const cached = crossLayerIndexes.get(layerId);
+    if (cached && cached.rows === rows && cached.sig === sig) {
+      if (layerId === appState.activeLayerId) index = cached.index;
+      return cached.index;
+    }
+    if (cached && cached.index && typeof cached.index.clear === "function") {
+      cached.index.clear();
+    }
+    let nextIdx = null;
+    const readable = getReadableFieldsForLayer(layerId);
+    if (preparedIndex && preparedIndex.rows === rows && preparedIndex.signature === model.searchPolicySignature(layerDef, readable)) {
+      nextIdx = preparedIndex;
+      preparedIndex = null;
+    } else {
+      nextIdx = new model.LayerIndex(layerDef, rows, describeRecord, displayedValue, { readableFields: readable });
+    }
+    crossLayerIndexes.set(layerId, { index: nextIdx, rows: rows, sig: sig });
+    if (layerId === appState.activeLayerId) index = nextIdx;
+    return nextIdx;
+  }
+
   function layerIndex() {
-    const rows = getActiveRecords();
-    if (!index || index.rows !== rows) {
-      if (preparedIndex?.rows===rows) {
-        index=preparedIndex;
-        preparedIndex=null;
-      } else index = new model.LayerIndex(getActiveLayer(),rows,describeRecord,displayedValue);
+    const active = getIndexForLayer(appState.activeLayerId);
+    if (active) return active;
+    if (!index || index.rows.length) {
+      index = new model.LayerIndex({ layerId: "", fields: [] }, [], describeRecord, displayedValue);
     }
     return index;
   }
@@ -1091,7 +1225,15 @@
   }
 
   function getFilteredRecords() {
-    return layerIndex().query(appState.search,appState.filter);
+    if (!isLayerAccessible(appState.activeLayerId)) return [];
+    const hasSearch = Boolean(String(appState.search || "").trim());
+    const useLayerWide = hasSearch && appState.searchScope === "current_layer";
+    const filter = useLayerWide ? "all" : appState.filter;
+    const rows = layerIndex().query(appState.search, filter);
+    if (!useLayerWide && typeof appState.viewFilterPredicate === "function") {
+      return rows.filter(appState.viewFilterPredicate);
+    }
+    return rows;
   }
 
   function getRawRecordNote(record) {
@@ -2348,7 +2490,28 @@
     tools.classList.toggle("shifted", shouldOpen && !isMobileViewport());
     var displayBar = document.getElementById("map-display-bar");
     if (displayBar) displayBar.classList.toggle("shifted", shouldOpen && !isMobileViewport());
-    if (!shouldOpen) return;
+    if (!shouldOpen) {
+      // Purge stale summaries/values from the hidden detail card so revoked or switched-account data never lingers in DOM
+      if (el("detail-cover-art")) el("detail-cover-art").innerHTML = "";
+      if (el("detail-status-pill")) el("detail-status-pill").textContent = "";
+      if (el("detail-title")) el("detail-title").textContent = "";
+      if (el("detail-sub")) el("detail-sub").textContent = "";
+      if (el("detail-tags")) el("detail-tags").innerHTML = "";
+      if (el("detail-story")) el("detail-story").textContent = "";
+      if (el("detail-field-blocks")) el("detail-field-blocks").innerHTML = "";
+      if (el("detail-coord-text")) el("detail-coord-text").textContent = "";
+      if (el("detail-rep-count")) el("detail-rep-count").textContent = "0";
+      var editForm = el("detail-edit-form");
+      if (editForm) {
+        editForm.classList.remove("visible");
+        delete editForm.dataset.entryId;
+      }
+      ["edit-title", "edit-material", "edit-year", "edit-coord", "edit-note"].forEach(function (fid) {
+        if (el(fid)) el(fid).value = "";
+      });
+      if (el("edit-fields")) el("edit-fields").innerHTML = "";
+      return;
+    }
 
     var st = statusMeta(rec);
     var fav = isFavorite(rec.entryId);
@@ -2780,23 +2943,60 @@
     });
   }
 
-  function searchScopedRecords(query, scope) {
-    var term = String(query || "").trim().toLowerCase();
-    var activeScope = scope || appState.searchScope || "current_layer";
-    var layersToScan = activeScope === "my_library"
-      ? appState.layers
-      : appState.layers.filter(function (l) { return l.layerId === appState.activeLayerId; });
+  function searchScopedRecords(query, scope, opts) {
+    var options = opts && typeof opts === "object" ? opts : {};
+    var rawScope = scope || appState.searchScope || "current_layer";
+    var activeScope = rawScope === "current" ? "current_layer" : rawScope;
+    var q = String(query || "");
     var hits = [];
+
+    if (activeScope === "current_view") {
+      var activeLayer = getActiveLayer();
+      if (!activeLayer || !activeLayer.layerId || !isLayerAccessible(activeLayer.layerId)) {
+        return { scope: activeScope, viewportClipped: false, hits: hits };
+      }
+      var viewIdx = getIndexForLayer(activeLayer.layerId);
+      if (!viewIdx) return { scope: activeScope, viewportClipped: false, hits: hits };
+      var viewFilter = options.filter !== undefined ? options.filter : appState.filter;
+      var matched = viewIdx.query(q, viewFilter);
+      var pred = typeof options.viewPredicate === "function" ? options.viewPredicate : appState.viewFilterPredicate;
+      var readableView = getReadableFieldsForLayer(activeLayer.layerId);
+      var titleVisible = model.isBuiltinKeySearchable(activeLayer, "f_title", readableView) ||
+        !(activeLayer.fields || []).some(function (f) { return f && f.key === "f_title" && f.hidden === true; });
+      if (readableView && !readableView.has("f_title")) titleVisible = false;
+      for (var i = 0; i < matched.length; i++) {
+        var r = matched[i];
+        if (typeof pred === "function" && !pred(r)) continue;
+        hits.push({
+          layerId: activeLayer.layerId,
+          layerName: activeLayer.displayName,
+          entryId: r.entryId,
+          title: titleVisible ? (r.title || "") : ""
+        });
+      }
+      return { scope: activeScope, viewportClipped: false, hits: hits };
+    }
+
+    var layersToScan = activeScope === "my_library"
+      ? appState.layers.filter(function (l) { return isLayerAccessible(l.layerId); })
+      : appState.layers.filter(function (l) { return l.layerId === appState.activeLayerId && isLayerAccessible(l.layerId); });
+
     layersToScan.forEach(function (layer) {
-      var recs = activeScope === "current_view" && layer.layerId === appState.activeLayerId
-        ? getFilteredRecords()
-        : recordsFor(layer.layerId);
-      recs.forEach(function (rec) {
-        var hay = [rec.title, rec.material, formatTagLabel(rec.material), getRecordCity(rec), layer.displayName, rec.status, getRecordNote(rec), JSON.stringify(rec.values || {})].join("\n").toLowerCase();
-        if (!term || hay.includes(term)) {
-          hits.push({ layerId: layer.layerId, layerName: layer.displayName, entryId: rec.entryId, title: rec.title });
-        }
-      });
+      var idx = getIndexForLayer(layer.layerId);
+      if (!idx) return;
+      var readable = getReadableFieldsForLayer(layer.layerId);
+      var titleField = (layer.fields || []).find(function (f) { return f && f.key === "f_title"; });
+      var titleVisible = (!titleField || titleField.hidden !== true) && (!readable || readable.has("f_title"));
+      var matchedRows = idx.query(q, "all");
+      for (var j = 0; j < matchedRows.length; j++) {
+        var rec = matchedRows[j];
+        hits.push({
+          layerId: layer.layerId,
+          layerName: layer.displayName,
+          entryId: rec.entryId,
+          title: titleVisible ? (rec.title || "") : ""
+        });
+      }
     });
     return { scope: activeScope, viewportClipped: false, hits: hits };
   }
@@ -3759,7 +3959,8 @@
   }
 
   function selectLayer(layerId) {
-    if (!layerId || layerId === appState.activeLayerId) return;
+    if (!layerId || layerId === appState.activeLayerId || !isLayerAccessible(layerId)) return;
+    if (!appState.layers.some(function (l) { return l.layerId === layerId; })) return;
     appState.activeLayerId = layerId;
     resetScope(true);
     appState.selectedEntryId = null;
@@ -4331,32 +4532,163 @@
     }
   }
 
+  function clearAllStaleDomSurfaces(opts) {
+    var options = opts && typeof opts === "object" ? opts : {};
+    var fullReset = Boolean(options.fullAccountReset);
+    if (el("place-list")) el("place-list").innerHTML = "";
+    if (el("pro-table-body")) el("pro-table-body").innerHTML = "";
+    if (el("table-sub")) el("table-sub").textContent = "共 0 条记录";
+    if (el("gallery-grid")) el("gallery-grid").innerHTML = "";
+    if (el("gallery-sub")) el("gallery-sub").textContent = "";
+    if (el("timeline-list")) el("timeline-list").innerHTML = "";
+    if (el("timeline-sub")) el("timeline-sub").textContent = "";
+    if (el("kanban-board")) el("kanban-board").innerHTML = "";
+    if (el("kanban-sub")) el("kanban-sub").textContent = "";
+    if (el("calendar-grid")) el("calendar-grid").innerHTML = "";
+    if (el("calendar-sub")) el("calendar-sub").textContent = "";
+    if (el("active-layer-popover")) {
+      el("active-layer-popover").classList.remove("open");
+      el("active-layer-popover").innerHTML = "";
+    }
+    if (el("modal-layer-settings")) el("modal-layer-settings").classList.remove("open");
+    if (el("ls-name-input")) el("ls-name-input").value = "";
+    if (el("ls-fields-list")) el("ls-fields-list").innerHTML = "";
+    if (el("ls-summary-field")) el("ls-summary-field").innerHTML = "";
+    if (el("modal-compare")) el("modal-compare").classList.remove("open");
+    if (el("cmp-stats-bar")) el("cmp-stats-bar").innerHTML = "";
+    if (el("cmp-columns")) el("cmp-columns").innerHTML = "";
+    if (el("modal-share-local")) el("modal-share-local").classList.remove("open");
+    if (el("share-preview-box")) el("share-preview-box").innerHTML = "";
+    if (el("share-layer-sub")) el("share-layer-sub").textContent = "";
+    if (el("modal-csv-export-warn")) el("modal-csv-export-warn").classList.remove("open");
+    if (el("csv-warn-summary")) el("csv-warn-summary").textContent = "";
+    if (el("csv-warn-list")) el("csv-warn-list").innerHTML = "";
+    if (el("toast")) {
+      el("toast").classList.remove("visible");
+      el("toast").textContent = "";
+    }
+    if (el("map-readout")) el("map-readout").textContent = "";
+    if (fullReset) {
+      if (el("search-input")) el("search-input").value = "";
+      if (el("cmd-input")) el("cmd-input").value = "";
+      if (el("rep-search-input")) el("rep-search-input").value = "";
+      if (el("modal-cmd")) el("modal-cmd").classList.remove("open");
+      if (el("cmd-results")) el("cmd-results").innerHTML = "";
+    } else {
+      var cmdModal = el("modal-cmd");
+      if (cmdModal && cmdModal.classList.contains("open")) {
+        renderCommandPalette((el("cmd-input") && el("cmd-input").value) || "");
+      } else if (el("cmd-results")) {
+        el("cmd-results").innerHTML = "";
+      }
+    }
+    if (!appState.placeFullEntryId || !getRecordById(appState.placeFullEntryId)) {
+      clearPlaceFullPageDom();
+    }
+  }
+
+  function clearPlaceFullPageDom() {
+    if (el("place-full-layer-pill")) el("place-full-layer-pill").textContent = "";
+    if (el("place-full-cover-media")) el("place-full-cover-media").innerHTML = "";
+    if (el("place-full-title-input")) el("place-full-title-input").value = "";
+    if (el("place-full-coord-pill")) el("place-full-coord-pill").textContent = "";
+    if (el("own-public-val")) el("own-public-val").textContent = "";
+    if (el("own-layer-val")) el("own-layer-val").textContent = "";
+    if (el("own-mine-val")) el("own-mine-val").textContent = "";
+    if (el("pf-blocks-badge")) el("pf-blocks-badge").textContent = "0";
+    if (el("pf-rep-badge")) el("pf-rep-badge").textContent = "0";
+    ["pf-material", "pf-year", "pf-city", "pf-date", "pf-coord", "pf-note"].forEach(function (fid) {
+      if (el(fid)) el(fid).value = "";
+    });
+    if (el("pf-custom-fields-list")) el("pf-custom-fields-list").innerHTML = "";
+    if (el("place-blocks-list")) el("place-blocks-list").innerHTML = "";
+    if (el("rep-records-list")) el("rep-records-list").innerHTML = "";
+    if (el("rep-count-badge")) el("rep-count-badge").textContent = "0";
+    if (el("pf-media-preview")) el("pf-media-preview").innerHTML = "";
+  }
+
+  function purgeInaccessibleEntriesFromMemory() {
+    var visibleEntryIds = new Set();
+    appState.layers = appState.layers.filter(function (l) { return l && isLayerAccessible(l.layerId); });
+    var allowedLayerSet = new Set(appState.layers.map(function (l) { return l.layerId; }));
+    Object.keys(appState.recordsByLayer).forEach(function (lid) {
+      if (!allowedLayerSet.has(lid)) {
+        delete appState.recordsByLayer[lid];
+      } else {
+        (appState.recordsByLayer[lid] || []).forEach(function (r) {
+          if (r && r.entryId) visibleEntryIds.add(r.entryId);
+        });
+      }
+    });
+    for (const lid of Array.from(unopened.keys())) {
+      if (!allowedLayerSet.has(lid)) {
+        unopened.delete(lid);
+      } else {
+        (unopened.get(lid) || []).forEach(function (r) {
+          if (r && r.entryId) visibleEntryIds.add(r.entryId);
+        });
+      }
+    }
+    Object.keys(localPhotos).forEach(function (eid) {
+      if (!visibleEntryIds.has(eid)) delete localPhotos[eid];
+    });
+    appState.undoStack = appState.undoStack.filter(function (step) {
+      return step && allowedLayerSet.has(step.layerId);
+    });
+    photoMediaRecoveryItems = photoMediaRecoveryItems.filter(function (it) {
+      return it && allowedLayerSet.has(it.layerId) && visibleEntryIds.has(it.entryId);
+    });
+    for (const eid of Array.from(activeSessionPhotoFiles.keys())) {
+      if (!visibleEntryIds.has(eid)) activeSessionPhotoFiles.delete(eid);
+    }
+  }
+
   function applyWorkspace(prepared) {
     firstScreenRows.clear();
+    coordinates.clear();
     clearSelection();
     pinData=null;
-    index=null;
-    appState.layers=Array.from(workspace.rows.layers.values(),cloneDeep);
+    clearAllIndexes();
+    appState.layers=Array.from(workspace.rows.layers.values())
+      .filter(l => isLayerAccessible(l.layerId))
+      .map(cloneDeep);
+    var accessibleLayerSet = new Set(appState.layers.map(l => l.layerId));
     appState.recordsByLayer = Object.create(null);
     for (const layer of appState.layers) appState.recordsByLayer[layer.layerId]=[];
-    unopened=prepared?.buckets || new Map();
-    if (!prepared?.buckets) groupEntries(unopened,workspace.rows.entries.values());
-    preparedIndex=prepared?.index || null;
+    unopened = new Map();
+    if (prepared?.buckets) {
+      for (const [lid, list] of prepared.buckets.entries()) {
+        if (accessibleLayerSet.has(lid)) unopened.set(lid, list);
+      }
+    } else {
+      const accessibleEntries = [];
+      for (const entry of workspace.rows.entries.values()) {
+        if (accessibleLayerSet.has(entry.layerId)) accessibleEntries.push(entry);
+      }
+      groupEntries(unopened, accessibleEntries);
+    }
+    preparedIndex = (prepared?.index && accessibleLayerSet.has(prepared.layerId)) ? prepared.index : null;
     if (preparedIndex) {
       appState.recordsByLayer[prepared.layerId]=preparedIndex.rows;
       unopened.delete(prepared.layerId);
     }
-    if (!appState.recordsByLayer[appState.activeLayerId]) {
+    if (!accessibleLayerSet.has(appState.activeLayerId)) {
       appState.activeLayerId=appState.layers[0]?.layerId || "";
       resetScope(true);
     }
+    purgeInaccessibleEntriesFromMemory();
     if (!getRecordById(appState.selectedEntryId)) {
       appState.selectedEntryId = null;
       appState.detailOpen = false;
       appState.editDrawerOpen = false;
     }
+    if (!getRecordById(appState.placeFullEntryId)) {
+      appState.placeFullEntryId = null;
+      if (appState.view === "place_full") appState.view = "map";
+    }
     appState.undoStack = [];
     if (typeof onWorkspaceAppliedForImport === "function") onWorkspaceAppliedForImport();
+    clearAllStaleDomSurfaces();
     renderAll();
   }
   // A committed cover can be displayed without scanning every other photo.
@@ -4364,7 +4696,8 @@
     if (source !== workspace || !workspace) return;
     var changed = false;
     for (const row of rows) {
-      if (!workspace.rows.entries.has(row.entryId) || !/^data:image\/(?:jpeg|png|webp|avif);base64,/i.test(row.dataUrl)) continue;
+      const entry = workspace.rows.entries.get(row.entryId);
+      if (!entry || !isLayerAccessible(entry.layerId) || !/^data:image\/(?:jpeg|png|webp|avif);base64,/i.test(row.dataUrl)) continue;
       if ((localPhotos[row.entryId] || null) !== row.previous) continue;
       localPhotos[row.entryId] = row.dataUrl;
       changed = true;
@@ -4374,15 +4707,19 @@
   async function loadPhotos(redraw=true) {
     const rows = await workspace.photos();
     localPhotos = Object.create(null);
-    for (const row of rows) localPhotos[row.entryId] = row.dataUrl;
+    for (const row of rows) {
+      const entry = workspace.rows.entries.get(row.entryId);
+      if (entry && isLayerAccessible(entry.layerId)) localPhotos[row.entryId] = row.dataUrl;
+    }
     if (redraw) renderAll();
   }
-  async function openWorkspace() {
-    const scope = window.StarMapProfile?.() || "local";
+  async function openWorkspace(scopeOverride) {
+    const scope = scopeOverride || (typeof window.StarMapProfile === "function" && window.StarMapProfile()) || "local";
+    activeProfileScope = scope;
     workspace = new model.Workspace(scope, isNativeHost ? nativeStorage : null);
     const local = scope === "local";
-    STORAGE_FAVS_KEY += local ? "" : ":" + scope;
-    STORAGE_PHOTO_RECOVERY_KEY += local ? "" : ":" + scope;
+    STORAGE_FAVS_KEY = local ? STORAGE_FAVS_KEY_BASE : (STORAGE_FAVS_KEY_BASE + ":" + scope);
+    STORAGE_PHOTO_RECOVERY_KEY = local ? STORAGE_PHOTO_RECOVERY_KEY_BASE : (STORAGE_PHOTO_RECOVERY_KEY_BASE + ":" + scope);
     localFavs = loadJsonStorage(STORAGE_FAVS_KEY, {});
     performance.mark("workspace-open");
     let prepared, lastUpdate=performance.now();
@@ -4454,16 +4791,138 @@
     performance.mark("workspace-ready");
     return workspace;
   }
+
+  async function switchAccount(nextScope) {
+    const targetScope = String(nextScope || "local").trim() || "local";
+    accessState.epoch++;
+    accessState.authorizedLayerIds = null;
+    accessState.revokedLayerIds.clear();
+    accessState.readableFieldsByLayer.clear();
+    clearAllIndexes();
+    firstScreenRows.clear();
+    coordinates.clear();
+    clearSelection();
+    pinData = null;
+    clearMarkers();
+    localPhotos = Object.create(null);
+    localFavs = {};
+    photoMediaRecoveryItems = [];
+    activeSessionPhotoFiles.clear();
+    lastPhotoImportReport = null;
+    draftNewRecordPhoto = null;
+    pendingPhotoTarget = null;
+    lastCsvExportNotice = null;
+    pendingCsvExportLayerId = null;
+    appState.layers = [];
+    appState.activeLayerId = "";
+    appState.recordsByLayer = Object.create(null);
+    unopened = new Map();
+    appState.selectedEntryId = null;
+    appState.detailOpen = false;
+    appState.editDrawerOpen = false;
+    appState.placeFullEntryId = null;
+    appState.search = "";
+    appState.filter = "all";
+    appState.viewFilterPredicate = null;
+    appState.repSearch = "";
+    appState.undoStack = [];
+    appState.view = "map";
+    if (typeof closeImportModal === "function") closeImportModal("account_switched");
+    clearAllStaleDomSurfaces({ fullAccountReset: true });
+    ready = openWorkspace(targetScope);
+    await ready;
+    window.dispatchEvent(new CustomEvent("starmap:account-switched", { detail: { scope: targetScope } }));
+    return workspace;
+  }
+
+  function applyAccessChangeAndPurge() {
+    accessState.epoch++;
+    clearAllIndexes();
+    firstScreenRows.clear();
+    coordinates.clear();
+    clearSelection();
+    pinData = null;
+    clearMarkers();
+    lastCsvExportNotice = null;
+    pendingCsvExportLayerId = null;
+    if (workspace) {
+      applyWorkspace();
+    } else {
+      purgeInaccessibleEntriesFromMemory();
+      clearAllStaleDomSurfaces();
+      renderAll();
+    }
+    if (typeof onImportTargetLayerChanged === "function") onImportTargetLayerChanged("layer_changed");
+  }
+
+  function revokeLayerAccess(layerIdOrIds) {
+    var ids = Array.isArray(layerIdOrIds) ? layerIdOrIds : [layerIdOrIds];
+    ids.forEach(function (lid) {
+      if (lid) {
+        accessState.revokedLayerIds.add(String(lid));
+        if (accessState.authorizedLayerIds) accessState.authorizedLayerIds.delete(String(lid));
+      }
+    });
+    applyAccessChangeAndPurge();
+    return appState.layers.map(function (l) { return l.layerId; });
+  }
+
+  function setAuthorizedLayers(layerIds) {
+    if (layerIds == null) {
+      accessState.authorizedLayerIds = null;
+      accessState.revokedLayerIds.clear();
+    } else {
+      accessState.authorizedLayerIds = new Set(Array.from(layerIds, String));
+      accessState.revokedLayerIds.clear();
+    }
+    applyAccessChangeAndPurge();
+    return appState.layers.map(function (l) { return l.layerId; });
+  }
+
+  function setReadableFields(layerId, fieldKeys) {
+    if (!layerId) return;
+    if (fieldKeys == null) accessState.readableFieldsByLayer.delete(layerId);
+    else accessState.readableFieldsByLayer.set(layerId, new Set(Array.from(fieldKeys, String)));
+    accessState.epoch++;
+    clearAllIndexes();
+    firstScreenRows.clear();
+    clearAllStaleDomSurfaces();
+    renderAll();
+  }
+
+  async function setFieldSearchable(layerId, fieldKey, searchable) {
+    var targetId = layerId || appState.activeLayerId;
+    var l = appState.layers.find(function (x) { return x.layerId === targetId; });
+    if (!l) return false;
+    var def = model.layer(l);
+    var field = def.fields.find(function (f) { return f.key === fieldKey; });
+    if (!field) return false;
+    field.searchable = Boolean(searchable);
+    def.definitionRevision = (def.definitionRevision || 1) + 1;
+    Object.assign(l, def);
+    clearAllIndexes();
+    await persist([l], [], searchable ? "字段已开启搜索" : "字段已关闭搜索");
+    renderAll();
+    return true;
+  }
+
   function persist(layers,entries,message) {
     clearSelection();
     pinData=null;
     if (layers.length) {
-      index=null;
+      clearAllIndexes();
       firstScreenRows.clear();
-    } else for (const row of entries) firstScreenRows.delete(row);
+    } else {
+      for (const row of entries) firstScreenRows.delete(row);
+    }
     if (preparedIndex && (layers.length || entries.some(r=>r.layerId===preparedIndex.rows[0]?.layerId))) preparedIndex=null;
-    if (index && index.rows===getActiveRecords()) {
-      for (const row of entries) if (row.layerId===appState.activeLayerId) index.update(row,row.deleted);
+    if (!layers.length) {
+      for (const row of entries) {
+        const cached = crossLayerIndexes.get(row.layerId);
+        if (cached && cached.index && cached.rows === recordsFor(row.layerId)) {
+          cached.index.update(row, row.deleted);
+        }
+      }
     }
     // Compare later edits against what this save sends, not the original
     // display defaults. A status reset before reopening must be explicit.
@@ -4492,7 +4951,10 @@
     return data;
   }
 
-  const custom = () => model.fields(getActiveLayer());
+  const custom = () => {
+    const l = getActiveLayer();
+    return model.fields(l).filter(f => isFieldVisibleOnLayer(l, f));
+  };
   const fieldLabel = f => model.name(f.label) || f.key;
   function configureFields(prefix) {
     for (const suffix of ["title","material","year"]) {
@@ -5086,7 +5548,10 @@
 
   function renderPlaceFullPage() {
     var rec = getRecordById(appState.placeFullEntryId || appState.selectedEntryId);
-    if (!rec) return;
+    if (!rec) {
+      clearPlaceFullPageDom();
+      return;
+    }
     var layer = getActiveLayer();
     var isEn = appState.locale === "en";
     var blocks = ensureEntryBlocks(rec);
@@ -6126,13 +6591,17 @@
         openCsvExportWarningModal(layer && layer.layerId);
         return null;
       }
-      var csv = localIO.exportLayerToCsv(layer, records, formatTagLabel);
+      var csv = localIO.exportLayerToCsv(layer, records, formatTagLabel, {
+        readableFields: getReadableFieldsForLayer(layer && layer.layerId)
+      });
       triggerDownloadFile(safeName + ".csv", csv, "text/csv;charset=utf-8");
       showToast(appState.locale === "en" ? ("Exported " + records.length + " rows to CSV") : ("已导出 " + records.length + " 条记录到 CSV"));
       return csv;
     }
     if (format === "geojson") {
-      var gj = localIO.exportLayerToGeoJson(layer, records);
+      var gj = localIO.exportLayerToGeoJson(layer, records, {
+        readableFields: getReadableFieldsForLayer(layer && layer.layerId)
+      });
       triggerDownloadFile(safeName + ".geojson", gj, "application/geo+json;charset=utf-8");
       showToast(appState.locale === "en" ? ("Exported " + records.length + " features to GeoJSON") : ("已导出 " + records.length + " 条记录到 GeoJSON"));
       return gj;
@@ -6173,8 +6642,9 @@
 
   async function exportFullBackup() {
     if (!localIO) return null;
+    var accessibleLayers = appState.layers.filter(function (l) { return isLayerAccessible(l.layerId); });
     var mapByLayer = Object.create(null);
-    appState.layers.forEach(function (l) { mapByLayer[l.layerId] = recordsFor(l.layerId); });
+    accessibleLayers.forEach(function (l) { mapByLayer[l.layerId] = recordsFor(l.layerId); });
     var photos = [];
     var rawOriginals = [];
     if (workspace && typeof workspace.photos === "function") {
@@ -6204,15 +6674,15 @@
         dataBase64: uint8ToBase64(bytes)
       });
     }
-    var json = localIO.exportWorkspaceBackupJson(appState.layers, mapByLayer, {
+    var json = localIO.exportWorkspaceBackupJson(accessibleLayers, mapByLayer, {
       photos: photos,
       originals: serializedOriginals
     });
     var stamp = new Date().toISOString().slice(0, 10);
     triggerDownloadFile("StarMap-Backup-" + stamp + ".starmap.json", json, "application/json;charset=utf-8");
     showToast(appState.locale === "en"
-      ? ("Full local backup exported (" + appState.layers.length + " layers, " + photos.length + " covers, " + serializedOriginals.length + " originals)")
-      : ("已导出完整备份（" + appState.layers.length + " 个图层 · " + photos.length + " 张封面 · " + serializedOriginals.length + " 个原始附件）"));
+      ? ("Full local backup exported (" + accessibleLayers.length + " layers, " + photos.length + " covers, " + serializedOriginals.length + " originals)")
+      : ("已导出完整备份（" + accessibleLayers.length + " 个图层 · " + photos.length + " 张封面 · " + serializedOriginals.length + " 个原始附件）"));
     return json;
   }
 
@@ -8076,8 +8546,7 @@
         else appState.layers.push(cloneDeep(nextDef));
       });
       schemaChanged = true;
-      index = null;
-      preparedIndex = null;
+      clearAllIndexes();
       firstScreenRows.clear();
     }
     if (!appState.recordsByLayer[layerId]) appState.recordsByLayer[layerId] = [];
@@ -8091,8 +8560,14 @@
       }
     }
     if (preparedIndex && preparedIndex.rows[0] && preparedIndex.rows[0].layerId === layerId) preparedIndex = null;
-    if (!schemaChanged && index && index.rows === getActiveRecords() && layerId === appState.activeLayerId) {
-      for (var k = 0; k < records.length; k++) index.update(records[k], false);
+    if (!schemaChanged) {
+      var cachedLayerIdx = crossLayerIndexes.get(layerId);
+      if (cachedLayerIdx && cachedLayerIdx.index && cachedLayerIdx.rows === appState.recordsByLayer[layerId]) {
+        for (var k = 0; k < records.length; k++) cachedLayerIdx.index.update(records[k], false);
+      } else {
+        crossLayerIndexes.delete(layerId);
+        if (layerId === appState.activeLayerId) index = null;
+      }
     }
   }
 
@@ -9748,6 +10223,23 @@
       if (sel) sel.value = appState.searchScope;
       return appState.searchScope;
     },
+    setFilter: function (filterKey) {
+      appState.filter = ["all", "visited", "wishlist", "unplaced"].includes(filterKey) ? filterKey : "all";
+      resetScope(false);
+      renderAll();
+      return appState.filter;
+    },
+    getFilter: function () { return appState.filter; },
+    setViewFilterPredicate: function (fn) {
+      appState.viewFilterPredicate = typeof fn === "function" ? fn : null;
+      renderAll();
+    },
+    setFieldSearchable: setFieldSearchable,
+    switchAccount: switchAccount,
+    getAccountScope: function () { return activeProfileScope; },
+    revokeLayerAccess: revokeLayerAccess,
+    setAuthorizedLayers: setAuthorizedLayers,
+    setReadableFields: setReadableFields,
     setTheme: function (t) { applyTheme(t, true); },
     setLayoutMode: applyLayoutMode,
     getLayoutMode: function () { return appState.layoutMode; },

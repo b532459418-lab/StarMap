@@ -93,6 +93,9 @@ export function createLocalAgentHost({ workspace, grant, onPersist = null }) {
     allowedFieldsByLayer: new Map(
       Object.entries(grant?.allowedFieldsByLayer || {}).map(([k, v]) => [k, new Set(v)]),
     ),
+    readableFieldsByLayer: new Map(
+      Object.entries(grant?.readableFieldsByLayer || {}).map(([k, v]) => [k, new Set(v)]),
+    ),
     allowedOps: new Set(grant?.allowedOps || ['read', 'write_field']),
     revoked: Boolean(grant?.revoked),
   }
@@ -100,6 +103,11 @@ export function createLocalAgentHost({ workspace, grant, onPersist = null }) {
   function revoke() {
     activeGrant.revoked = true
     return { ok: true, grantId: activeGrant.grantId, revoked: true }
+  }
+
+  function revokeLayer(layerId) {
+    activeGrant.allowedLayers.delete(layerId)
+    return { ok: true, grantId: activeGrant.grantId, revokedLayerId: layerId }
   }
 
   function setLayerReadOnly(layerId, readOnly = true) {
@@ -170,35 +178,82 @@ export function createLocalAgentHost({ workspace, grant, onPersist = null }) {
     return { ok: true, layer: copy(check.layer) }
   }
 
-  function searchRecords({ scope = 'current', layerId = null, query = '' } = {}) {
+  function searchRecords({ scope = 'current', layerId = null, query = '', filter = 'all', viewFilter = null } = {}) {
     if (activeGrant.revoked) return { ok: false, errorCode: 'STARMAP_AGENT_GRANT_REVOKED' }
+    if (!activeGrant.allowedOps.has('read')) return { ok: false, errorCode: 'STARMAP_AGENT_READ_NOT_GRANTED' }
     const term = fold(String(query || '').trim())
+    const normalizedScope = scope === 'current' ? 'current_layer' : scope
     const targetLayers =
-      scope === 'my_library'
+      normalizedScope === 'my_library'
         ? workspace.layers.filter(l => activeGrant.allowedLayers.has(l.layerId))
         : (layerId && activeGrant.allowedLayers.has(layerId) ? [getLayer(layerId)].filter(Boolean) : [])
 
     const hits = []
     for (const layer of targetLayers) {
-      const searchableKeys = new Set(
+      const readableSet = activeGrant.readableFieldsByLayer.get(layer.layerId) || null
+      const fieldMap = new Map((layer.fields || []).map(f => [f.key, f]))
+      const hiddenKeys = new Set((layer.fields || []).filter(f => f.hidden === true).map(f => f.key))
+      const nonSearchableKeys = new Set(
         (layer.fields || [])
-          .filter(f => f.searchable !== false && !f.hidden)
+          .filter(f => f.searchable === false || f.hidden === true || (readableSet && !readableSet.has(f.key)))
           .map(f => f.key),
       )
-      searchableKeys.add('f_title')
-      const hiddenKeys = new Set((layer.fields || []).filter(f => f.hidden).map(f => f.key))
+      const searchableKeys = new Set(
+        (layer.fields || [])
+          .filter(f => f.searchable !== false && !f.hidden && (!readableSet || readableSet.has(f.key)))
+          .map(f => f.key),
+      )
+      // Legacy fallback: include f_title when not declared as hidden or searchable:false
+      if (!fieldMap.has('f_title') && (!readableSet || readableSet.has('f_title'))) {
+        searchableKeys.add('f_title')
+      }
 
       for (const entry of workspace.entries) {
         if (entry.layerId !== layer.layerId) continue
         const values = entry.values || {}
-        const hay = [...searchableKeys]
-          .filter(k => !hiddenKeys.has(k) && values[k] != null)
-          .map(k => String(values[k]))
-          .join('\n')
-        if (!term || fold(hay).includes(term)) {
+        if (normalizedScope === 'current_view') {
+          if (filter && filter !== 'all') {
+            const pt = values.f_point
+            const placed = pt && typeof pt.lat === 'number' && typeof pt.lon === 'number'
+            const rawStatus = String(values.f_status || 'visited').toLowerCase()
+            const state = !placed ? 'unplaced' : (['visited', 'reviewed', 'revisit'].includes(rawStatus) ? 'visited' : 'wishlist')
+            if (state !== filter) continue
+          }
+          if (viewFilter && typeof viewFilter === 'object') {
+            const okView = Object.entries(viewFilter).every(([k, expected]) => {
+              if (hiddenKeys.has(k) || (readableSet && !readableSet.has(k))) return false
+              return values[k] === expected
+            })
+            if (!okView) continue
+          }
+        }
+        const hayParts = []
+        for (const k of searchableKeys) {
+          if (hiddenKeys.has(k) || values[k] == null) continue
+          const f = fieldMap.get(k)
+          const rawVal = values[k]
+          if (f && f.type === 'select' && Array.isArray(f.options)) {
+            const opt = f.options.find(o => String(typeof o === 'object' ? o.id : o) === String(rawVal))
+            hayParts.push(opt ? (typeof opt === 'object' ? (opt.label?.['zh-Hans'] || opt.label?.en || opt.label || String(opt.id)) : String(opt)) : String(rawVal))
+          } else if (typeof rawVal === 'boolean') {
+            hayParts.push(rawVal ? '是' : '否', String(rawVal))
+          } else {
+            hayParts.push(typeof rawVal === 'object' ? JSON.stringify(rawVal) : String(rawVal))
+          }
+        }
+        const preserved = values._preservedRaw
+        if (preserved && typeof preserved === 'object' && !Array.isArray(preserved) && (!readableSet || readableSet.has('_preservedRaw'))) {
+          for (const [pk, pv] of Object.entries(preserved)) {
+            if (pv == null || pv === '' || nonSearchableKeys.has(pk)) continue
+            hayParts.push(String(pv))
+          }
+        }
+        if (!term || fold(hayParts.join('\n')).includes(term)) {
           const visibleValues = {}
           for (const [k, v] of Object.entries(values)) {
-            if (!hiddenKeys.has(k)) visibleValues[k] = copy(v)
+            if (hiddenKeys.has(k)) continue
+            if (readableSet && !readableSet.has(k)) continue
+            visibleValues[k] = copy(v)
           }
           hits.push({
             layerId: layer.layerId,
@@ -353,6 +408,7 @@ export function createLocalAgentHost({ workspace, grant, onPersist = null }) {
 
   return {
     revoke,
+    revokeLayer,
     setLayerReadOnly,
     listLayers,
     describeLayer,

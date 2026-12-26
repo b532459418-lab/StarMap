@@ -880,24 +880,45 @@
     return { ok: true, view: copy(view) };
   }
 
-  function runDynamicView(rt, { viewId, readableFieldsByLayer = null }) {
+  function runDynamicView(rt, { viewId, readableFieldsByLayer = null, authorizedLayerIds = null, viewFilters = null }) {
     const view = rt.dynamicViews.get(viewId);
     if (!view) return { ok: false, errorCode: 'STARMAP_DYNAMIC_VIEW_NOT_FOUND' };
-    const needle = view.query.trim().toLowerCase();
+    const needle = view.query.trim().normalize('NFKC').toLowerCase();
     const filterEntries = Object.entries(view.filters || {});
+    const extraViewFilters = view.scope === 'current_view' && viewFilters ? Object.entries(viewFilters) : [];
+    const allowedLayers = authorizedLayerIds ? new Set(authorizedLayerIds) : null;
     const hits = [];
     for (const rec of rt.entries.values()) {
+      if (allowedLayers && !allowedLayers.has(rec.layerId)) continue;
       if (view.scope !== 'my_library' && view.layerId && rec.layerId !== view.layerId) continue;
+      const layer = rt.layers.get(rec.layerId);
+      const fieldMap = new Map((layer?.fields || []).map(f => [f.key, f]));
       const allow = readableFieldsByLayer && readableFieldsByLayer[rec.layerId]
         ? new Set(readableFieldsByLayer[rec.layerId])
         : null;
       const visible = {};
+      const searchableParts = [];
       for (const [k, v] of Object.entries(rec.values || {})) {
-        if (!allow || allow.has(k)) visible[k] = v;
+        const f = fieldMap.get(k);
+        if (f && f.hidden === true) continue;
+        if (allow && !allow.has(k)) continue;
+        visible[k] = v;
+        if (k === '_preservedRaw' && v && typeof v === 'object' && !Array.isArray(v)) {
+          for (const [rk, rv] of Object.entries(v)) {
+            if (rv == null || rv === '') continue;
+            const rf = fieldMap.get(rk);
+            if (rf && (rf.hidden === true || rf.searchable === false)) continue;
+            searchableParts.push(String(rv));
+          }
+          continue;
+        }
+        if (f && f.searchable === false) continue;
+        if (v != null) searchableParts.push(typeof v === 'object' ? JSON.stringify(v) : String(v));
       }
       if (!filterEntries.every(([k, expected]) => visible[k] === expected)) continue;
+      if (!extraViewFilters.every(([k, expected]) => visible[k] === expected)) continue;
       if (needle) {
-        const hay = Object.values(visible).filter(v => v != null).map(v => String(v).toLowerCase()).join('\n');
+        const hay = searchableParts.join('\n').normalize('NFKC').toLowerCase();
         if (!hay.includes(needle)) continue;
       }
       hits.push({ layerId: rec.layerId, entryId: rec.entryId, values: copy(visible) });

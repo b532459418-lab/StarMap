@@ -553,6 +553,32 @@ class MiniElement {
 
   focus() { this.ownerDocument.activeElement = this }
   blur() { if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body }
+  select() {}
+
+  get tHead() {
+    if (this.tagName !== 'TABLE') return null
+    return this.querySelector('thead')
+  }
+
+  get rows() {
+    return this.querySelectorAll('tr')
+  }
+
+  get elements() {
+    const map = {}
+    for (const node of this.querySelectorAll('input, select, textarea, button')) {
+      const n = node.getAttribute('name')
+      if (n) map[n] = node
+    }
+    return map
+  }
+
+  reset() {
+    for (const node of this.querySelectorAll('input, select, textarea')) {
+      if (node.type === 'checkbox') node.checked = node._attrs.has('checked')
+      else node.value = ''
+    }
+  }
 
   showModal() { this.open = true }
   close() {

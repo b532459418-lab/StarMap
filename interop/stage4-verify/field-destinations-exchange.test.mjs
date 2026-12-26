@@ -434,10 +434,12 @@ test('O2-G1-4: CSV pre-export warns about relations & attachments; full backup l
   assert.equal(rec1.values._repeatable[0].title, '首次踩点')
   assert.equal(rec1.values.docs[0].name, 'escalator-plan.jpg')
 
-  // Relation display & search resolves linked film title in restored workspace!
+  // Relation display & unified search resolve linked film title in restored workspace!
   reopenedRestored.app.setActiveLayer('custom:arch-films')
   reopenedRestored.app.selectEntry('arch-1', true)
   assert.match(reopenedRestored.document.getElementById('detail-story').textContent, /片名一/)
+  assert.equal(reopenedRestored.app.searchScopedRecords('片名一', 'current_layer').hits.length, 1)
+  assert.equal(reopenedRestored.app.searchScopedRecords('片名二', 'current_layer').hits.length, 1)
   const searchBox = reopenedRestored.document.getElementById('search-input')
   searchBox.value = '片名一'
   searchBox.dispatchEvent({ type: 'input', bubbles: true })
