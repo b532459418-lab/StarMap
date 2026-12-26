@@ -938,6 +938,13 @@
     });
   }
 
+  function isShareLandingRoute() {
+    var pathname = (typeof window !== "undefined" && window.location && typeof window.location.pathname === "string")
+      ? window.location.pathname
+      : "";
+    return /^\/s\/[^/?#]+/.test(pathname);
+  }
+
   function syncWorkspaceChrome() {
     var isMap = appState.view === "map";
     var isPlaza = appState.view === "plaza";
@@ -966,7 +973,7 @@
     if (onb) {
       var totalEntries = 0;
       appState.layers.forEach(function (l) { totalEntries += recordsFor(l.layerId).length; });
-      onb.classList.toggle("visible", isMap && totalEntries === 0 && !appState.onboardingDismissed);
+      onb.classList.toggle("visible", isMap && totalEntries === 0 && !appState.onboardingDismissed && !isShareLandingRoute());
     }
   }
 

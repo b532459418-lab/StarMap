@@ -968,9 +968,20 @@ export async function bootMapHost(opts = {}) {
   }
 
   const indexedDB = createFakeIndexedDB(idbBacking)
+  const initialPathname = typeof opts.pathname === 'string' && opts.pathname ? opts.pathname : '/'
+  const fakeLocation = {
+    pathname: initialPathname,
+    search: typeof opts.search === 'string' ? opts.search : '',
+    hash: typeof opts.hash === 'string' ? opts.hash : '',
+    origin: 'http://localhost',
+    get href() {
+      return `${this.origin}${this.pathname}${this.search}${this.hash}`
+    },
+  }
 
   const sandbox = {
     console,
+    location: fakeLocation,
     setTimeout,
     clearTimeout,
     queueMicrotask,
