@@ -16,6 +16,7 @@
   var STORAGE_NOTES_KEY = "starmap_2026_notes_v1";
   var STORAGE_PHOTOS_KEY = "starmap_2026_photos_v1";
   var STORAGE_FAVS_KEY = "starmap_2026_favs_v1";
+  var STORAGE_PHOTO_RECOVERY_KEY = "starmap_2026_photo_recovery_v1";
   var STORAGE_BLOCK_TEMPLATES_KEY = "starmap_beta_block_templates_v1";
   var STORAGE_CUSTOM_LAYER_TPLS_KEY = "starmap_custom_layer_templates_v1";
   var WEBGL_PIN_THRESHOLD = 40;
@@ -4372,6 +4373,7 @@
     workspace = new model.Workspace(scope, isNativeHost ? nativeStorage : null);
     const local = scope === "local";
     STORAGE_FAVS_KEY += local ? "" : ":" + scope;
+    STORAGE_PHOTO_RECOVERY_KEY += local ? "" : ":" + scope;
     localFavs = loadJsonStorage(STORAGE_FAVS_KEY, {});
     performance.mark("workspace-open");
     let prepared, lastUpdate=performance.now();
@@ -4422,6 +4424,9 @@
     }
     // Only one initial photo scan and paint when there is no legacy media.
     await loadPhotos(false);
+    if (typeof reconcilePhotoRecoveryOnBoot === "function") {
+      await reconcilePhotoRecoveryOnBoot();
+    }
     await engineReady;
     // Avoid GPU/worker startup competing with SQLite and index construction
     // on Android. Initialize before publishing the workspace to the user.
@@ -5538,9 +5543,14 @@
   var localIO = window.StarMapLocalIO || null;
   var docParsers = window.StarMapLocalDocParsers || null;
   var IMPORT_PREVIEW_PAGE_SIZE = 20;
+  var PHOTO_MEDIA_BATCH_SIZE = 8;
   var pendingPhotoImport = [];
   var pendingFileImport = [];
   var pendingPdfInspection = null;
+  var photoMediaRecoveryItems = [];
+  var activeSessionPhotoFiles = new Map(); // entryId -> File (held ONLY while incomplete in current session)
+  var lastPhotoImportReport = null;
+  var photoRecoveryBusy = false;
 
   var importSessionId = 0;
   var importCommitInFlight = false;
@@ -5852,6 +5862,7 @@
     }
     syncImportTargetLayerSelect();
     setImportTab(tab || "photos");
+    renderPhotoRecoveryPanel();
     if (modal) modal.classList.add("open");
   }
 
@@ -6158,6 +6169,680 @@
     renderImportPreviewForKind(kind);
   }
 
+  function bytesToHex(bytes) {
+    var out = "";
+    for (var i = 0; i < bytes.length; i++) {
+      var h = bytes[i].toString(16);
+      out += h.length === 1 ? ("0" + h) : h;
+    }
+    return out;
+  }
+
+  function sha256PureJs(bytes) {
+    var K = [
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ];
+    var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var l = bytes.length;
+    var bitLenHi = Math.floor(l / 0x20000000);
+    var bitLenLo = (l << 3) >>> 0;
+    var paddedLen = ((l + 9 + 63) & ~63);
+    var padded = new Uint8Array(paddedLen);
+    padded.set(bytes);
+    padded[l] = 0x80;
+    var dv = new DataView(padded.buffer);
+    dv.setUint32(paddedLen - 8, bitLenHi, false);
+    dv.setUint32(paddedLen - 4, bitLenLo, false);
+    var W = new Uint32Array(64);
+    for (var off = 0; off < paddedLen; off += 64) {
+      for (var t = 0; t < 16; t++) W[t] = dv.getUint32(off + t * 4, false);
+      for (var t2 = 16; t2 < 64; t2++) {
+        var s0 = ((W[t2 - 15] >>> 7) | (W[t2 - 15] << 25)) ^ ((W[t2 - 15] >>> 18) | (W[t2 - 15] << 14)) ^ (W[t2 - 15] >>> 3);
+        var s1 = ((W[t2 - 2] >>> 17) | (W[t2 - 2] << 15)) ^ ((W[t2 - 2] >>> 19) | (W[t2 - 2] << 13)) ^ (W[t2 - 2] >>> 10);
+        W[t2] = (W[t2 - 16] + s0 + W[t2 - 7] + s1) >>> 0;
+      }
+      var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (var i = 0; i < 64; i++) {
+        var S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        var ch = (e & f) ^ (~e & g);
+        var temp1 = (h + S1 + ch + K[i] + W[i]) >>> 0;
+        var S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        var maj = (a & b) ^ (a & c) ^ (b & c);
+        var temp2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + temp1) >>> 0;
+        d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+      }
+      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    }
+    var out = new Uint8Array(32);
+    var odv = new DataView(out.buffer);
+    for (var j = 0; j < 8; j++) odv.setUint32(j * 4, H[j], false);
+    return bytesToHex(out);
+  }
+
+  async function computeSha256Hex(bufferOrBytes) {
+    var u8 = bufferOrBytes instanceof Uint8Array
+      ? bufferOrBytes
+      : new Uint8Array(bufferOrBytes instanceof ArrayBuffer ? bufferOrBytes : bufferOrBytes.buffer);
+    if (window.crypto && window.crypto.subtle && typeof window.crypto.subtle.digest === "function") {
+      try {
+        var digest = await window.crypto.subtle.digest("SHA-256", u8);
+        return bytesToHex(new Uint8Array(digest));
+      } catch (_) {}
+    }
+    return sha256PureJs(u8);
+  }
+
+  function isDiskFullError(err) {
+    var name = String((err && err.name) || "").toLowerCase();
+    var msg = String((err && err.message) || err || "").toLowerCase();
+    return name.indexOf("quota") >= 0 ||
+      msg.indexOf("quotaexceeded") >= 0 ||
+      msg.indexOf("disk full") >= 0 ||
+      msg.indexOf("no space") >= 0 ||
+      msg.indexOf("空间不足") >= 0 ||
+      msg.indexOf("满盘") >= 0;
+  }
+
+  function serializeRecoveryItem(item) {
+    return {
+      entryId: item.entryId,
+      mediaId: item.mediaId,
+      layerId: item.layerId || "",
+      title: item.title || "",
+      fileName: item.fileName || "",
+      fileSize: Number(item.fileSize || 0),
+      fileType: item.fileType || "",
+      expectedSha256: item.expectedSha256 || "",
+      recordStatus: item.recordStatus || "saved",
+      thumbnailStatus: item.thumbnailStatus || "pending",
+      originalStatus: item.originalStatus || "pending",
+      thumbnailError: item.thumbnailError || "",
+      originalError: item.originalError || ""
+    };
+  }
+
+  async function persistRecoveryManifestList(itemsList) {
+    var serialized = (Array.isArray(itemsList) ? itemsList : []).map(serializeRecoveryItem);
+    var lsOk = false;
+    var idbOk = false;
+    var lastErr = null;
+    try {
+      if (serialized.length) window.localStorage.setItem(STORAGE_PHOTO_RECOVERY_KEY, JSON.stringify(serialized));
+      else window.localStorage.removeItem(STORAGE_PHOTO_RECOVERY_KEY);
+      lsOk = true;
+    } catch (lsErr) {
+      lastErr = lsErr;
+    }
+    if (workspace && typeof workspace.saveMediaRecovery === "function") {
+      try {
+        var res = await workspace.saveMediaRecovery(serialized);
+        if (res !== false) idbOk = true;
+      } catch (idbErr) {
+        lastErr = idbErr;
+      }
+    }
+    return { ok: lsOk || idbOk, lsOk: lsOk, idbOk: idbOk, error: lastErr };
+  }
+
+  async function savePhotoRecoveryManifest() {
+    return persistRecoveryManifestList(photoMediaRecoveryItems);
+  }
+
+  async function reconcilePhotoRecoveryOnBoot() {
+    if (!workspace) return [];
+    var fromIdb = [];
+    if (typeof workspace.loadMediaRecovery === "function") {
+      try { fromIdb = await workspace.loadMediaRecovery(); } catch (_) { fromIdb = []; }
+    }
+    var fromLs = loadJsonStorage(STORAGE_PHOTO_RECOVERY_KEY, []);
+    if (!Array.isArray(fromLs)) fromLs = [];
+
+    var mergedByEntry = new Map();
+    var sources = [fromIdb, fromLs, photoMediaRecoveryItems];
+    for (var s = 0; s < sources.length; s++) {
+      var list = Array.isArray(sources[s]) ? sources[s] : [];
+      for (var i = 0; i < list.length; i++) {
+        var row = list[i];
+        if (!row || !row.entryId) continue;
+        mergedByEntry.set(row.entryId, Object.assign({}, mergedByEntry.get(row.entryId) || {}, row));
+      }
+    }
+
+    if (!mergedByEntry.size) {
+      photoMediaRecoveryItems = [];
+      renderPhotoRecoveryPanel();
+      return [];
+    }
+
+    var persistedPhotos = new Set();
+    var persistedOriginals = new Set();
+    try {
+      var pRows = await workspace.photos();
+      for (var p = 0; p < pRows.length; p++) persistedPhotos.add(pRows[p].entryId);
+    } catch (_) {}
+    try {
+      var oRows = await workspace.originals();
+      for (var o = 0; o < oRows.length; o++) persistedOriginals.add(oRows[o].entryId);
+    } catch (_) {}
+
+    var next = [];
+    mergedByEntry.forEach(function (item) {
+      if (!workspace.rows.entries.has(item.entryId)) {
+        activeSessionPhotoFiles.delete(item.entryId);
+        return;
+      }
+      var thumbSaved = persistedPhotos.has(item.entryId);
+      var origSaved = persistedOriginals.has(item.entryId);
+      if (thumbSaved && origSaved) {
+        activeSessionPhotoFiles.delete(item.entryId);
+        return;
+      }
+      var hasHandle = activeSessionPhotoFiles.has(item.entryId);
+      next.push(Object.assign(serializeRecoveryItem(item), {
+        recordStatus: "saved",
+        thumbnailStatus: thumbSaved ? "saved" : (item.thumbnailStatus === "failed" ? "failed" : "pending"),
+        originalStatus: origSaved ? "saved" : (item.originalStatus === "failed" ? "failed" : "pending"),
+        hasFileHandle: hasHandle,
+        needsReselect: !hasHandle
+      }));
+    });
+    photoMediaRecoveryItems = next;
+    await savePhotoRecoveryManifest();
+    renderPhotoRecoveryPanel();
+    return photoMediaRecoveryItems;
+  }
+
+  function formatPhotoTriStateSummary(report) {
+    if (!report) return "";
+    var isEn = appState.locale === "en";
+    if (isEn) {
+      return "Records: " + report.records.saved + " saved / " + report.records.pending + " pending / " + report.records.failed + " failed" +
+        " · Thumbnails: " + report.thumbnails.saved + " saved / " + report.thumbnails.pending + " pending / " + report.thumbnails.failed + " failed" +
+        (report.thumbnails.skipped ? (" / " + report.thumbnails.skipped + " skipped") : "") +
+        " · Originals: " + report.originals.saved + " saved / " + report.originals.pending + " pending / " + report.originals.failed + " failed" +
+        (report.originals.skipped ? (" / " + report.originals.skipped + " skipped") : "");
+    }
+    return "记录：" + report.records.saved + " 成功 / " + report.records.pending + " 待处理 / " + report.records.failed + " 失败" +
+      " · 缩略图：" + report.thumbnails.saved + " 成功 / " + report.thumbnails.pending + " 待处理 / " + report.thumbnails.failed + " 失败" +
+      (report.thumbnails.skipped ? (" / " + report.thumbnails.skipped + " 跳过") : "") +
+      " · 原件：" + report.originals.saved + " 成功 / " + report.originals.pending + " 待处理 / " + report.originals.failed + " 失败" +
+      (report.originals.skipped ? (" / " + report.originals.skipped + " 跳过") : "");
+  }
+
+  function renderPhotoRecoveryPanel(extraNotice) {
+    var panel = el("imp-photo-recovery");
+    if (!panel) return;
+    if (!photoMediaRecoveryItems.length) {
+      panel.hidden = true;
+      panel.innerHTML = "";
+      return;
+    }
+    var isEn = appState.locale === "en";
+    var missingHandles = photoMediaRecoveryItems.filter(function (it) { return !activeSessionPhotoFiles.has(it.entryId); }).length;
+    var failedCount = photoMediaRecoveryItems.filter(function (it) { return it.thumbnailStatus === "failed" || it.originalStatus === "failed"; }).length;
+    var pendingCount = photoMediaRecoveryItems.length - failedCount;
+    var reportLine = lastPhotoImportReport ? ('<div style="font-size:11.5px;color:var(--ink-secondary);">' + escapeHtml(formatPhotoTriStateSummary(lastPhotoImportReport)) + '</div>') : "";
+    var handleHint = missingHandles > 0
+      ? (isEn
+        ? (missingHandles + " photo file handles cannot be restored automatically. Please re-select missing photos; StarMap verifies content digests (SHA-256) and fills ONLY missing media without duplicating records.")
+        : ("有 " + missingHandles + " 张待补照片无法自动恢复文件句柄（例如重启后）。请点击「重新选择待补照片」，系统将按内容摘要（SHA-256）严格核对并仅补齐缺项，不会重复写入地点记录。"))
+      : (isEn
+        ? (photoMediaRecoveryItems.length + " photos have pending/failed thumbnails or originals. Retry fills only missing media without duplicating records.")
+        : ("待补照片清单共 " + photoMediaRecoveryItems.length + " 项（失败 " + failedCount + " / 待处理 " + pendingCount + "）。重试仅补齐缺失的缩略图或原件，不会重复写记录。"));
+    var rowsHtml = photoMediaRecoveryItems.slice(0, 30).map(function (it) {
+      var stLabel = (isEn ? "Thumb:" : "缩略图:") + it.thumbnailStatus + " · " + (isEn ? "Orig:" : "原件:") + it.originalStatus;
+      var handleTag = activeSessionPhotoFiles.has(it.entryId)
+        ? (isEn ? "Handle ready" : "句柄可用")
+        : (isEn ? "Reselect required" : "需重选文件");
+      return (
+        '<div class="imp-recovery-row" data-recovery-entry="' + escapeHtml(it.entryId) + '">' +
+          '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>' + escapeHtml(it.fileName || it.title) + '</strong></span>' +
+          '<span class="mono" style="font-size:10.5px;color:var(--ink-muted);">' + escapeHtml(stLabel) + '</span>' +
+          '<span style="font-size:10.5px;color:var(--amber);">' + escapeHtml(handleTag) + '</span>' +
+        '</div>'
+      );
+    }).join("") + (photoMediaRecoveryItems.length > 30
+      ? ('<div style="font-size:11px;color:var(--ink-muted);padding:4px 6px;">' + (isEn ? ("… and " + (photoMediaRecoveryItems.length - 30) + " more pending items") : ("… 其余 " + (photoMediaRecoveryItems.length - 30) + " 项待补")) + '</div>')
+      : "");
+
+    panel.hidden = false;
+    panel.innerHTML =
+      '<div class="imp-recovery-head">' +
+        '<strong>' + (isEn ? ("Pending Photo Media Recovery (" + photoMediaRecoveryItems.length + ")") : ("待补照片持久化清单（" + photoMediaRecoveryItems.length + " 项）")) + '</strong>' +
+        '<div class="imp-recovery-actions">' +
+          '<button id="btn-imp-recovery-retry" class="mini-action-btn" type="button">' + (isEn ? "Retry Missing" : "重试待补项") + '</button>' +
+          '<button id="btn-imp-recovery-reselect" class="btn-primary" type="button" style="height:28px;padding:0 10px;font-size:11.5px;">' + (isEn ? "Reselect Missing Photos" : "重新选择待补照片") + '</button>' +
+          '<button id="btn-imp-recovery-clear" class="mini-action-btn" type="button">' + (isEn ? "Dismiss List" : "忽略清单") + '</button>' +
+        '</div>' +
+      '</div>' +
+      reportLine +
+      '<div style="font-size:11.5px;color:var(--ink-secondary);line-height:1.5;">' + escapeHtml(extraNotice || handleHint) + '</div>' +
+      '<div class="imp-recovery-list">' + rowsHtml + '</div>';
+
+    var retryBtn = el("btn-imp-recovery-retry");
+    if (retryBtn) retryBtn.onclick = function () { retryPendingPhotoMedia(); };
+    var reselectBtn = el("btn-imp-recovery-reselect");
+    if (reselectBtn) reselectBtn.onclick = function () {
+      var inp = el("import-recovery-photo-input");
+      if (inp) { inp.value = ""; inp.click(); }
+    };
+    var clearBtn = el("btn-imp-recovery-clear");
+    if (clearBtn) clearBtn.onclick = function () {
+      photoMediaRecoveryItems = [];
+      activeSessionPhotoFiles.clear();
+      savePhotoRecoveryManifest();
+      renderPhotoRecoveryPanel();
+    };
+  }
+
+  async function generatePhotoThumbnail(file) {
+    var url = URL.createObjectURL(file);
+    var canvas = null;
+    try {
+      var img = new Image();
+      img.src = url;
+      await img.decode();
+      var scale = Math.min(1, 1024 / Math.max(img.width || 1, img.height || 1));
+      canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
+      canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      var dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+      return { dataUrl: dataUrl, width: canvas.width, height: canvas.height };
+    } finally {
+      URL.revokeObjectURL(url);
+      if (canvas) { canvas.width = 0; canvas.height = 0; }
+    }
+  }
+
+  function tallyPhotoMediaReport(items, recordsTotal, skippedCount, hitDiskFull) {
+    var thumbSaved = 0, thumbPending = 0, thumbFailed = 0;
+    var origSaved = 0, origPending = 0, origFailed = 0;
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it.thumbnailStatus === "saved") thumbSaved++;
+      else if (it.thumbnailStatus === "failed") thumbFailed++;
+      else if (it.thumbnailStatus === "pending") thumbPending++;
+
+      if (it.originalStatus === "saved") origSaved++;
+      else if (it.originalStatus === "failed") origFailed++;
+      else if (it.originalStatus === "pending") origPending++;
+    }
+    return {
+      batchSize: PHOTO_MEDIA_BATCH_SIZE,
+      records: { saved: recordsTotal, pending: 0, failed: 0 },
+      thumbnails: { saved: thumbSaved, pending: thumbPending, failed: thumbFailed, skipped: skippedCount || 0 },
+      originals: { saved: origSaved, pending: origPending, failed: origFailed, skipped: skippedCount || 0 },
+      diskFull: Boolean(hitDiskFull),
+      pendingRecoveryCount: photoMediaRecoveryItems.length
+    };
+  }
+
+  function upsertRecoveryItem(item) {
+    var idx = photoMediaRecoveryItems.findIndex(function (x) { return x.entryId === item.entryId; });
+    var snap = Object.assign(serializeRecoveryItem(item), {
+      hasFileHandle: activeSessionPhotoFiles.has(item.entryId),
+      needsReselect: !activeSessionPhotoFiles.has(item.entryId)
+    });
+    if (idx >= 0) photoMediaRecoveryItems[idx] = snap;
+    else photoMediaRecoveryItems.push(snap);
+  }
+
+  function removeRecoveryItem(entryId) {
+    photoMediaRecoveryItems = photoMediaRecoveryItems.filter(function (x) { return x.entryId !== entryId; });
+    activeSessionPhotoFiles.delete(entryId);
+  }
+
+  async function persistPhotoMediaItems(items, opts) {
+    opts = opts || {};
+    var recordsSavedTotal = opts.recordsSavedTotal != null ? opts.recordsSavedTotal : 0;
+    var hitDiskFull = false;
+    var anyOriginalSaved = false;
+
+    for (var start = 0; start < items.length; start += PHOTO_MEDIA_BATCH_SIZE) {
+      if (hitDiskFull) break;
+      var end = Math.min(items.length, start + PHOTO_MEDIA_BATCH_SIZE);
+      for (var i = start; i < end; i++) {
+        var item = items[i];
+        if (hitDiskFull) {
+          if (item.thumbnailStatus !== "saved") item.thumbnailStatus = "pending";
+          if (item.originalStatus !== "saved") item.originalStatus = "pending";
+          upsertRecoveryItem(item);
+          continue;
+        }
+
+        var file = activeSessionPhotoFiles.get(item.entryId) || null;
+        if (!file) {
+          item.hasFileHandle = false;
+          item.needsReselect = true;
+          if (item.thumbnailStatus !== "saved") item.thumbnailStatus = "pending";
+          if (item.originalStatus !== "saved") item.originalStatus = "pending";
+          upsertRecoveryItem(item);
+          continue;
+        }
+
+        var rawBuf = null;
+        var actualSha = "";
+        try {
+          rawBuf = await file.arrayBuffer();
+          actualSha = await computeSha256Hex(rawBuf);
+        } catch (readErr) {
+          activeSessionPhotoFiles.delete(item.entryId);
+          item.hasFileHandle = false;
+          item.needsReselect = true;
+          var rMsg = String((readErr && readErr.message) || "文件句柄不可读取");
+          if (item.thumbnailStatus !== "saved") { item.thumbnailStatus = "failed"; item.thumbnailError = rMsg; }
+          if (item.originalStatus !== "saved") { item.originalStatus = "failed"; item.originalError = rMsg; }
+          upsertRecoveryItem(item);
+          continue;
+        }
+
+        if (item.expectedSha256 && actualSha !== item.expectedSha256) {
+          activeSessionPhotoFiles.delete(item.entryId);
+          item.hasFileHandle = false;
+          item.needsReselect = true;
+          var mismatchMsg = "文件内容摘要不匹配";
+          if (item.thumbnailStatus !== "saved") { item.thumbnailStatus = "failed"; item.thumbnailError = mismatchMsg; }
+          if (item.originalStatus !== "saved") { item.originalStatus = "failed"; item.originalError = mismatchMsg; }
+          upsertRecoveryItem(item);
+          continue;
+        }
+        if (!item.expectedSha256) item.expectedSha256 = actualSha;
+
+        // 1) Thumbnail generation & persistence (independent of original so corrupt codec still retains original)
+        if (item.thumbnailStatus !== "saved") {
+          var thumbData = null;
+          try {
+            thumbData = await generatePhotoThumbnail(file);
+          } catch (decodeErr) {
+            item.thumbnailStatus = "failed";
+            item.thumbnailError = String((decodeErr && decodeErr.message) || "缩略图解码失败");
+          }
+          if (thumbData) {
+            try {
+              var thumbSha = await computeSha256Hex(new TextEncoder().encode(thumbData.dataUrl));
+              await workspace.saveMedia(item.entryId, {
+                dataUrl: thumbData.dataUrl,
+                mediaId: item.mediaId,
+                sha256: thumbSha,
+                width: thumbData.width,
+                height: thumbData.height,
+                createdAt: Date.now()
+              }, null);
+              localPhotos[item.entryId] = thumbData.dataUrl;
+              item.thumbnailStatus = "saved";
+              item.thumbnailError = "";
+            } catch (thumbWriteErr) {
+              var twMsg = String((thumbWriteErr && thumbWriteErr.message) || "缩略图保存失败");
+              item.thumbnailStatus = "failed";
+              item.thumbnailError = twMsg;
+              if (isDiskFullError(thumbWriteErr)) {
+                hitDiskFull = true;
+                if (item.originalStatus !== "saved") {
+                  item.originalStatus = "failed";
+                  item.originalError = twMsg;
+                }
+                upsertRecoveryItem(item);
+                break;
+              }
+            }
+          }
+        }
+
+        // 2) Original persistence -> emit starmap:photo-saved ONLY AFTER original truly lands in storage
+        if (!hitDiskFull && item.originalStatus !== "saved") {
+          try {
+            await workspace.saveMedia(item.entryId, null, {
+              mediaId: item.mediaId,
+              blob: file,
+              name: item.fileName || file.name,
+              type: item.fileType || file.type,
+              size: rawBuf.byteLength,
+              sha256: actualSha,
+              createdAt: Date.now()
+            });
+            item.originalStatus = "saved";
+            item.originalError = "";
+            anyOriginalSaved = true;
+            window.dispatchEvent(new CustomEvent("starmap:photo-saved", {
+              detail: { entryId: item.entryId, scope: workspace.scope, mediaId: item.mediaId }
+            }));
+          } catch (origWriteErr) {
+            var owMsg = String((origWriteErr && origWriteErr.message) || "原件保存失败");
+            item.originalStatus = "failed";
+            item.originalError = owMsg;
+            if (isDiskFullError(origWriteErr)) {
+              hitDiskFull = true;
+              upsertRecoveryItem(item);
+              break;
+            }
+          }
+        }
+
+        if (item.thumbnailStatus === "saved" && item.originalStatus === "saved") {
+          removeRecoveryItem(item.entryId);
+        } else {
+          upsertRecoveryItem(item);
+        }
+      }
+
+      // If disk full interrupted mid-batch, ensure all unattempted items stay explicitly pending in recovery manifest
+      if (hitDiskFull) {
+        for (var rem = start; rem < items.length; rem++) {
+          var remItem = items[rem];
+          if (remItem.thumbnailStatus === "saved" && remItem.originalStatus === "saved") continue;
+          if (remItem.thumbnailStatus !== "saved" && remItem.thumbnailStatus !== "failed") remItem.thumbnailStatus = "pending";
+          if (remItem.originalStatus !== "saved" && remItem.originalStatus !== "failed") remItem.originalStatus = "pending";
+          upsertRecoveryItem(remItem);
+        }
+      }
+
+      await savePhotoRecoveryManifest();
+      // Yield between bounded batches so UI and timers stay responsive
+      if (!hitDiskFull && end < items.length) {
+        await new Promise(function (resolve) { setTimeout(resolve, 0); });
+      }
+    }
+
+    var report = tallyPhotoMediaReport(items, recordsSavedTotal, 0, hitDiskFull);
+    lastPhotoImportReport = report;
+    return { report: report, anyOriginalSaved: anyOriginalSaved, hitDiskFull: hitDiskFull };
+  }
+
+  async function retryPendingPhotoMedia() {
+    if (photoRecoveryBusy || importCommitInFlight) return { ok: false, busy: true };
+    photoRecoveryBusy = true;
+    try {
+      await reconcilePhotoRecoveryOnBoot();
+      if (!photoMediaRecoveryItems.length) {
+        var emptyReport = tallyPhotoMediaReport([], 0, 0, false);
+        lastPhotoImportReport = emptyReport;
+        renderPhotoRecoveryPanel();
+        return Object.assign({ ok: true, needsReselect: false, missingHandleCount: 0, remainingCount: 0 }, emptyReport);
+      }
+
+      var withHandles = [];
+      var missingHandles = [];
+      for (var i = 0; i < photoMediaRecoveryItems.length; i++) {
+        var it = photoMediaRecoveryItems[i];
+        if (activeSessionPhotoFiles.has(it.entryId)) withHandles.push(Object.assign({}, it));
+        else missingHandles.push(it);
+      }
+
+      if (!withHandles.length) {
+        var isEn = appState.locale === "en";
+        var promptMsg = isEn
+          ? ("Cannot restore " + missingHandles.length + " photo file handles after restart. Click \"Reselect Missing Photos\" to fill only missing items without duplicating records.")
+          : ("无法恢复 " + missingHandles.length + " 张照片的文件句柄（重启后需重新授权），请点击「重新选择待补照片」仅补齐缺项，不会重复写入记录。");
+        setImportStatusBanner("photos", promptMsg, "warn");
+        renderPhotoRecoveryPanel(promptMsg);
+        showToast(promptMsg);
+        var pendingOnlyReport = tallyPhotoMediaReport(photoMediaRecoveryItems, 0, 0, false);
+        lastPhotoImportReport = pendingOnlyReport;
+        return Object.assign({
+          ok: false,
+          needsReselect: true,
+          missingHandleCount: missingHandles.length,
+          savedCount: 0,
+          remainingCount: photoMediaRecoveryItems.length,
+          report: pendingOnlyReport
+        }, pendingOnlyReport);
+      }
+
+      var outcome = await persistPhotoMediaItems(withHandles, { recordsSavedTotal: 0 });
+      if (outcome.anyOriginalSaved) {
+        window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+      }
+      renderPhotoRecoveryPanel();
+      renderAll();
+      var summary = formatPhotoTriStateSummary(outcome.report);
+      setImportStatusBanner("photos", summary, outcome.report.pendingRecoveryCount > 0 ? "error" : "warn");
+      showToast(summary);
+      return Object.assign({
+        ok: photoMediaRecoveryItems.length === 0,
+        needsReselect: photoMediaRecoveryItems.some(function (x) { return !activeSessionPhotoFiles.has(x.entryId); }),
+        missingHandleCount: photoMediaRecoveryItems.filter(function (x) { return !activeSessionPhotoFiles.has(x.entryId); }).length,
+        remainingCount: photoMediaRecoveryItems.length,
+        report: outcome.report
+      }, outcome.report);
+    } finally {
+      photoRecoveryBusy = false;
+    }
+  }
+
+  async function reselectPendingPhotoMedia(fileList) {
+    if (photoRecoveryBusy || importCommitInFlight) return { ok: false, busy: true };
+    photoRecoveryBusy = true;
+    try {
+      await reconcilePhotoRecoveryOnBoot();
+      var files = Array.from(fileList || []).filter(Boolean);
+      if (!photoMediaRecoveryItems.length || !files.length) {
+        return {
+          ok: photoMediaRecoveryItems.length === 0,
+          matchedCount: 0,
+          ignoredAlreadySavedCount: 0,
+          mismatchedCount: 0,
+          unmatchedCount: 0,
+          remainingCount: photoMediaRecoveryItems.length
+        };
+      }
+
+      var alreadySavedShas = new Set();
+      try {
+        var existingOriginals = await workspace.originals();
+        for (var o = 0; o < existingOriginals.length; o++) {
+          if (existingOriginals[o] && existingOriginals[o].sha256) alreadySavedShas.add(existingOriginals[o].sha256);
+        }
+      } catch (_) {}
+
+      var pendingByName = new Map();
+      for (var p = 0; p < photoMediaRecoveryItems.length; p++) {
+        var pit = photoMediaRecoveryItems[p];
+        if (pit.fileName) {
+          var arr = pendingByName.get(pit.fileName) || [];
+          arr.push(pit);
+          pendingByName.set(pit.fileName, arr);
+        }
+      }
+
+      var matchedItems = [];
+      var matchedEntryIds = new Set();
+      var ignoredAlreadySavedCount = 0;
+      var mismatchedCount = 0;
+      var unmatchedCount = 0;
+
+      for (var i = 0; i < files.length; i++) {
+        var file = files[i];
+        var buf;
+        try {
+          buf = await file.arrayBuffer();
+        } catch (_) {
+          unmatchedCount++;
+          continue;
+        }
+        var sha = await computeSha256Hex(buf);
+        // Strictly match pending items by exact content SHA-256 digest!
+        // Same filename + same byte length with different content MUST NOT match.
+        var match = null;
+        for (var k = 0; k < photoMediaRecoveryItems.length; k++) {
+          var cand = photoMediaRecoveryItems[k];
+          if (matchedEntryIds.has(cand.entryId)) continue;
+          if (cand.expectedSha256 && cand.expectedSha256 === sha) {
+            match = cand;
+            break;
+          }
+        }
+        if (match) {
+          matchedEntryIds.add(match.entryId);
+          activeSessionPhotoFiles.set(match.entryId, file);
+          match.hasFileHandle = true;
+          match.needsReselect = false;
+          matchedItems.push(Object.assign({}, match));
+        } else if (file.name && pendingByName.has(file.name)) {
+          mismatchedCount++;
+        } else if (alreadySavedShas.has(sha)) {
+          ignoredAlreadySavedCount++;
+        } else {
+          unmatchedCount++;
+        }
+      }
+
+      var outcome = null;
+      if (matchedItems.length) {
+        outcome = await persistPhotoMediaItems(matchedItems, { recordsSavedTotal: 0 });
+        if (outcome.anyOriginalSaved) {
+          window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+        }
+      }
+
+      var isEn = appState.locale === "en";
+      var noticeParts = [];
+      if (matchedItems.length) {
+        noticeParts.push(isEn
+          ? ("Matched & processed " + matchedItems.length + " missing photos (0 duplicate records)")
+          : ("已匹配并补齐 " + matchedItems.length + " 项缺失照片（0 重复记录）"));
+      }
+      if (ignoredAlreadySavedCount > 0) {
+        noticeParts.push(isEn
+          ? ("Ignored " + ignoredAlreadySavedCount + " already-persisted photos")
+          : ("跳过已入库照片 " + ignoredAlreadySavedCount + " 张"));
+      }
+      if (mismatchedCount > 0) {
+        noticeParts.push(isEn
+          ? ("Rejected " + mismatchedCount + " file(s) with mismatched SHA-256 content digest")
+          : ("拒绝 " + mismatchedCount + " 个内容摘要不匹配的文件（同名同长度但内容不同不予误配）"));
+      }
+      var notice = noticeParts.join(" · ");
+      if (notice) {
+        setImportStatusBanner("photos", notice, mismatchedCount > 0 || photoMediaRecoveryItems.length > 0 ? "error" : "warn");
+        showToast(notice);
+      }
+      renderPhotoRecoveryPanel(notice || undefined);
+      renderAll();
+      return {
+        ok: photoMediaRecoveryItems.length === 0 && mismatchedCount === 0,
+        matchedCount: matchedItems.length,
+        ignoredAlreadySavedCount: ignoredAlreadySavedCount,
+        mismatchedCount: mismatchedCount,
+        unmatchedCount: unmatchedCount,
+        remainingCount: photoMediaRecoveryItems.length,
+        report: outcome ? outcome.report : null
+      };
+    } finally {
+      photoRecoveryBusy = false;
+      if (el("import-recovery-photo-input")) el("import-recovery-photo-input").value = "";
+    }
+  }
+
   async function handleImportPhotoFiles(fileList) {
     if (!localIO) return null;
     var mySession = importSessionId;
@@ -6197,13 +6882,21 @@
         return { ok: false, stale: true };
       }
       var exif = localIO.parseExifFromJpeg(buf);
+      var sha256 = await computeSha256Hex(buf);
+      if (mySession !== importSessionId || mySeq !== photoReadSeq || wsRef !== workspace || targetLayerId !== getImportTargetLayerId()) {
+        return { ok: false, stale: true };
+      }
       var baseTitle = String(file.name || ("照片 " + (i + 1))).replace(/\.[^.]+$/, "");
-      fileKeys.push(describeFileKey(file));
+      fileKeys.push(describeFileKey(file) + "|" + sha256);
       parsedItems.push({
         selected: true,
         rowIndex: i,
         plannedEntryId: generateUuidV4(),
         plannedMediaId: generateUuidV4(),
+        fileName: String(file.name || (baseTitle + ".jpg")),
+        fileSize: buf.byteLength,
+        fileType: String(file.type || ""),
+        sha256: sha256,
         title: baseTitle,
         lat: exif.hasGps ? exif.lat : null,
         lon: exif.hasGps ? exif.lon : null,
@@ -6812,7 +7505,22 @@
     if (kind === "photos" && attachCovers) {
       for (var i = 0; i < chosen.length; i++) {
         if (chosen[i].file) {
-          coverJobs.push({ entryId: prepared[i].entryId, mediaId: chosen[i].plannedMediaId || generateUuidV4(), file: chosen[i].file });
+          coverJobs.push({
+            entryId: prepared[i].entryId,
+            mediaId: chosen[i].plannedMediaId || generateUuidV4(),
+            layerId: layerId,
+            title: chosen[i].title || prepared[i].title,
+            fileName: chosen[i].fileName || chosen[i].file.name || "",
+            fileSize: chosen[i].fileSize || chosen[i].file.size || 0,
+            fileType: chosen[i].fileType || chosen[i].file.type || "",
+            expectedSha256: chosen[i].sha256 || "",
+            recordStatus: "saved",
+            thumbnailStatus: "pending",
+            originalStatus: "pending",
+            thumbnailError: "",
+            originalError: "",
+            file: chosen[i].file
+          });
         }
       }
     }
@@ -6820,6 +7528,55 @@
     importCommitInFlight = true;
     batch.status = "committing";
     renderImportPreviewForKind(kind);
+
+    // Write-ahead recovery intent: BEFORE writing records for a photo batch with covers/originals,
+    // durably persist pending recovery intents (with stable entryId, mediaId, content SHA-256) merged
+    // with any pre-existing pending recovery items. At least one store (IndexedDB metadata or
+    // localStorage) MUST succeed before records may be written; if both fail, refuse commit!
+    var prevRecoverySnapshot = photoMediaRecoveryItems.slice();
+    var addedIntentEntryIds = new Set();
+    if (kind === "photos" && attachCovers && coverJobs.length > 0) {
+      var mergedIntentByEntry = new Map();
+      for (var pIdx = 0; pIdx < prevRecoverySnapshot.length; pIdx++) {
+        mergedIntentByEntry.set(prevRecoverySnapshot[pIdx].entryId, prevRecoverySnapshot[pIdx]);
+      }
+      for (var cIdx = 0; cIdx < coverJobs.length; cIdx++) {
+        var cj = coverJobs[cIdx];
+        addedIntentEntryIds.add(cj.entryId);
+        mergedIntentByEntry.set(cj.entryId, Object.assign(serializeRecoveryItem(cj), {
+          hasFileHandle: true,
+          needsReselect: false
+        }));
+      }
+      var plannedRecoveryList = Array.from(mergedIntentByEntry.values());
+      var intentOutcome = await persistRecoveryManifestList(plannedRecoveryList);
+      if (!intentOutcome.ok) {
+        var isEnIntent = appState.locale === "en";
+        var intentErrMsg = isEnIntent
+          ? "Storage full: unable to persist photo recovery manifest in IndexedDB or localStorage. Record write blocked to prevent losing pending media."
+          : "存储空间不足，无法持久化待补照片恢复清单（IndexedDB 与 localStorage 均写入失败）。已阻止本次记录写入以避免丢失待补项，请清理空间后重试。";
+        batch.status = "failed";
+        lastPhotoImportReport = {
+          batchSize: PHOTO_MEDIA_BATCH_SIZE,
+          records: { saved: 0, pending: 0, failed: prepared.length },
+          thumbnails: { saved: 0, pending: 0, failed: coverJobs.length, skipped: 0 },
+          originals: { saved: 0, pending: 0, failed: coverJobs.length, skipped: 0 },
+          diskFull: isDiskFullError(intentOutcome.error),
+          pendingRecoveryCount: prevRecoverySnapshot.length,
+          blockedReason: "recovery_manifest_unwritable"
+        };
+        setImportStatusBanner(kind, intentErrMsg, "error");
+        renderPhotoRecoveryPanel(intentErrMsg);
+        showToast(intentErrMsg);
+        importCommitInFlight = false;
+        renderImportPreviewForKind(kind);
+        return 0;
+      }
+      photoMediaRecoveryItems = plannedRecoveryList;
+      for (var hIdx = 0; hIdx < coverJobs.length; hIdx++) {
+        activeSessionPhotoFiles.set(coverJobs[hIdx].entryId, coverJobs[hIdx].file);
+      }
+    }
 
     var saveOutcome = null;
     try {
@@ -6833,13 +7590,19 @@
       if (!saveOutcome.reconciled) {
         applyConfirmedImportRecordsToState(layerId, prepared);
       }
-      window.dispatchEvent(new CustomEvent("starmap:local-commit"));
-      var targetLayer = getImportTargetLayer(layerId);
-      showToast(appState.locale === "en"
-        ? ((saveOutcome.reconciled ? "Verified existing commit: " : "Imported ") + prepared.length + " records into \"" + targetLayer.displayName + "\"")
-        : ((saveOutcome.reconciled ? "已核对到上次写入已入库：" : "已批量导入 ") + prepared.length + " 条记录到「" + targetLayer.displayName + "」"));
+      if (kind !== "photos" || !coverJobs.length) {
+        window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+      }
     } catch (err) {
       var ambiguous = prevStatus === "receipt_unknown" || isAmbiguousReceiptError(err);
+      // On definite pre-commit failure (records definitely not persisted), roll back ONLY this batch's
+      // newly added intents while preserving any pre-existing recovery items. On ambiguous receipt,
+      // keep the persisted intents so a restart reconciles against whichever records actually landed.
+      if (!ambiguous && addedIntentEntryIds.size > 0) {
+        photoMediaRecoveryItems = prevRecoverySnapshot.slice();
+        addedIntentEntryIds.forEach(function (eid) { activeSessionPhotoFiles.delete(eid); });
+        await persistRecoveryManifestList(photoMediaRecoveryItems);
+      }
       batch.status = ambiguous ? "receipt_unknown" : "failed";
       var isEn = appState.locale === "en";
       var errText = ambiguous
@@ -6856,29 +7619,49 @@
 
     // Post-commit phase: record save is already confirmed on disk.
     try {
-      // Optionally generate compressed local cover thumbnails for imported photos
-      for (var j = 0; j < Math.min(coverJobs.length, 30); j++) {
-        var job = coverJobs[j];
-        try {
-          var url = URL.createObjectURL(job.file);
-          var img = new Image();
-          img.src = url;
-          await img.decode();
-          var scale = Math.min(1, 1024 / Math.max(img.width, img.height));
-          var canvas = document.createElement("canvas");
-          canvas.width = Math.max(1, Math.round(img.width * scale));
-          canvas.height = Math.max(1, Math.round(img.height * scale));
-          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-          var dataUrl = canvas.toDataURL("image/jpeg", 0.82);
-          URL.revokeObjectURL(url);
-          var mid = job.mediaId || generateUuidV4();
-          await workspace.saveMedia(job.entryId, { dataUrl: dataUrl, mediaId: mid, createdAt: Date.now() }, { mediaId: mid, blob: job.file, name: job.file.name, type: job.file.type, createdAt: Date.now() });
-          localPhotos[job.entryId] = dataUrl;
-        } catch (_) {}
+      var targetLayer = getImportTargetLayer(layerId);
+      if (kind === "photos") {
+        if (!attachCovers || !coverJobs.length) {
+          lastPhotoImportReport = {
+            batchSize: PHOTO_MEDIA_BATCH_SIZE,
+            records: { saved: prepared.length, pending: 0, failed: 0 },
+            thumbnails: { saved: 0, pending: 0, failed: 0, skipped: prepared.length },
+            originals: { saved: 0, pending: 0, failed: 0, skipped: prepared.length },
+            diskFull: false,
+            pendingRecoveryCount: photoMediaRecoveryItems.length
+          };
+          showToast(formatPhotoTriStateSummary(lastPhotoImportReport));
+          closeImportModal("committed");
+          renderAll();
+          if (appState.view === "map") fitGlobeToPlaced(true);
+        } else {
+          // Recovery intents were already persisted write-ahead before workspace.save!
+          // Release committed preview source references while bounded media batches run.
+          invalidateImportBatch("photos", "clear");
+          var mediaOutcome = await persistPhotoMediaItems(coverJobs, { recordsSavedTotal: prepared.length });
+          window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+          var summaryText = formatPhotoTriStateSummary(mediaOutcome.report);
+          var hasIncomplete = mediaOutcome.report.thumbnails.pending > 0 || mediaOutcome.report.thumbnails.failed > 0 ||
+            mediaOutcome.report.originals.pending > 0 || mediaOutcome.report.originals.failed > 0;
+          if (!hasIncomplete && photoMediaRecoveryItems.length === 0) {
+            showToast(summaryText);
+            closeImportModal("committed");
+          } else {
+            setImportStatusBanner("photos", summaryText, "error");
+            renderPhotoRecoveryPanel();
+            showToast(summaryText);
+          }
+          renderAll();
+          if (appState.view === "map") fitGlobeToPlaced(true);
+        }
+      } else {
+        showToast(appState.locale === "en"
+          ? ((saveOutcome.reconciled ? "Verified existing commit: " : "Imported ") + prepared.length + " records into \"" + targetLayer.displayName + "\"")
+          : ((saveOutcome.reconciled ? "已核对到上次写入已入库：" : "已批量导入 ") + prepared.length + " 条记录到「" + targetLayer.displayName + "」"));
+        closeImportModal("committed");
+        renderAll();
+        if (appState.view === "map") fitGlobeToPlaced(true);
       }
-      closeImportModal("committed");
-      renderAll();
-      if (appState.view === "map") fitGlobeToPlaced(true);
     } finally {
       importCommitInFlight = false;
     }
@@ -7781,6 +8564,7 @@
     if (el("btn-imp-pick-folder")) el("btn-imp-pick-folder").onclick = function () { el("import-folder-input").value = ""; el("import-folder-input").click(); };
     if (el("import-photo-input")) el("import-photo-input").onchange = function (ev) { handleImportPhotoFiles(ev.target.files); };
     if (el("import-folder-input")) el("import-folder-input").onchange = function (ev) { handleImportPhotoFiles(ev.target.files); };
+    if (el("import-recovery-photo-input")) el("import-recovery-photo-input").onchange = function (ev) { reselectPendingPhotoMedia(ev.target.files); };
     if (el("btn-imp-photo-select-all")) el("btn-imp-photo-select-all").onclick = function () { mutateImportSelection("photos", "all"); };
     if (el("btn-imp-photo-invert")) el("btn-imp-photo-invert").onclick = function () { mutateImportSelection("photos", "invert"); };
     if (el("btn-imp-photo-select-none")) el("btn-imp-photo-select-none").onclick = function () { mutateImportSelection("photos", "none"); };
@@ -8326,6 +9110,17 @@
       var attach = attachCovers !== undefined ? Boolean(attachCovers) : Boolean(el("imp-attach-cover")?.checked);
       return commitImportBatch("photos", attach);
     },
+    getLastPhotoImportReport: function () { return lastPhotoImportReport ? cloneDeep(lastPhotoImportReport) : null; },
+    getPendingPhotoRecovery: function () {
+      return photoMediaRecoveryItems.map(function (it) {
+        return Object.assign(serializeRecoveryItem(it), {
+          hasFileHandle: activeSessionPhotoFiles.has(it.entryId),
+          needsReselect: !activeSessionPhotoFiles.has(it.entryId)
+        });
+      });
+    },
+    retryPendingPhotoMedia: retryPendingPhotoMedia,
+    reselectPendingPhotoMedia: reselectPendingPhotoMedia,
     getImportState: function (kind) {
       var b = importState[kind || "file"];
       if (!b) return null;

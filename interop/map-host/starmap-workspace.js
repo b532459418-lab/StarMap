@@ -644,6 +644,22 @@
       return ()=>true;
     });
   };
+  Workspace.prototype.loadMediaRecovery = async function () {
+    if (!this.db) return [];
+    return transaction(await this.db,['metadata'],false,store=>{
+      const q=store('metadata').get('photo_media_recovery_v1');
+      return ()=>Array.isArray(q.result?.items) ? copy(q.result.items) : [];
+    });
+  };
+  Workspace.prototype.saveMediaRecovery = async function (items) {
+    if (!this.db) return false;
+    const list=Array.isArray(items) ? copy(items) : [];
+    return transaction(await this.db,['metadata'],true,store=>{
+      if (list.length) store('metadata').put({key:'photo_media_recovery_v1',items:list,updatedAt:Date.now()});
+      else store('metadata').delete('photo_media_recovery_v1');
+      return ()=>true;
+    });
+  };
 
   // Acknowledge each chunk before reading the next. Never materialize an entire video in JS.
   async function writeDocument(file, send, check = () => {}) {
