@@ -77,7 +77,7 @@ jobs:
           Copy-Item -Path "dist-candidate/audit-cli/*" -Destination $stage -Recurse -Force
           Copy-Item -Path "native/target/release/starmap_bridge.dll" -Destination $stage -Force
 
-          foreach ($required in @("StarMap.Windows.App.exe", "StarMap.Windows.AuditCli.exe", "starmap_bridge.dll", "Assets/starmap-map-host.html", "Assets/starmap-ui.css", "Assets/starmap-workspace.js", "Assets/starmap-beta-edit.js", "Assets/starmap-local-io.js", "Assets/starmap-local-doc-parsers.js", "Assets/starmap-ui.js", "Assets/vendor/maplibre-gl.js", "Assets/vendor/world-countries-110m.js")) {
+          foreach ($required in @("StarMap.Windows.App.exe", "StarMap.Windows.AuditCli.exe", "starmap_bridge.dll", "Assets/starmap-map-host.html", "Assets/starmap-ui.css", "Assets/starmap-workspace.js", "Assets/starmap-beta-edit.js", "Assets/starmap-local-io.js", "Assets/starmap-local-doc-parsers.js", "Assets/starmap-ui.js", "Assets/vendor/maplibre-gl.js", "Assets/vendor/pmtiles.js", "Assets/vendor/world-countries-110m.js")) {
             if (-not (Test-Path (Join-Path $stage $required))) {
               throw "Missing required candidate payload file: $required"
             }

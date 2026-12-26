@@ -62,6 +62,7 @@ $requiredFiles = @(
   "Assets/starmap-local-doc-parsers.js",
   "Assets/starmap-ui.js",
   "Assets/vendor/maplibre-gl.js",
+  "Assets/vendor/pmtiles.js",
   "Assets/vendor/world-countries-110m.js"
 )
 foreach ($rel in $requiredFiles) {
