@@ -19,6 +19,7 @@ for (const type of ['relation', 'bidirectional_relation']) {
     app.setView('table')
     const native = (field, policy = {}) => {
       const layers = new Map([['venues', places], ['works', { ...works, fields: [field] }]])
+      if (!field) layers.delete('works')
       const source = { scope: 'local', version: 1, rows: { layers, entries: workspace.rows.entries } }
       return window.StarMapWorkspace.nativeLayerPages(source, places, [{ entryId: 'venue' }], {}, policy)
     }
@@ -30,6 +31,7 @@ for (const type of ['relation', 'bidirectional_relation']) {
     assert.doesNotMatch(readableOnly, /glass viaduct/)
     assert.doesNotMatch(native({ ...title, hidden: true }).next(0), /glass viaduct/i)
     assert.doesNotMatch(native(title, { canUseTitle: () => false }).next(0), /glass viaduct/i)
+    assert.doesNotMatch(native(null, { canUseTitle: () => true }).next(0), /glass viaduct/i)
     let allowed = true
     const pages = native(title, { valid: () => allowed })
     allowed = false
