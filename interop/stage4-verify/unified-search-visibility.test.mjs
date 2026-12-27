@@ -91,6 +91,38 @@ function collectDomLeakText(document) {
   }).join('\n')
 }
 
+test('a closed Android drawer rebuilds current data on open and on return to a wide viewport', async () => {
+  const { window, app, workspace, document } = await bootMapHost()
+  const { layer, entries } = buildFilmLayerAndEntries('shared:drawer')
+  const resize = width => {
+    window.innerWidth = width
+    window.dispatchEvent({ type: 'resize' })
+  }
+  const labels = document.getElementById('layer-pills')
+  const places = document.getElementById('place-list')
+  const toggle = document.getElementById('btn-toggle-rail')
+  window.StarMapAndroidBridge = {}
+  resize(412)
+  await workspace.save([layer], entries)
+  app.applyWorkspace()
+  app.setActiveLayer(layer.layerId)
+  assert.equal(labels.textContent, '')
+  assert.equal(places.textContent, '')
+  resize(960)
+  assert.match(labels.textContent, /电影与建筑/)
+  assert.match(places.textContent, /重庆大厦/)
+  resize(412)
+  app.applyWorkspace()
+  assert.equal(labels.textContent, '')
+  toggle.click()
+  assert.match(labels.textContent, /电影与建筑/)
+  assert.match(places.textContent, /重庆大厦/)
+  toggle.click()
+  app.revokeLayerAccess(layer.layerId)
+  toggle.click()
+  assert.doesNotMatch(labels.textContent + places.textContent, /电影与建筑|重庆大厦/)
+})
+
 test('Android can replace a cold preview or revoke its layer before the next scan', async () => {
   const { window, app, workspace, document } = await bootMapHost()
   const { layer, entries } = buildFilmLayerAndEntries('shared:preview')

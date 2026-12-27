@@ -3977,6 +3977,10 @@
     return appState.railOpen && (detailLayout !== "compact" || showRailWithCompactDetail);
   }
 
+  function isParkedAndroidDrawer() {
+    return window.StarMapAndroidBridge && isMobileViewport() && !appState.railOpen;
+  }
+
   function syncDetailLayoutOffsets(open) {
     var tools = document.getElementById("map-tools");
     var displayBar = document.getElementById("map-display-bar");
@@ -4077,6 +4081,12 @@
     if (badgeEl) badgeEl.title = appState.runtimeTooltip;
 
     var pillsWrap = document.getElementById("layer-pills");
+    // A phone starts with its drawer closed. Drop old labels immediately on
+    // an access change, but build the button tree only when it can be used.
+    if (isParkedAndroidDrawer()) {
+      pillsWrap.replaceChildren();
+      return;
+    }
     var creations = [];
     var overlays = [];
     appState.layers.forEach(function (layer, idx) {
@@ -4259,6 +4269,11 @@
   }
 
   function renderPlaceList(scrollOnly=false) {
+    if (isParkedAndroidDrawer()) {
+      cancelPendingRailSearch();
+      el("place-list").replaceChildren();
+      return;
+    }
     var railVisible = appState.view === "map" ||
       (isMobileViewport() && appState.railOpen) ||
       (appState.view !== "plaza" && !isMobileViewport() && appState.layoutMode !== "floating");
@@ -16115,9 +16130,14 @@
 
     function handleViewportResize() {
       var wasMobileDetail = detailLayout === "mobile";
+      var wasParked = window.StarMapAndroidBridge && lastKnownMobileViewport && !appState.railOpen;
       handleViewportWidthChange();
       syncRailVisibility();
       syncWorkspaceChrome();
+      if (wasParked && !lastKnownMobileViewport && appState.view !== "plaza") {
+        renderRailStatsAndLayers();
+        renderPlaceList();
+      }
       syncDetailLayoutOffsets(document.getElementById("detail-card").classList.contains("open"));
       syncTopChromeOffset();
       if (appState.view==="table" && !document.querySelector(".cell-input") &&
