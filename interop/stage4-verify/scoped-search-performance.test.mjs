@@ -623,10 +623,20 @@ test('100,000-record scale: cold first-batch, warm P95 <= 100ms, full results, V
   document.getElementById('new-rec-title').value = '增量新增地标'
   document.getElementById('new-rec-note').value = '增量唯一词 IncrementalNeedle2026'
   document.getElementById('new-rec-coord').value = '22.54, 114.05'
+  // The workspace queue can settle before the form publishes its saved row.
+  const inserted = new Promise(resolve => {
+    function committed() {
+      if (document.getElementById('modal-checkin').classList.contains('open')) return
+      host.window.removeEventListener('starmap:local-commit', committed)
+      resolve()
+    }
+    host.window.addEventListener('starmap:local-commit', committed)
+  })
   t0 = performance.now()
   document.getElementById('form-checkin').dispatchEvent({ type: 'submit', bubbles: true })
-  const tIncInsert = performance.now() - t0
   await workspace.tail
+  await inserted
+  const tIncInsert = performance.now() - t0
   const idx0 = app.searchScopedRecords('IncrementalNeedle2026', 'current_layer')
   assert.equal(idx0.hits.length, 1)
   assert.equal(idx0.hits[0].title, '增量新增地标')

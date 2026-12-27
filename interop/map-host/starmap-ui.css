@@ -2473,9 +2473,8 @@ body.theme-light .brand-orb {
   font-size: 12px;
   font-weight: 650;
   color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .checkin-ctx-loc[data-loc-state="placed"] { color: var(--emerald, #34d399); }
 .checkin-ctx-loc[data-loc-state="invalid"] { color: var(--rose, #fb7185); }
@@ -3760,7 +3759,10 @@ body.theme-light .imp-pdf-badge.scanned-pdf {
   white-space: nowrap;
 }
 .imp-target-select {
-  height: 30px;
+  height: auto;
+  min-height: 34px;
+  padding-block: 5px;
+  line-height: 1.5;
   font-size: 12px;
   max-width: 280px;
 }
@@ -5692,6 +5694,7 @@ body.theme-light .modal-card {
 }
 
 #empty-onboarding,
+#form-checkin,
 #modal-import .modal-card,
 #modal-csv-export-warn .modal-card {
   --ink-muted: #9c9caa;
@@ -5699,6 +5702,7 @@ body.theme-light .modal-card {
 }
 
 body.theme-light #empty-onboarding,
+body.theme-light #form-checkin,
 body.theme-light #modal-import .modal-card,
 body.theme-light #modal-csv-export-warn .modal-card {
   --ink-muted: #52525e;
