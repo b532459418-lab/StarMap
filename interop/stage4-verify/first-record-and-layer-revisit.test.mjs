@@ -28,6 +28,7 @@ function createFakeMapLibre(initialCamera = {}) {
     }
     addTo(m) {
       this._map = m
+      m.lastMarker = this._el
       return this
     }
     remove() {
@@ -160,6 +161,7 @@ function createFakeMapLibre(initialCamera = {}) {
     }
 
     flyTo(opts = {}) {
+      this.lastFlight = opts
       this._applyCamera(opts)
       this.calls.flyTo.push({
         center: [this._center.lng, this._center.lat],
@@ -657,6 +659,45 @@ test('Double submit is blocked while saving, and layer or account switches never
   assert.equal(app.getAccountScope(), 'acct-beta')
   assert.equal(app.getLayerRecords().some(r => r.title === '甲账号在途记录'), false, 'acct-alpha in-flight save must never leak into acct-beta')
   assert.equal(document.getElementById('toast').textContent.includes('记录已保存'), false)
+})
+
+test('DOM and WebGL pins open details immediately without changing other camera flights', async t => {
+  const host = await bootMapHostWithFakeMap({ idbBacking: createFakeIndexedDbBacking() })
+  t.after(() => host.dispose())
+  const { document, app, workspace, map } = host
+  const layer = app.getActiveLayer()
+  await workspace.save([layer], [{
+    entryId: 'pin', layerId: layer.layerId,
+    values: { f_title: '河湾图书馆', f_point: { lat: 35, lon: 139, precision: 'exact' } },
+  }])
+  app.applyWorkspace()
+  await flushFrames()
+
+  function checkPin() {
+    assert.equal(document.getElementById('detail-title').textContent, '河湾图书馆')
+    assert.ok(document.getElementById('detail-card').classList.contains('open'))
+    assert.ok(document.body.classList.contains('pin-selected'))
+    assert.ok(map.lastFlight.duration > 0 && map.lastFlight.duration <= 250)
+    assert.ok(map.lastFlight.zoom >= 6.8)
+    assert.deepEqual(Array.from(map.lastFlight.center), [139, 35])
+    assert.ok(map.lastFlight.padding.right > 0)
+    document.getElementById('btn-close-detail').click()
+    assert.ok(!document.body.classList.contains('pin-selected'))
+    assert.equal(document.getElementById('detail-title').textContent, '')
+  }
+
+  map.lastMarker.dispatchEvent({ type: 'click', stopPropagation() {} })
+  checkPin()
+  const originalEvent = {}
+  map._emit('click:starmap-webgl-unclustered-point', {
+    features: [{ properties: { entryId: 'pin' } }], originalEvent,
+  })
+  assert.equal(originalEvent._starmapHandled, true)
+  checkPin()
+  app.selectEntry('pin', true)
+  assert.equal(map.lastFlight.duration, undefined)
+  assert.ok(!document.body.classList.contains('pin-selected'))
+  assert.ok(document.getElementById('detail-card').classList.contains('open'))
 })
 
 test('Per-layer revisit restores filter, selected record, and camera (zoom + bearing + pitch) across A->B->A and Table->Map without auto-fit override', async t => {

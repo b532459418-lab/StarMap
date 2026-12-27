@@ -3020,7 +3020,7 @@
       if (ev.originalEvent) ev.originalEvent._starmapHandled = true;
       var entryId = features[0].properties && features[0].properties.entryId;
       if (entryId) {
-        selectEntry(entryId, { openDetail: true, fly: true });
+        selectEntry(entryId, { openDetail: true, fly: true, fromPin: true });
       }
     });
 
@@ -3534,7 +3534,7 @@
     host.appendChild(el);
     host.addEventListener("click", function (ev) {
       ev.stopPropagation();
-      selectEntry(rec.entryId, { openDetail: true, fly: true });
+      selectEntry(rec.entryId, { openDetail: true, fly: true, fromPin: true });
     });
 
     var anchor = (isCompact || form === "dot") ? "center" : "left";
@@ -3859,7 +3859,7 @@
     if (!animate) syncActiveLayerCameraSnapshot();
   }
 
-  function flyToRecord(rec) {
+  function flyToRecord(rec, fromPin) {
     if (!map || !isPlaced(rec)) return;
     // A requested location wins over a deferred layer fit.
     layerSwitchSeq++;
@@ -3868,14 +3868,17 @@
     pendingCameraRestoreLayerId = null;
     var targetZoom = Math.max(map.getZoom(), 6.8);
     if (targetZoom > 13) targetZoom = 11;
-    map.flyTo({
+    var flight = {
       center: [rec.lon, rec.lat],
       zoom: targetZoom,
       pitch: appState.projection === "globe3d" ? 20 : 0,
       padding: getCameraPadding(),
       speed: 1.4,
       curve: 1.3
-    });
+    };
+    // A tapped pin is already in view. Leave long-distance navigation unchanged.
+    if (fromPin) flight.duration = 240;
+    map.flyTo(flight);
   }
 
   function updateReadout(customText) {
@@ -4291,12 +4294,13 @@
     });
   }
 
-  function renderDetailCard() {
+  function renderDetailCard(fromPin) {
     var card = document.getElementById("detail-card");
     var tools = document.getElementById("map-tools");
     var rec = getRecordById(appState.selectedEntryId);
     var shouldOpen = appState.detailOpen && appState.view === "map" && Boolean(rec);
 
+    document.body.classList.toggle("pin-selected", shouldOpen && fromPin === true);
     card.classList.toggle("open", shouldOpen);
     tools.classList.toggle("shifted", shouldOpen && !isMobileViewport());
     var displayBar = document.getElementById("map-display-bar");
@@ -6012,10 +6016,10 @@
     if (opts.openDetail) appState.detailOpen = true;
     syncActiveLayerSavedFilterAndSelection();
     renderPlaceList();
-    renderDetailCard();
+    renderDetailCard(opts.fromPin);
     renderMapMarkers();
     if (opts.fly && isPlaced(rec)) {
-      flyToRecord(rec);
+      flyToRecord(rec, opts.fromPin);
     }
   }
 

@@ -620,6 +620,13 @@ body.theme-light .status-unplaced { color: #e11d48; }
   pointer-events: auto;
 }
 
+/* Show the tapped pin's details and move controls aside in the same frame. */
+body.pin-selected .detail-card.open,
+body.pin-selected .map-tool-stack.shifted,
+body.pin-selected .map-display-bar.shifted {
+  transition: none;
+}
+
 .detail-cover {
   position: relative;
   height: 176px;
