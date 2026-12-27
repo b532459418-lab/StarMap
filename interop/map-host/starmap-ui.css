@@ -771,6 +771,7 @@ body.theme-light .status-unplaced { color: #e11d48; }
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 10px 12px;
   border-radius: 14px;
   background: var(--input-bg);
@@ -778,6 +779,47 @@ body.theme-light .status-unplaced { color: #e11d48; }
   font-size: 12px;
   user-select: text;
   -webkit-user-select: text;
+}
+.coord-box-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.coord-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.coord-input-row .field-input { flex: 1; min-width: 0; }
+.field-lbl-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.field-readonly-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: var(--glass-hover);
+  border: 1px solid var(--border);
+}
+.field-readonly-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 450;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+.field-input[readonly] {
+  opacity: 0.78;
+  cursor: default;
 }
 
 .mono { font-family: var(--font-mono); font-size: 11.5px; }
@@ -2376,8 +2418,94 @@ body.theme-light .brand-orb {
 .onb-card:hover { border-color: var(--accent); background: var(--glass-active); }
 .onb-card strong { font-size: 12.5px; color: var(--ink); }
 .onb-card span { font-size: 11px; color: var(--ink-muted); line-height: 1.45; }
+.onb-card-primary {
+  padding: 14px;
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--input-bg));
+}
+.onb-card-primary strong { font-size: 13.5px; }
+.onb-card .onb-kicker {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.onb-secondary-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 2px;
+  border-top: 1px solid var(--border);
+}
+.onb-section-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+.onb-card-secondary { padding: 10px 12px; }
+
+/* Entry Context & Save Error Feedback inside Record Modal */
+.checkin-context-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  padding: 9px 11px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+}
+.checkin-ctx-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.checkin-ctx-item-wide { grid-column: 1 / -1; }
+.checkin-ctx-lbl {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+.checkin-ctx-val {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.checkin-ctx-loc[data-loc-state="placed"] { color: var(--emerald, #34d399); }
+.checkin-ctx-loc[data-loc-state="invalid"] { color: var(--rose, #fb7185); }
+.checkin-error-banner {
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1px solid rgba(251, 113, 133, 0.42);
+  background: rgba(251, 113, 133, 0.12);
+  color: var(--rose, #fb7185);
+  font-size: 12px;
+  line-height: 1.45;
+}
 
 /* Ctrl+K Cross-Layer Search & Command Palette */
+#modal-cmd {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(5, 7, 14, 0.64);
+}
+body.theme-light #modal-cmd {
+  background: rgba(15, 23, 42, 0.36);
+}
+#modal-cmd .cmd-modal-card {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(14, 16, 22, 0.97);
+  contain: layout paint;
+}
+body.theme-light #modal-cmd .cmd-modal-card {
+  background: rgba(255, 255, 255, 0.985);
+}
 .cmd-modal-card {
   max-width: 560px;
   padding: 0;
@@ -2439,6 +2567,124 @@ body.theme-light .brand-orb {
   color: var(--ink-secondary);
   white-space: nowrap;
   flex-shrink: 0;
+}
+.cmd-empty-hint {
+  padding: 10px 12px 6px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  line-height: 1.5;
+}
+.cmd-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 4px;
+}
+.cmd-view-all-btn {
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--accent, #38bdf8);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.cmd-view-all-btn:hover { background: var(--glass-active); }
+.cmd-hit-row {
+  align-items: flex-start;
+  padding: 8px 10px;
+}
+.cmd-hit-content {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cmd-hit-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.cmd-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmd-row-loc {
+  font-size: 11px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
+}
+.cmd-row-match {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+.cmd-match-label {
+  color: var(--accent, #38bdf8);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.cmd-match-snippet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.cmd-view-all-footer {
+  margin-top: 4px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--accent, #38bdf8);
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+.cmd-view-all-footer:hover { background: var(--glass-active); }
+.cmd-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 4px 2px;
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.cmd-pager-btn {
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--ink);
+  font-size: 11.5px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cmd-pager-btn:hover:not(:disabled) { background: var(--glass-active); }
+.cmd-pager-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.cmd-pager-info {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  text-align: center;
+  flex: 1;
+  min-width: 0;
 }
 
 /* App Settings Modal (Layout A/B/C + Theme + Language + Basemap Prefs) */
@@ -3513,7 +3759,10 @@ body.theme-light .imp-pdf-badge.scanned-pdf {
   white-space: nowrap;
 }
 .imp-target-select {
-  height: 30px;
+  height: auto;
+  min-height: 34px;
+  padding-block: 5px;
+  line-height: 1.5;
   font-size: 12px;
   max-width: 280px;
 }
@@ -3530,10 +3779,13 @@ body.theme-light .imp-pdf-badge.scanned-pdf {
   max-height: 220px;
   overflow-y: auto;
 }
+.imp-target-bar[hidden],
+.imp-summary-bar[hidden],
 .imp-columns-bar[hidden],
 .imp-controls-bar[hidden],
 .imp-status-banner[hidden],
-.imp-backup-restore-card[hidden] {
+.imp-backup-restore-card[hidden],
+.imp-commit-reason[hidden] {
   display: none;
 }
 .imp-col-plan-head {
@@ -4049,6 +4301,25 @@ body.theme-light .place-mini.active {
   font-size: 11px;
   margin-top: 2px;
   color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.place-mini-layer {
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--input-bg);
+  color: var(--ink-secondary);
+  font-size: 10px;
+  flex-shrink: 0;
+}
+.place-mini-match {
+  color: var(--accent, #38bdf8);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 .place-status-dot {
   width: 7px;
@@ -5399,5 +5670,205 @@ body.theme-light .modal-card {
   .place-tab-btn {
     white-space: nowrap;
     flex-shrink: 0;
+  }
+}
+
+/* ==========================================================================
+   Dialog Keyboard Accessibility, Narrow-Viewport Overflow Prevention &
+   Scoped Normal-Text Contrast (Onboarding, Import/Backup & Nested Dialogs)
+   ========================================================================== */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+#modal-csv-export-warn {
+  z-index: 55;
+}
+
+#empty-onboarding,
+#form-checkin,
+#modal-import .modal-card,
+#modal-csv-export-warn .modal-card {
+  --ink-muted: #9c9caa;
+  color: var(--ink);
+}
+
+body.theme-light #empty-onboarding,
+body.theme-light #form-checkin,
+body.theme-light #modal-import .modal-card,
+body.theme-light #modal-csv-export-warn .modal-card {
+  --ink-muted: #52525e;
+  --accent-sky: #0369a1;
+  color: var(--ink);
+}
+
+#modal-import .imp-col-desc.error {
+  color: #fca5a5;
+}
+body.theme-light #modal-import .imp-col-desc.error {
+  color: #b91c1c;
+}
+
+#modal-import .imp-review-badge {
+  color: #fbbf24;
+}
+body.theme-light #modal-import .imp-review-badge {
+  color: #92400e;
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(180, 83, 9, 0.45);
+}
+
+.imp-recovery-handle-tag {
+  font-size: 10.5px;
+  color: #fbbf24;
+  font-weight: 600;
+}
+body.theme-light .imp-recovery-handle-tag {
+  color: #92400e;
+}
+
+.imp-commit-reason {
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+#modal-import button:disabled,
+#modal-csv-export-warn button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+#empty-onboarding :focus-visible,
+#modal-import:focus-visible,
+#modal-import :focus-visible,
+#modal-csv-export-warn:focus-visible,
+#modal-csv-export-warn :focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+body.theme-light #empty-onboarding :focus-visible,
+body.theme-light #modal-import:focus-visible,
+body.theme-light #modal-import :focus-visible,
+body.theme-light #modal-csv-export-warn:focus-visible,
+body.theme-light #modal-csv-export-warn :focus-visible {
+  outline: 2px solid #0369a1;
+  outline-offset: 2px;
+}
+
+#modal-import .imp-target-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 280px;
+}
+
+#modal-import .imp-col-select {
+  max-width: 100%;
+  min-width: 0;
+}
+
+#modal-import .imp-preview-row,
+#modal-import .imp-recovery-row,
+#modal-import .imp-col-row,
+#modal-import .settings-panel-box,
+#modal-import .import-drop-zone {
+  min-width: 0;
+  max-width: 100%;
+}
+
+#modal-import .imp-preview-row > *,
+#modal-import .imp-recovery-row > *,
+#modal-import .imp-col-row > * {
+  min-width: 0;
+}
+
+#modal-import .imp-summary-bar,
+#modal-import .imp-status-banner,
+#modal-import .imp-loss-notice,
+#modal-import .imp-backup-restore-summary,
+#modal-csv-export-warn .imp-loss-notice,
+#modal-csv-export-warn .csv-warn-list {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 720px) {
+  .empty-onboarding {
+    max-height: calc(100dvh - 124px);
+    overflow-y: auto;
+  }
+  #import-tabs {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 4px 12px;
+  }
+  #import-tabs .place-tab-btn {
+    white-space: normal;
+    text-align: left;
+    padding: 7px 2px 8px;
+  }
+  #modal-import .imp-col-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  #modal-import .imp-col-controls {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+  #modal-import .imp-col-select {
+    flex: 1 1 120px;
+    width: 100%;
+  }
+  #modal-import .imp-preview-row {
+    grid-template-columns: 20px auto minmax(0, 1fr);
+    gap: 4px 6px;
+  }
+  #modal-import .imp-preview-row > .mono {
+    grid-column: 2 / -1;
+    overflow-wrap: anywhere;
+  }
+  #modal-import .imp-preview-row > span:last-child {
+    grid-column: 2 / -1;
+  }
+  #modal-import .imp-recovery-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+  }
+  #modal-import .imp-target-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  #modal-import .imp-target-select {
+    width: 100%;
+    max-width: 100%;
+  }
+  #modal-import .imp-commit-reason {
+    text-align: left;
+  }
+}
+
+@media (max-width: 480px) {
+  .empty-onboarding {
+    width: min(468px, calc(100vw - 24px));
+    padding: 16px;
+  }
+  #modal-import.modal-backdrop,
+  #modal-csv-export-warn.modal-backdrop {
+    padding: 10px;
+  }
+  #modal-import .modal-card,
+  #modal-csv-export-warn .modal-card {
+    padding: 16px;
+    max-height: calc(100dvh - 20px);
   }
 }
