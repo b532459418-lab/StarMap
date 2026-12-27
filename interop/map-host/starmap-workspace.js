@@ -1236,9 +1236,11 @@
     if (rows.length < 4096 || readableFields) return null;
     const cols = fields(def).filter(f => isFieldSearchable(f));
     if (cols.length > 12 || cols.some(f => f.type !== 'text')) return null;
-    const keys = cols.map(f => f.key);
     const builtins = ['f_title', 'f_status', 'f_material', 'f_note', 'f_city', 'f_year', 'f_date'];
     if (builtins.some(k => !isBuiltinKeySearchable(def, k))) return null;
+    // Built-ins are read explicitly below, even if the template also lists
+    // them. Spend the bounded preparation time on the remaining text.
+    const keys = cols.map(f => f.key).filter(k => !builtins.includes(k));
 
     const bits = new Int32Array(Math.ceil(rows.length / SUMMARY_ROWS)).fill(UNKNOWN_BATCH);
     let cursor = 0;

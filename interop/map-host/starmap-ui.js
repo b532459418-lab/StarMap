@@ -1693,6 +1693,9 @@
       session.done = true;
     } else if (window.StarMapAndroidBridge && unindexedRows > ANDROID_SEARCH_CHUNK && isCmdModalOpen()) {
       session.androidProgressive = true;
+      // The desktop sync cutoff also excludes mid-sized libraries from
+      // post-paint indexing. Warm these too, or every new term scans again.
+      session.needsWarmHydration = true;
       session.chunkRows = ANDROID_SEARCH_CHUNK;
       stepProgressiveLibrarySearch(session, ANDROID_FIRST_HIT_MS, ANDROID_EMPTY_SLICE_MS, 1);
     } else if (unindexedRows <= COLD_SYNC_THRESHOLD) {

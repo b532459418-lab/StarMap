@@ -464,6 +464,12 @@ test('Android cold search can paint a sparse hit, cancel a query and finish an e
   assert.equal(last.totalHits, 1)
   assert.equal(last.scanning, false)
   assert.equal(last.query, 'Last cinema')
+  // This query is unrelated to the previous prefix and needs the whole
+  // layer. Once idle, a 10k library should not pay for another cold scan.
+  app.openCommandPalette('Old port')
+  const repeat = app.getCommandPaletteState()
+  assert.equal(repeat.scanning, false)
+  assert.equal(repeat.totalHits, 2)
   const input = document.getElementById('cmd-input')
   let selected = 0
   input.select = () => { selected++ }
