@@ -681,7 +681,11 @@
       viewMap: "地图", viewTable: "表格", viewGallery: "画廊", viewKanban: "看板", viewCalendar: "日历", viewTimeline: "时间线",
       proj3d: "3D 地球", proj2d: "2D 平面", baseLight: "浅色", baseDark: "深色", baseSat: "卫星", memberBadge: "会员", baseOffline: "离线",
       btnNewShort: "新建", btnNewRecord: "+ 新建记录", btnNewLayer: "+ 新建",
-      mobProj: "视图投影", mobBase: "底图风格", cancel: "取消", close: "关闭",
+      mobProj: "视图投影", mobBase: "底图风格", mobQuickNav: "快捷导航", mobNavLayers: "我的图层与列表",
+      mobNavImport: "导入资料", mobNavSync: "备份与同步状态", mobNavSyncHint: "当前为本机保存，未连接云同步",
+      mobNavShare: "分享与协作", mobNavTheme: "切换深浅主题", mobNavSettings: "外观与设置", mobNavBack: "← 返回地图",
+      themeSwitchedLight: "已切换至浅色主题", themeSwitchedDark: "已切换至深色主题",
+      cancel: "取消", close: "关闭",
       onbTitle: "从这里开始建立你的世界图谱",
       onbSub: "资料默认保存在本机离线资料库，无需登录、无需定位即可记录，也不会自动写入示例数据。",
       onbPrimaryBadge: "推荐起点",
@@ -762,7 +766,11 @@
       viewMap: "Map", viewTable: "Table", viewGallery: "Gallery", viewKanban: "Kanban", viewCalendar: "Calendar", viewTimeline: "Timeline",
       proj3d: "3D Globe", proj2d: "2D Map", baseLight: "Light", baseDark: "Dark", baseSat: "Satellite", memberBadge: "Member", baseOffline: "Offline",
       btnNewShort: "New", btnNewRecord: "+ New Record", btnNewLayer: "+ New",
-      mobProj: "Projection", mobBase: "Basemap", cancel: "Cancel", close: "Close",
+      mobProj: "Projection", mobBase: "Basemap", mobQuickNav: "Quick Actions", mobNavLayers: "Layers & Places",
+      mobNavImport: "Import Data", mobNavSync: "Backup & Sync Status", mobNavSyncHint: "Saved locally · Cloud sync not connected",
+      mobNavShare: "Share & Collaborate", mobNavTheme: "Switch Theme", mobNavSettings: "Appearance & Settings", mobNavBack: "← Back to Map",
+      themeSwitchedLight: "Switched to Light Theme", themeSwitchedDark: "Switched to Dark Theme",
+      cancel: "Cancel", close: "Close",
       onbTitle: "Start your personal world graph",
       onbSub: "Saved locally offline with no account or location permission required, and zero pre-seeded demo clutter.",
       onbPrimaryBadge: "Quick Start",
@@ -1556,14 +1564,55 @@
     return /^\/s\/[^/?#]+/.test(pathname);
   }
 
+  function syncTopChromeOffset() {
+    var root = document.documentElement;
+    var header = document.querySelector(".top-floating");
+    if (!root || !root.style || !header || typeof header.getBoundingClientRect !== "function") return;
+    var rect = header.getBoundingClientRect();
+    var isMobile = isMobileViewport();
+    var baseOffset = isMobile ? 54 : 56;
+    if (rect && rect.height > 0 && rect.bottom > 0 && rect.bottom + 8 > baseOffset) {
+      var offsetVal = Math.ceil(rect.bottom + 8) + "px";
+      if (typeof root.style.setProperty === "function") root.style.setProperty("--top-chrome-bottom", offsetVal);
+      else root.style["--top-chrome-bottom"] = offsetVal;
+    } else if (typeof root.style.removeProperty === "function") {
+      root.style.removeProperty("--top-chrome-bottom");
+    } else {
+      root.style["--top-chrome-bottom"] = "";
+    }
+  }
+
+  function syncMobileMenuUi() {
+    var menuBtn = document.getElementById("btn-mobile-map-menu");
+    if (menuBtn) {
+      menuBtn.setAttribute("aria-expanded", String(Boolean(appState.mobileMenuOpen)));
+    }
+    var backBtn = document.getElementById("btn-mobile-nav-back");
+    if (backBtn) {
+      backBtn.hidden = appState.view === "map";
+      if (appState.view === "place_full") {
+        backBtn.textContent = tr("btnBackReturn", "← 返回");
+      } else {
+        backBtn.textContent = tr("mobNavBack", "← 返回地图");
+      }
+    }
+    var themeBtn = document.getElementById("btn-mobile-nav-theme");
+    if (themeBtn) {
+      themeBtn.textContent = appState.locale === "en"
+        ? (appState.theme === "light" ? "Theme: Light → Dark" : "Theme: Dark → Light")
+        : (appState.theme === "light" ? "主题：浅色（切至深色）" : "主题：深色（切至浅色）");
+    }
+  }
+
   function syncWorkspaceChrome() {
     var isMap = appState.view === "map";
     var isPlaza = appState.view === "plaza";
     document.body.classList.toggle("view-plaza", isPlaza);
     var rail = document.getElementById("left-rail");
     var keepRailInWorkspace = !isMobileViewport() && (appState.layoutMode === "hybrid" || appState.layoutMode === "docked");
+    var showMobileDrawer = isMobileViewport() && appState.railOpen;
     if (rail) {
-      rail.style.display = (!isPlaza && (isMap || keepRailInWorkspace)) ? "flex" : "none";
+      rail.style.display = (showMobileDrawer || (!isPlaza && (isMap || keepRailInWorkspace))) ? "flex" : "none";
     }
     document.querySelectorAll("#top-view-tabs [data-view]").forEach(function (btn) {
       btn.classList.toggle("active", btn.getAttribute("data-view") === appState.view);
@@ -1580,6 +1629,8 @@
       var idx = Math.max(0, appState.layers.findIndex(function (l) { return l.layerId === activeLayer.layerId; }));
       dot.style.background = activeLayer.color || LAYER_COLORS[idx % LAYER_COLORS.length];
     }
+    syncMobileMenuUi();
+    syncTopChromeOffset();
     var onb = document.getElementById("empty-onboarding");
     if (onb) {
       var wasOnbVisible = onb.classList.contains("visible");
@@ -2710,6 +2761,7 @@
     var mV3dBtn = document.getElementById("btn-mobile-vector-3d");
     if (mV3dBtn) mV3dBtn.textContent = "矢量 3D 建筑：" + (appState.vector3dBuildings ? "开" : "关");
     syncSettingsModalUi();
+    syncMobileMenuUi();
   }
 
   function applyProjection(projKey) {
@@ -2799,6 +2851,7 @@
     if (iconEl) iconEl.innerHTML = appState.theme === "light" ? MOON_SVG : SUN_SVG;
     try { window.localStorage.setItem(STORAGE_THEME_KEY, appState.theme); } catch (_) {}
     syncSettingsModalUi();
+    syncMobileMenuUi();
     postToHost({ type: "theme_changed", theme: appState.theme });
 
     if (syncBasemap) {
@@ -3460,17 +3513,30 @@
   /* ========================================================================
      UI Renderers (Left Rail, Detail Card, Gallery, Timeline, Plaza, Table)
      ======================================================================== */
+  function syncDetailLayoutOffsets() {
+    var tools = document.getElementById("map-tools");
+    var displayBar = document.getElementById("map-display-bar");
+    var rec = getRecordById(appState.selectedEntryId);
+    var shifted = appState.detailOpen && appState.view === "map" && Boolean(rec) && !isMobileViewport();
+    if (tools) tools.classList.toggle("shifted", shifted);
+    if (displayBar) displayBar.classList.toggle("shifted", shifted);
+  }
+
   function syncRailVisibility() {
     var rail = document.getElementById("left-rail");
     var btn = document.getElementById("btn-toggle-rail");
     var scrim = document.getElementById("mobile-scrim");
+    var mobile = isMobileViewport();
     rail.classList.toggle("collapsed", !appState.railOpen);
     document.body.classList.toggle("rail-is-collapsed", !appState.railOpen);
+    if (mobile && appState.railOpen) {
+      rail.style.display = "flex";
+    }
     if (btn) {
       btn.classList.toggle("active", appState.railOpen);
       btn.setAttribute("aria-expanded", String(Boolean(appState.railOpen)));
     }
-    if (scrim) scrim.classList.toggle("open", isMobileViewport() && appState.railOpen && appState.view === "map");
+    if (scrim) scrim.classList.toggle("open", mobile && appState.railOpen);
   }
 
   function handleViewportWidthChange() {
@@ -3486,8 +3552,13 @@
         appState.railOpen = true;
         railAutoCollapsedOnNarrow = false;
       }
+      closeMobileMenu();
     }
     lastKnownMobileViewport = nowMobile;
+    ["active-layer-popover", "layer-ctx-menu", "export-layer-popover"].forEach(function (id) {
+      var pop = document.getElementById(id);
+      if (pop) pop.classList.remove("open");
+    });
   }
 
   function renderAll() {
@@ -3570,8 +3641,10 @@
         var recCount = recordsFor(pendingLayerCtxId).length;
         if (delBtn) delBtn.hidden = recCount > 0 || appState.layers.length <= 1;
         var rect = btn.getBoundingClientRect();
-        menu.style.left = Math.min(rect.left, window.innerWidth - 240) + "px";
-        menu.style.top = Math.min(rect.bottom + 4, window.innerHeight - 160) + "px";
+        var maxLeft = Math.max(8, window.innerWidth - 240);
+        var maxTop = Math.max(8, window.innerHeight - 180);
+        menu.style.left = Math.max(8, Math.min(rect.left, maxLeft)) + "px";
+        menu.style.top = Math.max(8, Math.min(rect.bottom + 4, maxTop)) + "px";
         menu.classList.add("open");
       });
     });
@@ -3705,7 +3778,9 @@
   }
 
   function renderPlaceList(scrollOnly=false) {
-    var railVisible = appState.view === "map" || (appState.view !== "plaza" && !isMobileViewport() && appState.layoutMode !== "floating");
+    var railVisible = appState.view === "map" ||
+      (isMobileViewport() && appState.railOpen) ||
+      (appState.view !== "plaza" && !isMobileViewport() && appState.layoutMode !== "floating");
     if (!railVisible) return;
     const listEl=el("place-list");
     if (resetRailOnShow) {
@@ -3946,7 +4021,9 @@
     var form = document.getElementById("detail-edit-form");
     form.classList.toggle("visible", appState.editDrawerOpen);
     if (!appState.editDrawerOpen) {
-      delete form.dataset.entryId;
+      if (form.dataset.entryId && form.dataset.entryId !== rec.entryId) {
+        delete form.dataset.entryId;
+      }
       if (el("edit-error-banner")) {
         el("edit-error-banner").textContent = "";
         el("edit-error-banner").hidden = true;
@@ -5305,6 +5382,8 @@
     appState.mobileMenuOpen = false;
     var pop = document.getElementById("mobile-map-popover");
     if (pop) pop.classList.remove("open");
+    var btn = document.getElementById("btn-mobile-map-menu");
+    if (btn) btn.setAttribute("aria-expanded", "false");
   }
 
   // Only the Android dock launches the native local editor. Existing tools
@@ -5396,7 +5475,11 @@
     }
 
     document.querySelectorAll(".dock-item").forEach(function (btn) {
-      btn.classList.toggle("active", btn.getAttribute("data-view") === viewKey);
+      var active = btn.getAttribute("data-view") === viewKey;
+      btn.classList.toggle("active", active);
+      if (active && typeof btn.scrollIntoView === "function") {
+        try { btn.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (_) {}
+      }
     });
     ["place-full", "gallery", "timeline", "kanban", "calendar", "plaza", "table"].forEach(function (v) {
       var idKey = v === "place-full" ? "place_full" : v;
@@ -5730,6 +5813,8 @@
         cachedLayerIdx.index.update(liveRec, false);
       }
       appState.editDrawerOpen = false;
+      var savedEditForm = el("detail-edit-form");
+      if (savedEditForm) delete savedEditForm.dataset.entryId;
       window.dispatchEvent(new CustomEvent("starmap:local-commit"));
       showToast(appState.locale === "en" ? "Record saved" : "记录已保存");
       renderAll();
@@ -6304,6 +6389,9 @@
       const row=getRecordById(step.before.entryId);
       Object.assign(row,step.before);
       changed.push(row);
+    }
+    if (!appState.editDrawerOpen && el("detail-edit-form")) {
+      delete el("detail-edit-form").dataset.entryId;
     }
     persist([],changed,"已撤销 "+changed.length+" 条记录的修改");
     renderAll();
@@ -12451,8 +12539,10 @@
     if (btnTblExp && expPop) btnTblExp.addEventListener("click", function (ev) {
       ev.stopPropagation();
       var rect = btnTblExp.getBoundingClientRect();
-      expPop.style.left = Math.min(rect.left, window.innerWidth - 260) + "px";
-      expPop.style.top = (rect.bottom + 6) + "px";
+      var maxLeft = Math.max(8, window.innerWidth - 260);
+      var maxTop = Math.max(8, window.innerHeight - 160);
+      expPop.style.left = Math.max(8, Math.min(rect.left, maxLeft)) + "px";
+      expPop.style.top = Math.max(8, Math.min(rect.bottom + 6, maxTop)) + "px";
       expPop.classList.toggle("open");
     });
     if (el("exp-layer-csv")) el("exp-layer-csv").onclick = function () { expPop.classList.remove("open"); openCsvExportWarningModal(undefined, { triggerEl: btnTblExp }); };
@@ -12660,8 +12750,10 @@
       layerPickerBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
         var rect = layerPickerBtn.getBoundingClientRect();
-        layerPop.style.left = Math.min(rect.left, window.innerWidth - 290) + "px";
-        layerPop.style.top = (rect.bottom + 6) + "px";
+        var maxLeft = Math.max(8, window.innerWidth - 290);
+        var maxTop = Math.max(8, window.innerHeight - 180);
+        layerPop.style.left = Math.max(8, Math.min(rect.left, maxLeft)) + "px";
+        layerPop.style.top = Math.max(8, Math.min(rect.bottom + 6, maxTop)) + "px";
         layerPop.innerHTML = appState.layers.map(function (layer, idx) {
           var color = layer.color || LAYER_COLORS[idx % LAYER_COLORS.length];
           var active = layer.layerId === appState.activeLayerId ? " active" : "";
@@ -12772,12 +12864,21 @@
       if (ctxMenu) ctxMenu.classList.remove("open");
       var expPopMenu = document.getElementById("export-layer-popover");
       if (expPopMenu) expPopMenu.classList.remove("open");
+      closeMobileMenu();
     });
-    document.getElementById("btn-brand-home").addEventListener("click", function () {
+    var brandHomeBtn = document.getElementById("btn-brand-home");
+    function goBrandHome() {
       setView("map");
       appState.detailOpen = false;
       renderDetailCard();
       fitGlobeToPlaced(true);
+    }
+    brandHomeBtn.addEventListener("click", goBrandHome);
+    brandHomeBtn.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        goBrandHome();
+      }
     });
 
     bindTable();
@@ -12808,24 +12909,99 @@
       }
     });
 
-    document.getElementById("btn-toggle-rail").addEventListener("click", function () {
-      appState.railOpen = !appState.railOpen;
+    function setRailDrawerOpen(nextOpen) {
+      appState.railOpen = Boolean(nextOpen);
       railAutoCollapsedOnNarrow = false;
       closeMobileMenu();
       syncRailVisibility();
+      syncWorkspaceChrome();
+      if (appState.railOpen && isMobileViewport()) {
+        renderRailStatsAndLayers();
+        renderPlaceList();
+      }
+    }
+
+    document.getElementById("btn-toggle-rail").addEventListener("click", function () {
+      setRailDrawerOpen(!appState.railOpen);
     });
 
+    var btnCloseRailMobile = document.getElementById("btn-close-rail-mobile");
+    if (btnCloseRailMobile) {
+      btnCloseRailMobile.addEventListener("click", function () {
+        setRailDrawerOpen(false);
+      });
+    }
+
     document.getElementById("mobile-scrim").addEventListener("click", function () {
-      appState.railOpen = false;
-      railAutoCollapsedOnNarrow = false;
-      syncRailVisibility();
+      setRailDrawerOpen(false);
     });
+
+    var mobileMapPopover = document.getElementById("mobile-map-popover");
+    if (mobileMapPopover) {
+      mobileMapPopover.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+      });
+    }
 
     document.getElementById("btn-mobile-map-menu").addEventListener("click", function (ev) {
       ev.stopPropagation();
       appState.mobileMenuOpen = !appState.mobileMenuOpen;
-      document.getElementById("mobile-map-popover").classList.toggle("open", appState.mobileMenuOpen);
+      if (mobileMapPopover) mobileMapPopover.classList.toggle("open", appState.mobileMenuOpen);
+      syncMobileMenuUi();
+      syncTopChromeOffset();
     });
+
+    var btnMobLayers = document.getElementById("btn-mobile-nav-layers");
+    if (btnMobLayers) {
+      btnMobLayers.addEventListener("click", function () {
+        setRailDrawerOpen(true);
+      });
+    }
+    var btnMobImport = document.getElementById("btn-mobile-nav-import");
+    if (btnMobImport) {
+      btnMobImport.addEventListener("click", function () {
+        closeMobileMenu();
+        openImportModal("photos", { triggerEl: document.getElementById("btn-mobile-map-menu") });
+      });
+    }
+    var btnMobSync = document.getElementById("btn-mobile-nav-sync");
+    if (btnMobSync) {
+      btnMobSync.addEventListener("click", function () {
+        closeMobileMenu();
+        openImportModal("backup", { triggerEl: document.getElementById("btn-mobile-map-menu") });
+      });
+    }
+    var btnMobShare = document.getElementById("btn-mobile-nav-share");
+    if (btnMobShare) {
+      btnMobShare.addEventListener("click", function () {
+        closeMobileMenu();
+        openShareModal();
+      });
+    }
+    var btnMobTheme = document.getElementById("btn-mobile-nav-theme");
+    if (btnMobTheme) {
+      btnMobTheme.addEventListener("click", function () {
+        applyTheme(appState.theme === "dark" ? "light" : "dark", true);
+        showToast(appState.theme === "light"
+          ? tr("themeSwitchedLight", "已切换至浅色主题")
+          : tr("themeSwitchedDark", "已切换至深色主题"));
+      });
+    }
+    var btnMobSettings = document.getElementById("btn-mobile-nav-settings");
+    if (btnMobSettings) {
+      btnMobSettings.addEventListener("click", function () {
+        closeMobileMenu();
+        openSettingsModal();
+      });
+    }
+    var btnMobBack = document.getElementById("btn-mobile-nav-back");
+    if (btnMobBack) {
+      btnMobBack.addEventListener("click", function () {
+        closeMobileMenu();
+        if (appState.view === "place_full") setView(appState.placeFullReturnView || "map");
+        else setView("map");
+      });
+    }
 
     document.querySelectorAll("[data-m-proj]").forEach(function (btn) {
       btn.addEventListener("click", function () {
@@ -12880,7 +13056,9 @@
 
     document.getElementById("btn-theme-toggle").addEventListener("click", function () {
       applyTheme(appState.theme === "dark" ? "light" : "dark", true);
-      showToast(appState.theme === "light" ? "已切换至「通透白编辑指南」主题" : "已切换至「暗夜星图空间玻璃」主题");
+      showToast(appState.theme === "light"
+        ? tr("themeSwitchedLight", "已切换至浅色主题")
+        : tr("themeSwitchedDark", "已切换至深色主题"));
     });
 
     document.querySelectorAll(".filter-pill").forEach(function (btn) {
@@ -13030,25 +13208,34 @@
       });
     });
 
-    if (narrowScreen && typeof narrowScreen.addEventListener === "function") {
-      narrowScreen.addEventListener("change", function () {
-        handleViewportWidthChange();
-        syncRailVisibility();
-        syncWorkspaceChrome();
-      });
-    }
-
-    window.addEventListener("resize", function () {
+    function handleViewportResize() {
       handleViewportWidthChange();
       syncRailVisibility();
       syncWorkspaceChrome();
+      syncDetailLayoutOffsets();
+      syncTopChromeOffset();
       if (appState.view==="table" && !document.querySelector(".cell-input") &&
           el("pro-table-body").closest("table").titleWidth!==tableColumns()[0].size) renderTable();
       if (map && appState.view==="map") {
         map.resize();
         renderMapMarkers();
       }
-    });
+    }
+
+    if (narrowScreen && typeof narrowScreen.addEventListener === "function") {
+      narrowScreen.addEventListener("change", handleViewportResize);
+    }
+
+    window.addEventListener("resize", handleViewportResize);
+    window.addEventListener("orientationchange", handleViewportResize);
+    if (typeof ResizeObserver === "function") {
+      var topHeaderEl = document.querySelector(".top-floating");
+      if (topHeaderEl) {
+        try {
+          new ResizeObserver(function () { syncTopChromeOffset(); }).observe(topHeaderEl);
+        } catch (_) {}
+      }
+    }
 
     window.addEventListener("starmap:localechange", syncImportA11yLocale);
     document.addEventListener("keydown", handleImportDialogKeydown, true);
@@ -13072,6 +13259,9 @@
         }
         setPickLocationMode(false);
         closeMobileMenu();
+        if (isMobileViewport() && appState.railOpen) {
+          setRailDrawerOpen(false);
+        }
         var pop = document.getElementById("active-layer-popover");
         if (pop) pop.classList.remove("open");
         var ctx = document.getElementById("layer-ctx-menu");
@@ -13285,10 +13475,12 @@
   function boot() {
     applyTheme(appState.theme, false);
     applyLayoutMode(appState.layoutMode);
+    syncRailVisibility();
     applyLocale(appState.locale, true);
     appState.basemap = appState.theme === "light" ? "light" : "dark";
     syncMapControlsUi();
     bindEvents();
+    syncTopChromeOffset();
     document.body.inert = true;
     postToHost({type:"ready", viewport: getCurrentViewport()});
     ready = openWorkspace();
