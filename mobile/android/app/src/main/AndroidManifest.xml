@@ -25,8 +25,11 @@
         android:label="StarMap Community"
         android:supportsRtl="true">
 
+        <!-- Resize the existing Compose/WebView host so unsaved editor state survives
+             rotation and multi-window resizing. The page handles viewport changes. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="true"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
             <intent-filter>
