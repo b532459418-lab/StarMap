@@ -350,14 +350,21 @@
       features = [parsed];
     } else if (parsed && Array.isArray(parsed.entries)) {
       // Allow importing StarMap local backup JSON directly
+      var backup = parseWorkspaceBackupJson(text);
       return {
         ok: true,
         format: "starmap_backup",
+        backupFormat: backup.ok ? backup.backupFormat : (parsed.format || "starmap-local-backup-v1"),
         layers: Array.isArray(parsed.layers) ? parsed.layers : [],
+        entries: backup.ok ? backup.entries : parsed.entries,
+        relations: backup.ok ? backup.relations : [],
+        attachments: backup.ok ? backup.attachments : { photos: [], originals: [] },
         records: parsed.entries.map(function (e, idx) {
           var v = e.values || {};
           var pt = v.f_point || {};
           return {
+            entryId: e.entryId || null,
+            layerId: e.layerId || null,
             title: String(v.f_title || e.title || ("地点 " + (idx + 1))),
             material: String(v.f_material || e.material || ""),
             year: v.f_year ?? e.year ?? null,
@@ -382,26 +389,675 @@
     return { ok: true, format: "geojson", records: records };
   }
 
-  function parseCsvText(text) {
+  /* ========================================================================
+     CSV Column Type Inference, Explicit Disposition Planning & Validation
+     ======================================================================== */
+  var RESERVED_FIELD_KEYS = new Set(
+    ["prototype", "__proto__", "constructor"].concat(Object.getOwnPropertyNames(Object.prototype))
+  );
+  var BUILTIN_CSV_ALIASES = [
+    { target: "f_title", type: "text", label: "地点名称", isBuiltin: true, aliases: ["title", "name", "f_title", "名称", "地点名称", "标题", "place"] },
+    { target: "__geo_lat", type: "number", label: "空间坐标 · 纬度", isGeo: true, aliases: ["lat", "latitude", "纬度"] },
+    { target: "__geo_lon", type: "number", label: "空间坐标 · 经度", isGeo: true, aliases: ["lon", "lng", "longitude", "经度"] },
+    { target: "__geo_coord", type: "text", label: "空间坐标 · 经纬度", isGeo: true, aliases: ["coord", "coordinates", "坐标"] },
+    { target: "f_material", type: "text", label: "分类 / 标签", isBuiltin: true, aliases: ["material", "tag", "category", "f_material", "标签", "分类", "材质"] },
+    { target: "f_year", type: "number", label: "年份", isBuiltin: true, aliases: ["year", "f_year", "年份"] },
+    { target: "f_status", type: "text", label: "状态", isBuiltin: true, aliases: ["status", "f_status", "状态"] },
+    { target: "f_city", type: "text", label: "城市", isBuiltin: true, aliases: ["city", "f_city", "location", "城市", "地区"] },
+    { target: "f_note", type: "text", label: "笔记 / 备注", isBuiltin: true, aliases: ["note", "description", "desc", "f_note", "备注", "手记", "笔记"] },
+    { target: "f_date", type: "date", label: "日期", isBuiltin: true, aliases: ["date", "f_date", "visited_at", "visit_on", "observed_on", "日期"] }
+  ];
+  var TEXT_COMPATIBLE_TARGETS = new Set([
+    "text", "rich_text", "city", "address", "country_region",
+    "select", "single_select", "multi_select", "tags", "heading_viewpoint", "phone", "status_workflow"
+  ]);
+  var NUMBER_COMPATIBLE_TARGETS = new Set(["number", "currency", "percent", "rating", "elevation"]);
+  var NON_MAPPABLE_SCALAR_TARGETS = new Set([
+    "point", "polyline_track", "polygon_area", "relation", "bidirectional_relation",
+    "lookup", "rollup", "formula", "attachment", "public_place_binding",
+    "repeatable_record", "action_button", "created_updated_meta"
+  ]);
+  var CREATABLE_CSV_FIELD_TYPES = new Set(["text", "number", "integer", "date", "boolean", "url", "email"]);
+
+  function getFieldLabelText(f) {
+    if (!f) return "";
+    if (typeof f.label === "string") return f.label;
+    if (f.label && typeof f.label === "object") {
+      return f.label["zh-Hans"] || f.label.en || Object.values(f.label)[0] || f.key || "";
+    }
+    return f.key || "";
+  }
+
+  function formatFieldTypeZh(type) {
+    var map = {
+      text: "文本", rich_text: "富文本", number: "数字", integer: "整数",
+      date: "日期", boolean: "是非", url: "网址", email: "邮箱",
+      select: "单选", single_select: "单选", multi_select: "多选", tags: "标签",
+      city: "城市", address: "地址", country_region: "国家/地区",
+      currency: "金额", percent: "百分比", rating: "评分", elevation: "海拔"
+    };
+    return map[type] || String(type || "text");
+  }
+
+  function parseCoordPairString(raw) {
+    var parts = String(raw || "").replace(/[()]/g, "").split(/[,，\s]+/).filter(Boolean);
+    if (parts.length !== 2) return null;
+    var lat = parseNumberInRange(parts[0], -90, 90);
+    var lon = parseNumberInRange(parts[1], -180, 180);
+    if (lat === null || lon === null) return null;
+    return { lat: lat, lon: lon };
+  }
+
+  function inferColumnSamplesAndType(rows, colIdx) {
+    var samples = [];
+    var nonEmpty = [];
+    var limit = Math.min(rows.length, 501);
+    for (var i = 1; i < limit; i++) {
+      var val = rows[i] && rows[i][colIdx] !== undefined ? String(rows[i][colIdx]).trim() : "";
+      if (!val) continue;
+      nonEmpty.push(val);
+      if (samples.length < 4 && samples.indexOf(val) < 0) samples.push(val);
+    }
+    if (!nonEmpty.length) {
+      return { inferredType: "text", samples: [], nonEmptyCount: 0 };
+    }
+    var allBool = nonEmpty.every(function (v) { return /^(true|false|是|否)$/i.test(v); });
+    if (allBool) return { inferredType: "boolean", samples: samples, nonEmptyCount: nonEmpty.length };
+    var allDate = nonEmpty.every(function (v) { return /^\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2})?)?$/.test(v); });
+    if (allDate) return { inferredType: "date", samples: samples, nonEmptyCount: nonEmpty.length };
+    var allInt = nonEmpty.every(function (v) { return /^-?\d+$/.test(v) && Number.isSafeInteger(Number(v)); });
+    if (allInt) return { inferredType: "integer", samples: samples, nonEmptyCount: nonEmpty.length };
+    var allNum = nonEmpty.every(function (v) { return Number.isFinite(Number(v)); });
+    if (allNum) return { inferredType: "number", samples: samples, nonEmptyCount: nonEmpty.length };
+    var allUrl = nonEmpty.every(function (v) { return /^https?:\/\/\S+$/i.test(v); });
+    if (allUrl) return { inferredType: "url", samples: samples, nonEmptyCount: nonEmpty.length };
+    var allEmail = nonEmpty.every(function (v) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v); });
+    if (allEmail) return { inferredType: "email", samples: samples, nonEmptyCount: nonEmpty.length };
+    return { inferredType: "text", samples: samples, nonEmptyCount: nonEmpty.length };
+  }
+
+  function checkAllValuesCompatibleWithType(nonEmptyValues, targetType, targetKey) {
+    if (targetKey === "__geo_lat") {
+      return nonEmptyValues.every(function (v) { return parseNumberInRange(v, -90, 90) !== null; });
+    }
+    if (targetKey === "__geo_lon") {
+      return nonEmptyValues.every(function (v) { return parseNumberInRange(v, -180, 180) !== null; });
+    }
+    if (targetKey === "__geo_coord") {
+      return nonEmptyValues.every(function (v) { return parseCoordPairString(v) !== null; });
+    }
+    if (!targetType || NON_MAPPABLE_SCALAR_TARGETS.has(targetType)) return false;
+    if (TEXT_COMPATIBLE_TARGETS.has(targetType)) return true;
+    if (!nonEmptyValues.length) return true;
+    if (targetType === "integer") {
+      return nonEmptyValues.every(function (v) { return /^-?\d+$/.test(v) && Number.isSafeInteger(Number(v)); });
+    }
+    if (NUMBER_COMPATIBLE_TARGETS.has(targetType)) {
+      return nonEmptyValues.every(function (v) { return Number.isFinite(Number(v)); });
+    }
+    if (targetType === "date" || targetType === "date_range") {
+      return nonEmptyValues.every(function (v) { return /^\d{4}[:\-]\d{2}[:\-]\d{2}/.test(v); });
+    }
+    if (targetType === "boolean") {
+      return nonEmptyValues.every(function (v) { return /^(true|false|是|否|1|0)$/i.test(v); });
+    }
+    if (targetType === "url") {
+      return nonEmptyValues.every(function (v) { return /^https?:\/\/\S+$/i.test(v); });
+    }
+    if (targetType === "email") {
+      return nonEmptyValues.every(function (v) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v); });
+    }
+    return false;
+  }
+
+  function coerceCsvScalarValue(rawVal, fieldType) {
+    var trimmed = String(rawVal == null ? "" : rawVal).trim();
+    if (!trimmed) return null;
+    if (fieldType === "integer") {
+      var iv = Number(trimmed);
+      return Number.isSafeInteger(iv) ? iv : null;
+    }
+    if (NUMBER_COMPATIBLE_TARGETS.has(fieldType)) {
+      var nv = Number(trimmed);
+      return Number.isFinite(nv) ? nv : null;
+    }
+    if (fieldType === "boolean") {
+      if (/^(true|是|1)$/i.test(trimmed)) return true;
+      if (/^(false|否|0)$/i.test(trimmed)) return false;
+      return null;
+    }
+    return trimmed;
+  }
+
+  function deriveSafeFieldKey(header, usedKeys) {
+    var raw = String(header || "").trim();
+    var base = "";
+    if (/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(raw) && !RESERVED_FIELD_KEYS.has(raw) && raw.indexOf("f_") !== 0 && raw.indexOf("__") !== 0) {
+      base = raw;
+    } else {
+      var cleaned = raw.replace(/\s+/g, "_").replace(/[^\w\u4e00-\u9fff-]/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "");
+      if (!cleaned || RESERVED_FIELD_KEYS.has(cleaned) || cleaned.indexOf("f_") === 0 || cleaned.indexOf("__") === 0) {
+        cleaned = "col_" + (cleaned || "field");
+      }
+      base = cleaned.slice(0, 64);
+    }
+    if (!usedKeys || !usedKeys.has(base)) return base;
+    var suffix = 2;
+    while (usedKeys.has(base + "_" + suffix)) suffix++;
+    return base + "_" + suffix;
+  }
+
+  function listLayerMappableTargets(targetLayer) {
+    var targets = [];
+    var seen = new Set();
+    var layerFields = targetLayer && Array.isArray(targetLayer.fields) ? targetLayer.fields : [];
+    for (var i = 0; i < layerFields.length; i++) {
+      var f = layerFields[i];
+      if (!f || !f.key || f.hidden || f.key === "f_art_key") continue;
+      if (f.key === "f_point" || NON_MAPPABLE_SCALAR_TARGETS.has(f.type)) continue;
+      if (seen.has(f.key)) continue;
+      seen.add(f.key);
+      targets.push({
+        key: f.key,
+        label: getFieldLabelText(f),
+        type: f.type || "text",
+        isBuiltin: f.key.indexOf("f_") === 0,
+        isGeo: false
+      });
+    }
+    // Always keep standard builtin & geo slots available as mappable targets for legacy compatibility
+    for (var j = 0; j < BUILTIN_CSV_ALIASES.length; j++) {
+      var b = BUILTIN_CSV_ALIASES[j];
+      if (seen.has(b.target)) continue;
+      seen.add(b.target);
+      targets.push({
+        key: b.target,
+        label: b.label,
+        type: b.type,
+        isBuiltin: Boolean(b.isBuiltin),
+        isGeo: Boolean(b.isGeo)
+      });
+    }
+    return targets;
+  }
+
+  function describeColumnDisposition(entry, targetsByKey) {
+    if (!entry) return "";
+    if (entry.mode === "ignore") {
+      return "明确忽略（该列值将被丢弃，不会写入记录或字段结构）";
+    }
+    if (entry.mode === "preserve_raw") {
+      return "保留原文（不新增结构字段，原始列名与文本随记录保存并可检索找回）";
+    }
+    if (entry.mode === "map") {
+      var target = targetsByKey && targetsByKey.get(entry.targetFieldKey);
+      if (!target) return "待选择同类型已有字段（未完成映射，暂不可确认）";
+      return "映射至同类型已有字段「" + target.label + "」(" + target.key + " · " + formatFieldTypeZh(target.type) + ")";
+    }
+    if (entry.mode === "create") {
+      var key = entry.newFieldKey || entry.column;
+      var lbl = entry.newFieldLabel || entry.column;
+      var typ = entry.newFieldType || entry.inferredType || "text";
+      return "新建「" + formatFieldTypeZh(typ) + "」字段「" + lbl + "」(" + key + ")，与记录一起保存";
+    }
+    return "未处理列（必须选择新建字段、映射已有字段、保留原文或明确忽略，不会静默舍弃）";
+  }
+
+  function buildDefaultCsvColumnPlan(headers, rows, targetLayer) {
+    var allTargets = listLayerMappableTargets(targetLayer);
+    var targetsByKey = new Map();
+    for (var t = 0; t < allTargets.length; t++) targetsByKey.set(allTargets[t].key, allTargets[t]);
+    var layerFields = targetLayer && Array.isArray(targetLayer.fields) ? targetLayer.fields : [];
+    var existingKeySet = new Set(layerFields.map(function (f) { return f.key; }));
+    ["f_title", "f_material", "f_year", "f_status", "f_note", "f_city", "f_art_key", "f_point", "f_date"].forEach(function (k) {
+      existingKeySet.add(k);
+    });
+    var claimedTargets = new Set();
+    var claimedNewKeys = new Set(existingKeySet);
+    var plan = [];
+
+    for (var c = 0; c < headers.length; c++) {
+      var col = String(headers[c] || "").trim();
+      if (!col) continue;
+      var nonEmptyValues = [];
+      for (var r = 1; r < rows.length; r++) {
+        var cell = rows[r] && rows[r][c] !== undefined ? String(rows[r][c]).trim() : "";
+        if (cell) nonEmptyValues.push(cell);
+      }
+      var info = inferColumnSamplesAndType(rows, c);
+      var compatibleTargets = allTargets.filter(function (tgt) {
+        return checkAllValuesCompatibleWithType(nonEmptyValues, tgt.type, tgt.key);
+      });
+      var compatKeySet = new Set(compatibleTargets.map(function (tgt) { return tgt.key; }));
+      var colLower = col.toLowerCase();
+
+      // 1. Check exact / alias match to builtin or geo target
+      var matchedTarget = null;
+      for (var b = 0; b < BUILTIN_CSV_ALIASES.length; b++) {
+        var aliasSpec = BUILTIN_CSV_ALIASES[b];
+        var hitAlias = aliasSpec.aliases.some(function (a) { return a.toLowerCase() === colLower; });
+        if (hitAlias && compatKeySet.has(aliasSpec.target) && !claimedTargets.has(aliasSpec.target)) {
+          // If the layer has an explicit field matching this exact column name (e.g. observed_on), prefer that exact field
+          var exactField = layerFields.find(function (f) {
+            return f && !f.hidden && (f.key.toLowerCase() === colLower || getFieldLabelText(f).trim().toLowerCase() === colLower);
+          });
+          if (exactField && compatKeySet.has(exactField.key) && !claimedTargets.has(exactField.key)) {
+            matchedTarget = targetsByKey.get(exactField.key);
+          } else {
+            matchedTarget = targetsByKey.get(aliasSpec.target);
+          }
+          break;
+        }
+      }
+
+      // 2. Check existing custom field on target layer by exact key or label
+      if (!matchedTarget) {
+        for (var fIdx = 0; fIdx < layerFields.length; fIdx++) {
+          var lf = layerFields[fIdx];
+          if (!lf || lf.hidden) continue;
+          var lblLower = getFieldLabelText(lf).trim().toLowerCase();
+          if ((lf.key.toLowerCase() === colLower || lblLower === colLower) &&
+              compatKeySet.has(lf.key) && !claimedTargets.has(lf.key)) {
+            matchedTarget = targetsByKey.get(lf.key);
+            break;
+          }
+        }
+      }
+
+      var newKey = deriveSafeFieldKey(col, claimedNewKeys);
+      var item;
+      if (matchedTarget) {
+        claimedTargets.add(matchedTarget.key);
+        item = {
+          column: col,
+          inferredType: info.inferredType,
+          samples: info.samples,
+          nonEmptyCount: info.nonEmptyCount,
+          mode: "map",
+          targetFieldKey: matchedTarget.key,
+          newFieldKey: newKey,
+          newFieldLabel: col,
+          newFieldType: CREATABLE_CSV_FIELD_TYPES.has(info.inferredType) ? info.inferredType : "text",
+          compatibleTargets: compatibleTargets
+        };
+      } else {
+        claimedNewKeys.add(newKey);
+        item = {
+          column: col,
+          inferredType: info.inferredType,
+          samples: info.samples,
+          nonEmptyCount: info.nonEmptyCount,
+          mode: "create",
+          targetFieldKey: "",
+          newFieldKey: newKey,
+          newFieldLabel: col,
+          newFieldType: CREATABLE_CSV_FIELD_TYPES.has(info.inferredType) ? info.inferredType : "text",
+          compatibleTargets: compatibleTargets
+        };
+      }
+      item.explanation = describeColumnDisposition(item, targetsByKey);
+      plan.push(item);
+    }
+    return plan;
+  }
+
+  function validateCsvColumnPlan(headers, rows, rawPlan, targetLayer) {
+    var allTargets = listLayerMappableTargets(targetLayer);
+    var targetsByKey = new Map();
+    for (var t = 0; t < allTargets.length; t++) targetsByKey.set(allTargets[t].key, allTargets[t]);
+    var layerFields = targetLayer && Array.isArray(targetLayer.fields) ? targetLayer.fields : [];
+    var existingKeySet = new Set(layerFields.map(function (f) { return f.key; }));
+
+    var planByCol = new Map();
+    if (Array.isArray(rawPlan)) {
+      for (var i = 0; i < rawPlan.length; i++) {
+        if (rawPlan[i] && rawPlan[i].column) planByCol.set(String(rawPlan[i].column).trim(), rawPlan[i]);
+      }
+    } else if (rawPlan && typeof rawPlan === "object") {
+      Object.keys(rawPlan).forEach(function (k) {
+        planByCol.set(String(k).trim(), Object.assign({ column: String(k).trim() }, rawPlan[k]));
+      });
+    }
+
+    var errors = [];
+    var normalized = [];
+    var mappedTargets = new Map();
+    var createdKeys = new Map();
+    var activeCount = 0;
+    var unhandledColumns = [];
+
+    for (var c = 0; c < headers.length; c++) {
+      var col = String(headers[c] || "").trim();
+      if (!col) continue;
+      var nonEmptyValues = [];
+      for (var r = 1; r < rows.length; r++) {
+        var cell = rows[r] && rows[r][c] !== undefined ? String(rows[r][c]).trim() : "";
+        if (cell) nonEmptyValues.push(cell);
+      }
+      var info = inferColumnSamplesAndType(rows, c);
+      var compatibleTargets = allTargets.filter(function (tgt) {
+        return checkAllValuesCompatibleWithType(nonEmptyValues, tgt.type, tgt.key);
+      });
+      var spec = planByCol.get(col);
+      var mode = spec && typeof spec.mode === "string" ? spec.mode : "unassigned";
+      var entry = {
+        column: col,
+        inferredType: info.inferredType,
+        samples: info.samples,
+        nonEmptyCount: info.nonEmptyCount,
+        mode: mode,
+        targetFieldKey: spec && spec.targetFieldKey ? String(spec.targetFieldKey).trim() : "",
+        newFieldKey: spec && spec.newFieldKey ? String(spec.newFieldKey).trim() : "",
+        newFieldLabel: spec && spec.newFieldLabel ? String(spec.newFieldLabel).trim() : col,
+        newFieldType: spec && spec.newFieldType ? String(spec.newFieldType).trim() : (CREATABLE_CSV_FIELD_TYPES.has(info.inferredType) ? info.inferredType : "text"),
+        compatibleTargets: compatibleTargets,
+        error: ""
+      };
+
+      if (mode === "ignore") {
+        // Explicit ignore is valid
+      } else if (mode === "preserve_raw") {
+        activeCount++;
+      } else if (mode === "map") {
+        activeCount++;
+        var tgt = targetsByKey.get(entry.targetFieldKey);
+        if (!tgt) {
+          entry.error = "列「" + col + "」未选择有效的映射目标字段";
+          unhandledColumns.push(col);
+          errors.push(entry.error);
+        } else if (!checkAllValuesCompatibleWithType(nonEmptyValues, tgt.type, tgt.key)) {
+          entry.error = "列「" + col + "」(" + formatFieldTypeZh(info.inferredType) + ") 与目标字段「" + tgt.label + "」(" + formatFieldTypeZh(tgt.type) + ") 类型不兼容";
+          errors.push(entry.error);
+        } else if (mappedTargets.has(tgt.key)) {
+          entry.error = "列「" + col + "」与列「" + mappedTargets.get(tgt.key) + "」重复映射到同一字段「" + tgt.label + "」";
+          errors.push(entry.error);
+        } else {
+          mappedTargets.set(tgt.key, col);
+        }
+      } else if (mode === "create") {
+        activeCount++;
+        if (!entry.newFieldKey) {
+          var taken = new Set(existingKeySet);
+          createdKeys.forEach(function (_v, k) { taken.add(k); });
+          entry.newFieldKey = deriveSafeFieldKey(col, taken);
+        }
+        if (!entry.newFieldLabel) entry.newFieldLabel = col;
+        if (RESERVED_FIELD_KEYS.has(entry.newFieldKey) || entry.newFieldKey !== entry.newFieldKey.trim()) {
+          entry.error = "列「" + col + "」的新建字段键无效";
+          errors.push(entry.error);
+        } else if (existingKeySet.has(entry.newFieldKey)) {
+          entry.error = "列「" + col + "」的新建字段键「" + entry.newFieldKey + "」与已有字段冲突，请改用「映射已有字段」或更换键名";
+          errors.push(entry.error);
+        } else if (createdKeys.has(entry.newFieldKey)) {
+          entry.error = "列「" + col + "」与列「" + createdKeys.get(entry.newFieldKey) + "」的新建字段键重复";
+          errors.push(entry.error);
+        } else if (!CREATABLE_CSV_FIELD_TYPES.has(entry.newFieldType) || !checkAllValuesCompatibleWithType(nonEmptyValues, entry.newFieldType, entry.newFieldKey)) {
+          entry.error = "列「" + col + "」的值无法按「" + formatFieldTypeZh(entry.newFieldType) + "」类型新建字段";
+          errors.push(entry.error);
+        } else {
+          createdKeys.set(entry.newFieldKey, col);
+        }
+      } else {
+        entry.mode = "unassigned";
+        entry.error = "列「" + col + "」未选择去向（未处理列不能静默舍弃）";
+        unhandledColumns.push(col);
+        errors.push(entry.error);
+      }
+
+      entry.explanation = describeColumnDisposition(entry, targetsByKey);
+      normalized.push(entry);
+    }
+
+    if (activeCount === 0 && normalized.length > 0) {
+      errors.push("请至少保留 1 个有效 CSV 列（不能将所有列都设为忽略）");
+    }
+
+    return {
+      ok: errors.length === 0,
+      errors: errors,
+      unhandledColumns: unhandledColumns,
+      columnPlan: normalized
+    };
+  }
+
+  function checkCsvStructuralIntegrity(headers, rows) {
+    var errors = [];
+    var seenHeaders = new Set();
+    for (var c = 0; c < headers.length; c++) {
+      var h = headers[c];
+      if (!h) {
+        for (var r = 1; r < rows.length; r++) {
+          var v = rows[r] && rows[r][c] !== undefined ? String(rows[r][c]).trim() : "";
+          if (v) {
+            errors.push("第 " + (c + 1) + " 列表头为空，但第 " + (r + 1) + " 行存在非空值「" + v.slice(0, 32) + "」，已阻止静默丢弃；请补充列名后重新解析");
+            break;
+          }
+        }
+      } else {
+        if (seenHeaders.has(h)) {
+          errors.push("存在重复列名「" + h + "」，请修正为唯一列名后再导入");
+        } else {
+          seenHeaders.add(h);
+        }
+      }
+    }
+    for (var rowIdx = 1; rowIdx < rows.length; rowIdx++) {
+      var row = rows[rowIdx];
+      if (!row || row.length <= headers.length) continue;
+      for (var extraCol = headers.length; extraCol < row.length; extraCol++) {
+        var extraVal = row[extraCol] !== undefined ? String(row[extraCol]).trim() : "";
+        if (extraVal) {
+          errors.push("第 " + (rowIdx + 1) + " 行第 " + (extraCol + 1) + " 列超出表头列数（" + headers.length + " 列）且存在非空值「" + extraVal.slice(0, 32) + "」，已阻止静默丢值；请补全表头或检查逗号引号");
+          break;
+        }
+      }
+      if (errors.length >= 5) break;
+    }
+    return errors;
+  }
+
+  function inspectCsvColumns(text, targetLayer) {
+    var rows = parseCsvRows(text);
+    if (rows.length < 2) {
+      return { ok: false, error: "CSV 至少需要 1 行表头和 1 行数据", headers: [], columnPlan: [] };
+    }
+    var headers = rows[0].map(function (h) { return h.trim(); });
+    var structuralErrors = checkCsvStructuralIntegrity(headers, rows);
+    if (structuralErrors.length) {
+      return {
+        ok: false,
+        error: structuralErrors[0],
+        errors: structuralErrors,
+        headers: headers,
+        columnPlan: []
+      };
+    }
+    var plan = buildDefaultCsvColumnPlan(headers, rows, targetLayer);
+    return {
+      ok: true,
+      headers: headers,
+      rowCount: rows.length - 1,
+      columnPlan: plan
+    };
+  }
+
+  function parseCsvText(text, options) {
     var rows = parseCsvRows(text);
     if (rows.length < 2) {
       return { ok: false, error: "CSV 至少需要 1 行表头和 1 行数据", records: [] };
     }
     var headers = rows[0].map(function (h) { return h.trim(); });
+    var structuralErrors = checkCsvStructuralIntegrity(headers, rows);
+    if (structuralErrors.length) {
+      return {
+        ok: false,
+        error: structuralErrors[0],
+        errors: structuralErrors,
+        headers: headers,
+        records: []
+      };
+    }
+    var opts = options && typeof options === "object" ? options : null;
+
+    // Explicit column-plan mode: every column has an explicit disposition; unhandled columns never silently drop
+    if (opts && opts.columnPlan) {
+      var targetLayer = opts.targetLayer || null;
+      var validation = validateCsvColumnPlan(headers, rows, opts.columnPlan, targetLayer);
+      if (!validation.ok) {
+        return {
+          ok: false,
+          error: validation.errors[0] || "存在未处理或不兼容的导入列",
+          errors: validation.errors,
+          unhandledColumns: validation.unhandledColumns,
+          headers: headers,
+          columnPlan: validation.columnPlan,
+          selectedColumns: validation.columnPlan.filter(function (p) { return p.mode !== "ignore"; }).map(function (p) { return p.column; }),
+          records: []
+        };
+      }
+      var plan = validation.columnPlan;
+      var planByCol = new Map();
+      var newFieldsToCreate = [];
+      var targetMap = new Map();
+      var mappableTargets = listLayerMappableTargets(targetLayer);
+      for (var mt = 0; mt < mappableTargets.length; mt++) targetMap.set(mappableTargets[mt].key, mappableTargets[mt]);
+
+      for (var pIdx = 0; pIdx < plan.length; pIdx++) {
+        var pe = plan[pIdx];
+        planByCol.set(pe.column, pe);
+        if (pe.mode === "create") {
+          newFieldsToCreate.push({
+            key: pe.newFieldKey,
+            label: { "zh-Hans": pe.newFieldLabel || pe.column },
+            type: pe.newFieldType || "text",
+            required: false,
+            searchable: true
+          });
+        }
+      }
+
+      var plannedRecords = [];
+      for (var rIdx = 1; rIdx < rows.length; rIdx++) {
+        var dataRow = rows[rIdx];
+        var title = "";
+        var material = "";
+        var year = null;
+        var status = "visited";
+        var city = "";
+        var note = "";
+        var lat = null;
+        var lon = null;
+        var date = null;
+        var extraValues = Object.create(null);
+        var preservedRaw = null;
+
+        for (var cIdx = 0; cIdx < headers.length; cIdx++) {
+          var colName = headers[cIdx];
+          if (!colName) continue;
+          var colPlan = planByCol.get(colName);
+          if (!colPlan || colPlan.mode === "ignore") continue;
+          var rawCell = dataRow[cIdx] !== undefined ? String(dataRow[cIdx]).trim() : "";
+          if (!rawCell) continue;
+
+          if (colPlan.mode === "preserve_raw") {
+            if (!preservedRaw) preservedRaw = Object.create(null);
+            preservedRaw[colName] = rawCell;
+          } else if (colPlan.mode === "create") {
+            var createdVal = coerceCsvScalarValue(rawCell, colPlan.newFieldType);
+            if (createdVal !== null) extraValues[colPlan.newFieldKey] = createdVal;
+          } else if (colPlan.mode === "map") {
+            var tk = colPlan.targetFieldKey;
+            if (tk === "__geo_lat") lat = parseNumberInRange(rawCell, -90, 90);
+            else if (tk === "__geo_lon") lon = parseNumberInRange(rawCell, -180, 180);
+            else if (tk === "__geo_coord") {
+              var pair = parseCoordPairString(rawCell);
+              if (pair) { lat = pair.lat; lon = pair.lon; }
+            } else if (tk === "f_title") title = rawCell;
+            else if (tk === "f_material") material = rawCell;
+            else if (tk === "f_year") year = parseNumberInRange(rawCell, 1000, 2200);
+            else if (tk === "f_status") status = normalizeStatus(rawCell);
+            else if (tk === "f_city") city = rawCell;
+            else if (tk === "f_note") note = rawCell;
+            else if (tk === "f_date") {
+              date = rawCell;
+              extraValues.f_date = rawCell;
+            } else {
+              var tgtSpec = targetMap.get(tk);
+              var mappedVal = coerceCsvScalarValue(rawCell, tgtSpec ? tgtSpec.type : "text");
+              if (mappedVal !== null) extraValues[tk] = mappedVal;
+            }
+          }
+        }
+
+        if (year === null && date) {
+          var yearMatch = String(date).match(/^(\d{4})/);
+          if (yearMatch) year = Number(yearMatch[1]);
+        }
+        if (preservedRaw) {
+          extraValues._preservedRaw = preservedRaw;
+        }
+        plannedRecords.push({
+          title: title || ("导入地点 #" + rIdx),
+          material: material,
+          year: year,
+          status: status,
+          city: city,
+          note: note,
+          lat: lat,
+          lon: lon,
+          date: date,
+          extraValues: extraValues
+        });
+      }
+
+      return {
+        ok: true,
+        format: "csv",
+        headers: headers,
+        selectedColumns: plan.filter(function (p) { return p.mode !== "ignore"; }).map(function (p) { return p.column; }),
+        columnPlan: plan,
+        newFieldsToCreate: newFieldsToCreate,
+        records: plannedRecords
+      };
+    }
+
+    // Legacy / simple call path (preserving full compatibility with earlier callers)
+    var selectedSet = null;
+    if (opts && Array.isArray(opts.selectedColumns)) {
+      selectedSet = new Set(opts.selectedColumns.map(function (c) { return String(c).trim(); }).filter(Boolean));
+    } else if (opts && opts.selectedColumns instanceof Set) {
+      selectedSet = new Set(Array.from(opts.selectedColumns, function (c) { return String(c).trim(); }).filter(Boolean));
+    }
+    var activeHeaders = headers.filter(function (h) {
+      return h && (!selectedSet || selectedSet.has(h));
+    });
+    if (selectedSet && activeHeaders.length === 0) {
+      return { ok: false, error: "请至少保留 1 个有效 CSV 列", headers: headers, selectedColumns: [], records: [] };
+    }
     var records = [];
     for (var i = 1; i < rows.length; i++) {
       var row = rows[i];
       var props = Object.create(null);
       for (var c = 0; c < headers.length; c++) {
-        if (headers[c]) props[headers[c]] = row[c] !== undefined ? row[c].trim() : "";
+        var col = headers[c];
+        if (!col) continue;
+        if (selectedSet && !selectedSet.has(col)) continue;
+        props[col] = row[c] !== undefined ? row[c].trim() : "";
       }
       records.push(extractRecordFromProps(props, null, null, "导入地点 #" + i));
     }
-    return { ok: true, format: "csv", headers: headers, records: records };
+    return {
+      ok: true,
+      format: "csv",
+      headers: headers,
+      selectedColumns: activeHeaders,
+      records: records
+    };
   }
 
   /* ========================================================================
-     Exporters: CSV (UTF-8 BOM), RFC-7946 GeoJSON, Portable Workspace JSON
+     Exporters: CSV (UTF-8 BOM) + Loss Analyzer, RFC-7946 GeoJSON,
+     Lossless Portable Workspace Backup (.starmap.json v2)
      ======================================================================== */
   function csvEscape(value) {
     var str = value == null ? "" : (typeof value === "object" ? JSON.stringify(value) : String(value));
@@ -411,10 +1067,148 @@
     return str;
   }
 
-  function exportLayerToCsv(layer, records, formatTag) {
-    var builtin = { f_title: 1, f_material: 1, f_year: 1, f_status: 1, f_note: 1, f_city: 1, f_art_key: 1, f_point: 1 };
+  function formatFieldValueForCsv(field, rawValue) {
+    if (rawValue == null) return "";
+    if ((field.type === "select" || field.type === "single_select") && Array.isArray(field.options)) {
+      var opt = field.options.find(function (o) {
+        var oid = typeof o === "object" && o ? o.id : o;
+        return String(oid) === String(rawValue);
+      });
+      if (opt != null) {
+        if (typeof opt !== "object") return String(opt);
+        if (typeof opt.label === "string") return opt.label;
+        if (opt.label && typeof opt.label === "object") {
+          return opt.label["zh-Hans"] || opt.label.en || Object.values(opt.label)[0] || String(opt.id);
+        }
+        return String(opt.id);
+      }
+    }
+    return rawValue;
+  }
+
+  function inspectCsvExportLimitations(layer, records, mediaInfo) {
+    var list = Array.isArray(records) ? records : [];
+    var fields = layer && Array.isArray(layer.fields) ? layer.fields : [];
+    var relationFields = fields.filter(function (f) {
+      return f && (f.type === "relation" || f.type === "bidirectional_relation");
+    });
+    var attachmentFields = fields.filter(function (f) { return f && f.type === "attachment"; });
+    var relationLinkCount = 0;
+    var attachmentFieldItemCount = 0;
+    var blockCount = 0;
+    var repeatableCount = 0;
+    var preservedRawCount = 0;
+
+    var entryIds = new Set();
+    for (var i = 0; i < list.length; i++) {
+      var rec = list[i];
+      if (!rec) continue;
+      if (rec.entryId) entryIds.add(rec.entryId);
+      var vals = rec.values || {};
+      for (var r = 0; r < relationFields.length; r++) {
+        var rv = vals[relationFields[r].key];
+        if (Array.isArray(rv)) relationLinkCount += rv.filter(Boolean).length;
+        else if (rv != null && rv !== "") relationLinkCount++;
+      }
+      for (var a = 0; a < attachmentFields.length; a++) {
+        var av = vals[attachmentFields[a].key];
+        if (Array.isArray(av)) attachmentFieldItemCount += av.filter(Boolean).length;
+        else if (av != null && av !== "") attachmentFieldItemCount++;
+      }
+      if (Array.isArray(vals._blocks)) blockCount += vals._blocks.length;
+      if (Array.isArray(vals._repeatable)) repeatableCount += vals._repeatable.length;
+      if (vals._preservedRaw && typeof vals._preservedRaw === "object" && Object.keys(vals._preservedRaw).length) {
+        preservedRawCount++;
+      }
+    }
+
+    var photoCount = 0;
+    var originalCount = 0;
+    if (mediaInfo && typeof mediaInfo === "object") {
+      if (Array.isArray(mediaInfo.photos)) {
+        photoCount = mediaInfo.photos.filter(function (p) { return p && (!entryIds.size || entryIds.has(p.entryId)); }).length;
+      } else if (mediaInfo.photosByEntry && typeof mediaInfo.photosByEntry === "object") {
+        entryIds.forEach(function (eid) { if (mediaInfo.photosByEntry[eid]) photoCount++; });
+      } else if (typeof mediaInfo.photoCount === "number") {
+        photoCount = mediaInfo.photoCount;
+      }
+      if (Array.isArray(mediaInfo.originals)) {
+        originalCount = mediaInfo.originals.filter(function (o) { return o && (!entryIds.size || entryIds.has(o.entryId)); }).length;
+      } else if (typeof mediaInfo.originalCount === "number") {
+        originalCount = mediaInfo.originalCount;
+      }
+    }
+
+    var totalAttachments = attachmentFieldItemCount + photoCount + originalCount;
+    var hasReverseLink = Boolean(layer && layer.reverseLink);
+    var limitations = [
+      {
+        code: "relations",
+        label: "关联关系（Relation / 双向关联 / 反向链接）",
+        count: relationLinkCount,
+        affected: relationFields.length > 0 || relationLinkCount > 0 || hasReverseLink,
+        detail: "CSV 为扁平单表格式，无法保留跨层关联引用、目标图层绑定与反向链接（当前涉及 " + relationFields.length + " 个关系字段、" + relationLinkCount + " 条关系引用" + (hasReverseLink ? "及反向链接" : "") + "）。"
+      },
+      {
+        code: "attachments",
+        label: "附件与实拍原件（封面照片 / 原始媒体 / 附件字段）",
+        count: totalAttachments,
+        affected: totalAttachments > 0 || attachmentFields.length > 0,
+        detail: "CSV 无法内嵌二进制图片或附件原件（当前涉及封面 " + photoCount + " 张、原始附件 " + originalCount + " 个、附件字段项 " + attachmentFieldItemCount + " 条）。"
+      },
+      {
+        code: "rich_structures",
+        label: "内容块文档、独立重复记录与保留原文",
+        count: blockCount + repeatableCount + preservedRawCount,
+        affected: blockCount + repeatableCount + preservedRawCount > 0,
+        detail: "CSV 仅导出重复记录计数（当前含内容块 " + blockCount + " 块、重复记录 " + repeatableCount + " 条、保留原文记录 " + preservedRawCount + " 条），不会完整导出块结构与明细。"
+      },
+      {
+        code: "schema_style",
+        label: "图层字段类型定义、搜索开关与地图标注样式",
+        count: fields.length,
+        affected: true,
+        detail: "CSV 不携带字段类型、单选选项 ID、搜索资格开关及地图样式配置。"
+      }
+    ];
+
+    var summaryParts = [
+      "CSV 仅适合表格交换，不能完整表达关联关系（" + relationLinkCount + " 条）、附件与实拍原件（" + totalAttachments + " 项）、内容块（" + blockCount + " 块）与独立重复记录（" + repeatableCount + " 条）及图层结构。"
+    ];
+    var recommendation = "如需无损保存并读回关系与附件，请改用「完整备份 (.starmap.json)」。";
+
+    return {
+      format: "csv",
+      lossy: true,
+      canRepresentRelations: false,
+      canRepresentAttachments: false,
+      canRepresentBlocks: false,
+      canRepresentRepeatable: false,
+      relationFieldCount: relationFields.length,
+      relationLinkCount: relationLinkCount,
+      hasReverseLink: hasReverseLink,
+      attachmentFieldCount: attachmentFields.length,
+      attachmentFieldItemCount: attachmentFieldItemCount,
+      photoCount: photoCount,
+      originalCount: originalCount,
+      attachmentTotalCount: totalAttachments,
+      blockCount: blockCount,
+      repeatableCount: repeatableCount,
+      preservedRawCount: preservedRawCount,
+      limitations: limitations,
+      recommendation: recommendation,
+      summary: summaryParts.join("") + recommendation
+    };
+  }
+
+  function exportLayerToCsv(layer, records, formatTag, opts) {
+    var builtin = { f_title: 1, f_material: 1, f_year: 1, f_status: 1, f_note: 1, f_city: 1, f_art_key: 1, f_point: 1, f_date: 1 };
+    var readableSet = opts && opts.readableFields ? new Set(opts.readableFields) : null;
+    // Note: searchable:false NEVER blocks export of readable fields!
     var customFields = (layer && Array.isArray(layer.fields) ? layer.fields : []).filter(function (f) {
-      return f && f.key && !builtin[f.key];
+      if (!f || !f.key || builtin[f.key] || f.hidden) return false;
+      if (readableSet && !readableSet.has(f.key)) return false;
+      return true;
     });
     var headers = ["title", "status", "lat", "lon", "year", "material", "city", "date", "note", "repeatable_count"].concat(
       customFields.map(function (f) { return f.key; })
@@ -436,17 +1230,30 @@
         repCount
       ];
       customFields.forEach(function (f) {
-        row.push(vals[f.key] != null ? vals[f.key] : "");
+        row.push(formatFieldValueForCsv(f, vals[f.key]));
       });
       lines.push(row.map(csvEscape).join(","));
     });
     return "\uFEFF" + lines.join("\r\n");
   }
 
-  function exportLayerToGeoJson(layer, records) {
+  function exportLayerToGeoJson(layer, records, opts) {
+    var readableSet = opts && opts.readableFields ? new Set(opts.readableFields) : null;
+    var hiddenKeys = new Set(
+      (layer && Array.isArray(layer.fields) ? layer.fields : [])
+        .filter(function (f) { return f && f.hidden; })
+        .map(function (f) { return f.key; })
+    );
     var features = (records || []).map(function (rec) {
       var hasPt = typeof rec.lat === "number" && typeof rec.lon === "number" && !isNaN(rec.lat) && !isNaN(rec.lon);
-      var props = Object.assign({}, rec.values || {}, {
+      var rawVals = rec.values || {};
+      var filteredVals = {};
+      Object.keys(rawVals).forEach(function (k) {
+        if (hiddenKeys.has(k)) return;
+        if (readableSet && !readableSet.has(k)) return;
+        filteredVals[k] = rawVals[k];
+      });
+      var props = Object.assign({}, filteredVals, {
         entryId: rec.entryId,
         layerId: rec.layerId,
         title: rec.title || "",
@@ -471,34 +1278,176 @@
     }, null, 2);
   }
 
-  function exportWorkspaceBackupJson(layers, recordsByLayer) {
-    var allEntries = [];
-    (layers || []).forEach(function (l) {
-      var list = (recordsByLayer && recordsByLayer[l.layerId]) || [];
-      list.forEach(function (rec) {
-        allEntries.push({
-          entryId: rec.entryId,
-          layerId: l.layerId,
-          values: Object.assign({}, rec.values || {}, {
-            f_title: rec.title || "",
-            f_material: rec.material || "",
-            f_year: rec.year ?? null,
-            f_status: rec.status || "visited",
-            f_note: rec.note || "",
-            f_city: rec.city || "",
-            f_point: (typeof rec.lat === "number" && typeof rec.lon === "number")
-              ? { lat: rec.lat, lon: rec.lon, precision: rec.precision || "exact" }
-              : null
-          })
+  function extractBackupRelations(layers, allEntries) {
+    var layerMap = new Map();
+    (layers || []).forEach(function (l) { if (l && l.layerId) layerMap.set(l.layerId, l); });
+    var relations = [];
+    (allEntries || []).forEach(function (e) {
+      var l = layerMap.get(e.layerId);
+      if (!l || !Array.isArray(l.fields)) return;
+      var vals = e.values || {};
+      l.fields.forEach(function (f) {
+        if (!f || (f.type !== "relation" && f.type !== "bidirectional_relation")) return;
+        var raw = vals[f.key];
+        var refs = Array.isArray(raw) ? raw : (raw != null && raw !== "" ? [raw] : []);
+        refs.forEach(function (targetId) {
+          relations.push({
+            sourceLayerId: e.layerId,
+            sourceEntryId: e.entryId,
+            fieldKey: f.key,
+            relationType: f.type,
+            targetLayerId: f.targetLayerId || null,
+            targetEntryId: String(targetId)
+          });
         });
       });
     });
+    return relations;
+  }
+
+  function exportWorkspaceBackupJson(layers, recordsByLayer, mediaBundle) {
+    var cleanLayers = (layers || []).map(function (l) { return JSON.parse(JSON.stringify(l)); });
+    var allEntries = [];
+    var entryIdSet = new Set();
+    cleanLayers.forEach(function (l) {
+      var list = (recordsByLayer && recordsByLayer[l.layerId]) || [];
+      list.forEach(function (rec) {
+        var vals = Object.assign({}, rec.values ? JSON.parse(JSON.stringify(rec.values)) : {}, {
+          f_title: rec.title || "",
+          f_material: rec.material || "",
+          f_year: rec.year ?? null,
+          f_status: rec.status || "visited",
+          f_note: rec.note || "",
+          f_city: rec.city || "",
+          f_point: (typeof rec.lat === "number" && typeof rec.lon === "number")
+            ? { lat: rec.lat, lon: rec.lon, precision: rec.precision || "exact" }
+            : null
+        });
+        // Never retain transient raw import source files in backups
+        delete vals._sourceFile;
+        delete vals._rawCsv;
+        entryIdSet.add(rec.entryId);
+        allEntries.push({
+          entryId: rec.entryId,
+          layerId: l.layerId,
+          entityId: rec.entityId ?? null,
+          revision: rec.revision || 1,
+          values: vals
+        });
+      });
+    });
+    var relations = extractBackupRelations(cleanLayers, allEntries);
+    var mb = mediaBundle && typeof mediaBundle === "object" ? mediaBundle : {};
+    var photos = Array.isArray(mb.photos)
+      ? mb.photos
+          .filter(function (p) { return p && p.entryId && entryIdSet.has(p.entryId) && typeof p.dataUrl === "string" && p.dataUrl; })
+          .map(function (p) { return JSON.parse(JSON.stringify(p)); })
+      : [];
+    var originals = Array.isArray(mb.originals)
+      ? mb.originals
+          .filter(function (o) { return o && o.mediaId && o.entryId && entryIdSet.has(o.entryId) && typeof o.dataBase64 === "string" && o.dataBase64; })
+          .map(function (o) {
+            return {
+              mediaId: String(o.mediaId),
+              entryId: String(o.entryId),
+              name: String(o.name || "attachment.bin"),
+              type: String(o.type || "application/octet-stream"),
+              size: Number(o.size) || 0,
+              sha256: o.sha256 ? String(o.sha256) : "",
+              dataBase64: String(o.dataBase64)
+            };
+          })
+      : [];
+
     return JSON.stringify({
-      format: "starmap-local-backup-v1",
+      format: "starmap-local-backup-v2",
+      schemaVersion: 2,
       exportedAt: new Date().toISOString(),
-      layers: layers || [],
-      entries: allEntries
+      layers: cleanLayers,
+      entries: allEntries,
+      relations: relations,
+      attachments: {
+        photos: photos,
+        originals: originals
+      }
     }, null, 2);
+  }
+
+  function parseWorkspaceBackupJson(text) {
+    var parsed;
+    try {
+      parsed = typeof text === "string" ? JSON.parse(text) : text;
+    } catch (err) {
+      return { ok: false, error: "备份 JSON 解析失败：" + err.message };
+    }
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.layers) || !Array.isArray(parsed.entries)) {
+      return { ok: false, error: "无效的 StarMap 完整备份文件（缺少 layers 或 entries）" };
+    }
+    var fmt = String(parsed.format || "starmap-local-backup-v1");
+    if (fmt !== "starmap-local-backup-v1" && fmt !== "starmap-local-backup-v2" && !parsed.layers.length) {
+      return { ok: false, error: "不支持的备份文件格式：" + fmt };
+    }
+    var layers = parsed.layers
+      .filter(function (l) { return l && typeof l === "object" && typeof l.layerId === "string" && l.layerId.trim(); })
+      .map(function (l) { return JSON.parse(JSON.stringify(l)); });
+    var layerIdSet = new Set(layers.map(function (l) { return l.layerId; }));
+    var entries = parsed.entries
+      .filter(function (e) { return e && typeof e === "object" && typeof e.entryId === "string" && e.entryId.trim() && layerIdSet.has(e.layerId); })
+      .map(function (e) {
+        var vals = e.values && typeof e.values === "object" ? JSON.parse(JSON.stringify(e.values)) : {};
+        return {
+          entryId: e.entryId.trim(),
+          layerId: e.layerId,
+          entityId: e.entityId ?? null,
+          revision: Number(e.revision) || 1,
+          values: vals
+        };
+      });
+    var entryIdSet = new Set(entries.map(function (e) { return e.entryId; }));
+    var computedRelations = extractBackupRelations(layers, entries);
+    var attRaw = parsed.attachments && typeof parsed.attachments === "object" ? parsed.attachments : {};
+    var photos = Array.isArray(attRaw.photos)
+      ? attRaw.photos.filter(function (p) { return p && entryIdSet.has(p.entryId) && typeof p.dataUrl === "string" && /^data:image\/(?:jpeg|png|webp|avif);base64,/i.test(p.dataUrl); })
+      : [];
+    var originals = Array.isArray(attRaw.originals)
+      ? attRaw.originals.filter(function (o) { return o && o.mediaId && entryIdSet.has(o.entryId) && typeof o.dataBase64 === "string" && o.dataBase64.length > 0; })
+      : [];
+
+    var attachmentFieldItemCount = 0;
+    layers.forEach(function (l) {
+      var attFields = (l.fields || []).filter(function (f) { return f && f.type === "attachment"; });
+      if (!attFields.length) return;
+      entries.forEach(function (e) {
+        if (e.layerId !== l.layerId) return;
+        attFields.forEach(function (f) {
+          var v = e.values && e.values[f.key];
+          if (Array.isArray(v)) attachmentFieldItemCount += v.filter(Boolean).length;
+          else if (v != null && v !== "") attachmentFieldItemCount++;
+        });
+      });
+    });
+
+    return {
+      ok: true,
+      format: "starmap_backup",
+      backupFormat: fmt,
+      exportedAt: parsed.exportedAt || null,
+      layers: layers,
+      entries: entries,
+      relations: computedRelations,
+      attachments: {
+        photos: photos,
+        originals: originals
+      },
+      summary: {
+        layerCount: layers.length,
+        entryCount: entries.length,
+        relationCount: computedRelations.length,
+        photoCount: photos.length,
+        originalCount: originals.length,
+        attachmentFieldItemCount: attachmentFieldItemCount
+      }
+    };
   }
 
   /* ========================================================================
@@ -665,7 +1614,13 @@
   root.StarMapLocalIO = {
     parseExifFromJpeg: parseExifFromJpeg,
     parseCsvText: parseCsvText,
+    inspectCsvColumns: inspectCsvColumns,
+    buildDefaultCsvColumnPlan: buildDefaultCsvColumnPlan,
+    validateCsvColumnPlan: validateCsvColumnPlan,
+    describeColumnDisposition: describeColumnDisposition,
     parseGeoJsonText: parseGeoJsonText,
+    parseWorkspaceBackupJson: parseWorkspaceBackupJson,
+    inspectCsvExportLimitations: inspectCsvExportLimitations,
     exportLayerToCsv: exportLayerToCsv,
     exportLayerToGeoJson: exportLayerToGeoJson,
     exportWorkspaceBackupJson: exportWorkspaceBackupJson,

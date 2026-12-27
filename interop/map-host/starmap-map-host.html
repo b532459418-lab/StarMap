@@ -1153,6 +1153,11 @@
         <button class="place-tab-btn" data-imp-tab="backup" type="button" data-i18n="impTabBackup">导出与离线备份</button>
       </div>
 
+      <div id="imp-target-bar" class="imp-target-bar">
+        <label for="imp-target-layer" class="imp-target-lbl" data-i18n="impTargetLayerLbl">目标图层</label>
+        <select id="imp-target-layer" class="field-select imp-target-select" aria-label="导入目标图层"></select>
+      </div>
+
       <!-- Import Tab 1: Local Photo EXIF GPS -->
       <div id="imp-pane-photos" class="place-tab-pane active">
         <div class="import-drop-zone">
@@ -1165,14 +1170,32 @@
           <input id="import-photo-input" type="file" accept="image/jpeg,image/jpg,image/png,image/*" multiple style="display:none;" />
           <input id="import-folder-input" type="file" accept="image/*" webkitdirectory multiple style="display:none;" />
         </div>
+        <div id="imp-photo-status" class="imp-status-banner" hidden></div>
+        <div id="imp-photo-recovery" class="imp-recovery-card" hidden></div>
+        <input id="import-recovery-photo-input" type="file" accept="image/*" multiple style="display:none;" />
         <div id="imp-photo-summary" class="imp-summary-bar" hidden></div>
+        <div id="imp-photo-controls" class="imp-controls-bar" hidden>
+          <div class="imp-sel-actions">
+            <button id="btn-imp-photo-select-all" class="mini-action-btn" type="button" data-i18n="impSelectAll">全选</button>
+            <button id="btn-imp-photo-invert" class="mini-action-btn" type="button" data-i18n="impInvert">反选</button>
+            <button id="btn-imp-photo-select-none" class="mini-action-btn" type="button" data-i18n="impSelectNone">全不选</button>
+          </div>
+          <div class="imp-pager">
+            <button id="btn-imp-photo-prev" class="mini-action-btn" type="button" disabled data-i18n="impPrevPage">上一页</button>
+            <span id="imp-photo-page-info" class="imp-page-info"></span>
+            <button id="btn-imp-photo-next" class="mini-action-btn" type="button" disabled data-i18n="impNextPage">下一页</button>
+          </div>
+        </div>
         <div id="imp-photo-preview" class="imp-preview-list"></div>
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;">
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-secondary);">
             <input id="imp-attach-cover" type="checkbox" checked />
             <span data-i18n="impAttachCover">同时将照片缩略图存为地点封面</span>
           </label>
-          <button id="btn-imp-photos-commit" class="btn-primary" type="button" disabled data-i18n="impCommitBtn">确认导入到当前图层</button>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button id="btn-imp-photos-cancel" class="btn-ghost" type="button" data-i18n="cancel">取消</button>
+            <button id="btn-imp-photos-commit" class="btn-primary" type="button" disabled data-i18n="impCommitBtn">确认导入到当前图层</button>
+          </div>
         </div>
       </div>
 
@@ -1205,10 +1228,25 @@
         <div style="display:flex;justify-content:flex-end;margin-top:6px;">
           <button id="btn-imp-parse-text" class="mini-action-btn" type="button" data-i18n="impParsePreview">解析并预览</button>
         </div>
+        <div id="imp-file-columns" class="imp-columns-bar" hidden></div>
         <div id="imp-pdf-panel" class="imp-pdf-card" hidden></div>
+        <div id="imp-file-status" class="imp-status-banner" hidden></div>
         <div id="imp-file-summary" class="imp-summary-bar" hidden></div>
+        <div id="imp-file-controls" class="imp-controls-bar" hidden>
+          <div class="imp-sel-actions">
+            <button id="btn-imp-file-select-all" class="mini-action-btn" type="button" data-i18n="impSelectAll">全选</button>
+            <button id="btn-imp-file-invert" class="mini-action-btn" type="button" data-i18n="impInvert">反选</button>
+            <button id="btn-imp-file-select-none" class="mini-action-btn" type="button" data-i18n="impSelectNone">全不选</button>
+          </div>
+          <div class="imp-pager">
+            <button id="btn-imp-file-prev" class="mini-action-btn" type="button" disabled data-i18n="impPrevPage">上一页</button>
+            <span id="imp-file-page-info" class="imp-page-info"></span>
+            <button id="btn-imp-file-next" class="mini-action-btn" type="button" disabled data-i18n="impNextPage">下一页</button>
+          </div>
+        </div>
         <div id="imp-file-preview" class="imp-preview-list"></div>
-        <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
+          <button id="btn-imp-file-cancel" class="btn-ghost" type="button" data-i18n="cancel">取消</button>
           <button id="btn-imp-file-commit" class="btn-primary" type="button" disabled data-i18n="impCommitBtn">确认导入到当前图层</button>
         </div>
       </div>
@@ -1218,21 +1256,49 @@
         <div class="backup-grid">
           <div class="settings-panel-box">
             <div class="settings-sec-title">导出当前图层（标准开放格式）</div>
-            <p style="margin:0 0 10px;font-size:12px;color:var(--ink-muted);line-height:1.5;">CSV 可直接用 Excel / Numbers 打开；GeoJSON 兼容 QGIS、Mapbox 与全部开源 GIS 工具。</p>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <p style="margin:0 0 8px;font-size:12px;color:var(--ink-muted);line-height:1.5;">CSV 可直接用 Excel / Numbers 打开；GeoJSON 兼容 QGIS、Mapbox 与全部开源 GIS 工具。</p>
+            <div id="imp-csv-loss-notice" class="imp-loss-notice" role="note"></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
               <button id="btn-bak-csv" class="btn-ghost" type="button">导出 CSV (.csv)</button>
               <button id="btn-bak-geojson" class="btn-ghost" type="button">导出 GeoJSON (.geojson)</button>
             </div>
           </div>
           <div class="settings-panel-box">
             <div class="settings-sec-title">全库离线迁移与恢复 (.starmap.json)</div>
-            <p style="margin:0 0 10px;font-size:12px;color:var(--ink-muted);line-height:1.5;">一键打包所有本地图层、自定义字段、内容块文档与独立重复记录，随时迁移到另一台设备。</p>
+            <p style="margin:0 0 10px;font-size:12px;color:var(--ink-muted);line-height:1.5;">一键打包所有本地图层、自定义字段、关联关系、实拍附件原件、内容块文档与独立重复记录，随时无损恢复到空资料库或另一台设备。</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button id="btn-bak-full-export" class="btn-primary" type="button">导出完整备份</button>
-              <button id="btn-bak-restore" class="btn-ghost" type="button">从备份文件导入</button>
+              <button id="btn-bak-restore" class="btn-ghost" type="button">从备份文件恢复</button>
               <input id="import-backup-file" type="file" accept=".json,.starmap.json,application/json" style="display:none;" />
             </div>
+            <div id="imp-backup-status" class="imp-status-banner" hidden></div>
+            <div id="imp-backup-restore-panel" class="imp-backup-restore-card" hidden>
+              <div id="imp-backup-restore-summary" class="imp-backup-restore-summary"></div>
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+                <button id="btn-bak-restore-cancel" class="btn-ghost" type="button">取消</button>
+                <button id="btn-bak-restore-commit" class="btn-primary" type="button" disabled>确认无损恢复备份</button>
+              </div>
+            </div>
           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: CSV Pre-Export Limitation Explanation -->
+  <div id="modal-csv-export-warn" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-csv-warn-title">
+    <div class="modal-card glass" style="max-width:520px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h2 id="modal-csv-warn-title" class="modal-title">CSV 导出前说明</h2>
+        <button class="icon-circle-btn" data-close-modal="modal-csv-export-warn" type="button">×</button>
+      </div>
+      <div id="csv-warn-summary" class="imp-loss-notice" style="margin-top:8px;"></div>
+      <ul id="csv-warn-list" class="csv-warn-list"></ul>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;">
+        <button id="btn-csv-warn-backup" class="btn-ghost" type="button">改用完整备份 (.starmap.json)</button>
+        <div style="display:flex;gap:8px;">
+          <button id="btn-csv-warn-cancel" class="btn-ghost" type="button">取消</button>
+          <button id="btn-csv-warn-confirm" class="btn-primary" type="button">已知晓，仍导出 CSV</button>
         </div>
       </div>
     </div>

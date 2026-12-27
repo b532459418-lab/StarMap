@@ -15,9 +15,20 @@
   var STORAGE_LOCALE_KEY = "starmap_2026_locale";
   var STORAGE_NOTES_KEY = "starmap_2026_notes_v1";
   var STORAGE_PHOTOS_KEY = "starmap_2026_photos_v1";
-  var STORAGE_FAVS_KEY = "starmap_2026_favs_v1";
+  var STORAGE_FAVS_KEY_BASE = "starmap_2026_favs_v1";
+  var STORAGE_PHOTO_RECOVERY_KEY_BASE = "starmap_2026_photo_recovery_v1";
+  var STORAGE_FAVS_KEY = STORAGE_FAVS_KEY_BASE;
+  var STORAGE_PHOTO_RECOVERY_KEY = STORAGE_PHOTO_RECOVERY_KEY_BASE;
   var STORAGE_BLOCK_TEMPLATES_KEY = "starmap_beta_block_templates_v1";
   var STORAGE_CUSTOM_LAYER_TPLS_KEY = "starmap_custom_layer_templates_v1";
+  var activeProfileScope = (typeof window.StarMapProfile === "function" && window.StarMapProfile()) || "local";
+  var accessState = {
+    authorizedLayerIds: null,
+    revokedLayerIds: new Set(),
+    readableFieldsByLayer: new Map(),
+    epoch: 0
+  };
+  var crossLayerIndexes = new Map();
   var WEBGL_PIN_THRESHOLD = 40;
   var WEBGL_PINS_SOURCE_ID = "starmap-webgl-pins";
   var WEBGL_CLUSTERS_LAYER_ID = "starmap-webgl-clusters";
@@ -308,6 +319,7 @@
     railOpen: !isMobileViewport(),
     mobileMenuOpen: false,
     filter: "all",
+    viewFilterPredicate: null,
     search: "",
     searchScope: "current_layer", /* current_layer | current_view | my_library */
     plazaCategory: "全部精选",
@@ -683,6 +695,7 @@
       impFileDropPrompt: "拖拽或选择空间轨迹、地标表格与 PDF 攻略", impFileDropHint: "离线解析 GPX 轨迹/航点、KML 地标、CSV、GeoJSON 与 PDF 文本层（自动识别扫描件），0 字节上传云端。",
       impPasteHint: "或在下方直接粘贴 GPX / KML / CSV / GeoJSON 文本：", impPastePh: "支持粘贴 GPX (<gpx>...)、KML (<kml>...)、CSV 或 GeoJSON 文本…", impSampleGpx: "GPX 示例", impSampleKml: "KML 示例", impSampleGeoJson: "GeoJSON 示例",
       impCommitBtn: "确认导入到当前图层", impPickFile: "选择 .gpx / .kml / .csv / .geojson / .pdf 文件", impParsePreview: "解析并预览",
+      impTargetLayerLbl: "目标图层", impSelectAll: "全选", impInvert: "反选", impSelectNone: "全不选", impPrevPage: "上一页", impNextPage: "下一页",
       onbC4T: "本地批量导入资料", onbC4D: "本机解析照片 EXIF、GPX / KML / CSV / GeoJSON 与 PDF，0 字节上传",
       navTemplateCenter: "4 级模板中心与新建图层", navCompare: "双层 / 双人空间对比",
       ctxCompare: "双层空间对比", ctxShare: "脱敏分享与精度导出",
@@ -759,6 +772,7 @@
       impFileDropPrompt: "Drop or choose GPX trails, KML pins, CSV, GeoJSON, or PDF guides", impFileDropHint: "Parses GPX waypoints/tracks, KML placemarks, CSV, GeoJSON & PDF text layers (auto-detects scanned PDFs) offline with 0 bytes uploaded.",
       impPasteHint: "Or paste GPX / KML / CSV / GeoJSON text below:", impPastePh: "Paste GPX (<gpx>...), KML (<kml>...), CSV, or GeoJSON text here…", impSampleGpx: "GPX Sample", impSampleKml: "KML Sample", impSampleGeoJson: "GeoJSON Sample",
       impCommitBtn: "Import into Active Layer", impPickFile: "Choose .gpx / .kml / .csv / .geojson / .pdf", impParsePreview: "Parse & Preview",
+      impTargetLayerLbl: "Target Layer", impSelectAll: "Select All", impInvert: "Invert", impSelectNone: "Clear", impPrevPage: "Prev", impNextPage: "Next",
       onbC4T: "Local Batch Import", onbC4D: "Parse EXIF GPS, GPX/KML/CSV/GeoJSON & PDF text layers offline (0 bytes uploaded)",
       navTemplateCenter: "4-Tier Template Center", navCompare: "Dual-Layer Spatial Compare",
       ctxCompare: "Compare With Another Layer", ctxShare: "Privacy-Clamped Share",
@@ -862,7 +876,10 @@
     if (typeof prefill === "string") inp.value = prefill;
     renderCommandPalette(inp.value || "");
     m.classList.add("open");
-    setTimeout(function () { inp.focus(); inp.select(); }, 25);
+    setTimeout(function () {
+      if (typeof inp.focus === "function") inp.focus();
+      if (typeof inp.select === "function") inp.select();
+    }, 25);
   }
 
   function renderCommandPalette(query) {
@@ -921,6 +938,13 @@
     });
   }
 
+  function isShareLandingRoute() {
+    var pathname = (typeof window !== "undefined" && window.location && typeof window.location.pathname === "string")
+      ? window.location.pathname
+      : "";
+    return /^\/s\/[^/?#]+/.test(pathname);
+  }
+
   function syncWorkspaceChrome() {
     var isMap = appState.view === "map";
     var isPlaza = appState.view === "plaza";
@@ -940,7 +964,7 @@
     var activeLayer = getActiveLayer();
     var lbl = document.getElementById("active-layer-label");
     var dot = document.getElementById("active-layer-dot");
-    if (lbl && activeLayer) lbl.textContent = activeLayer.displayName || "我的地图";
+    if (lbl) lbl.textContent = activeLayer && activeLayer.layerId ? (activeLayer.displayName || "我的地图") : "";
     if (dot && activeLayer) {
       var idx = Math.max(0, appState.layers.findIndex(function (l) { return l.layerId === activeLayer.layerId; }));
       dot.style.background = activeLayer.color || LAYER_COLORS[idx % LAYER_COLORS.length];
@@ -949,7 +973,7 @@
     if (onb) {
       var totalEntries = 0;
       appState.layers.forEach(function (l) { totalEntries += recordsFor(l.layerId).length; });
-      onb.classList.toggle("visible", isMap && totalEntries === 0 && !appState.onboardingDismissed);
+      onb.classList.toggle("visible", isMap && totalEntries === 0 && !appState.onboardingDismissed && !isShareLandingRoute());
     }
   }
 
@@ -1006,10 +1030,52 @@
     return Boolean(entryId && localFavs[entryId]);
   }
 
+  function isLayerAccessible(layerId) {
+    if (!layerId) return false;
+    if (accessState.revokedLayerIds.has(layerId)) return false;
+    if (accessState.authorizedLayerIds && !accessState.authorizedLayerIds.has(layerId)) return false;
+    return true;
+  }
+
+  function getReadableFieldsForLayer(layerId) {
+    if (!layerId) return null;
+    return accessState.readableFieldsByLayer.get(layerId) || null;
+  }
+
+  function isFieldVisibleOnLayer(layerDef, field) {
+    if (!field || !field.key) return false;
+    const readable = getReadableFieldsForLayer(layerDef && layerDef.layerId);
+    if (model && typeof model.isFieldVisible === "function") {
+      return model.isFieldVisible(field, readable);
+    }
+    return !field.hidden && (!readable || readable.has(field.key));
+  }
+
+  function isFieldSearchableOnLayer(layerDef, field) {
+    if (!field || !field.key) return false;
+    const readable = getReadableFieldsForLayer(layerDef && layerDef.layerId);
+    if (model && typeof model.isFieldSearchable === "function") {
+      return model.isFieldSearchable(field, readable);
+    }
+    return isFieldVisibleOnLayer(layerDef, field) && field.searchable !== false;
+  }
+
+  function clearAllIndexes() {
+    if (index && typeof index.clear === "function") index.clear();
+    if (preparedIndex && typeof preparedIndex.clear === "function") preparedIndex.clear();
+    index = null;
+    preparedIndex = null;
+    crossLayerIndexes.forEach(function (cached) {
+      if (cached && cached.index && typeof cached.index.clear === "function") cached.index.clear();
+    });
+    crossLayerIndexes.clear();
+  }
+
   // Delay presentation objects for unopened layers. Only this layer pays
   // for display defaults and labels. The durable map stays canonical.
   let unopened = new Map();
   function recordsFor(layerId) {
+    if (!isLayerAccessible(layerId)) return [];
     const raw=unopened.get(layerId);
     if (raw) {
       appState.recordsByLayer[layerId]=raw.map(model.display);
@@ -1020,10 +1086,15 @@
   function getActiveRecords() { return recordsFor(appState.activeLayerId); }
 
   function getActiveLayer() {
-    for (var i = 0; i < appState.layers.length; i++) {
-      if (appState.layers[i].layerId === appState.activeLayerId) return appState.layers[i];
+    if (isLayerAccessible(appState.activeLayerId)) {
+      for (var i = 0; i < appState.layers.length; i++) {
+        if (appState.layers[i].layerId === appState.activeLayerId) return appState.layers[i];
+      }
     }
-    return appState.layers[0] || { layerId: appState.activeLayerId, displayName: "我的星图", color: "#38bdf8" };
+    for (var j = 0; j < appState.layers.length; j++) {
+      if (isLayerAccessible(appState.layers[j].layerId)) return appState.layers[j];
+    }
+    return { layerId: "", displayName: "", color: "#38bdf8", fields: [] };
   }
 
   let index = null, preparedIndex = null;
@@ -1043,25 +1114,98 @@
     }
     return text;
   }
-  function describeRecord(row) {
+  function describeRecord(row, layerDef, readableFields) {
     const status=statusMeta(row);
-    const tag=formatTagLabel(row.material);
-    return {state:status.key, text:row.title+"\n"+row.material+"\n"+tag+"\n"+
-      row.status+"\n"+status.label+"\n"+getRecordCity(row)+"\n"+getRawRecordNote(row)+"\n"+(row.year ?? "")};
+    const l = layerDef || appState.layers.find(x => x.layerId === row.layerId) || getActiveLayer();
+    const readable = readableFields !== undefined ? readableFields : getReadableFieldsForLayer(l && l.layerId);
+    const canSearch = key => model && typeof model.isBuiltinKeySearchable === "function"
+      ? model.isBuiltinKeySearchable(l, key, readable)
+      : true;
+    const parts = [];
+    if (canSearch("f_title")) parts.push(row.title || "");
+    if (canSearch("f_material")) {
+      const tag = formatTagLabel(row.material);
+      if (row.material) parts.push(row.material);
+      if (tag && tag !== row.material) parts.push(tag);
+    }
+    if (canSearch("f_status")) {
+      parts.push(row.status || "", status.label || "");
+    }
+    if (canSearch("f_city")) {
+      const cityText = getRecordCity(row);
+      if (cityText) parts.push(cityText);
+    }
+    if (canSearch("f_note")) {
+      const noteText = getRawRecordNote(row);
+      if (noteText) parts.push(noteText);
+    }
+    if (canSearch("f_year") && row.year != null && row.year !== "") {
+      parts.push(String(row.year));
+    }
+    if (canSearch("f_date") && row.values?.f_date) {
+      parts.push(String(row.values.f_date));
+    }
+    return { state: status.key, text: parts.join("\n") };
   }
 
   function displayedValue(field,value) {
-    if (field.type!=="relation" || !field.targetLayerId || value==null) return model.valueLabel(field,value);
-    const linked=workspace?.rows.entries.get(value);
-    return linked?.layerId===field.targetLayerId ? linked.values.f_title || "未命名物种" : "关联记录不可用";
+    if (value==null) return "";
+    if ((field.type==="relation" || field.type==="bidirectional_relation") && field.targetLayerId) {
+      if (!isLayerAccessible(field.targetLayerId)) return "关联记录不可用";
+      const resolveOne = id => {
+        const linked = workspace?.rows.entries.get(id);
+        return linked?.layerId===field.targetLayerId ? (linked.values.f_title || "未命名记录") : "关联记录不可用";
+      };
+      if (Array.isArray(value)) return value.map(resolveOne).join(", ");
+      return resolveOne(value);
+    }
+    if (Array.isArray(value)) {
+      return value.map(v => model.valueLabel(field, v)).filter(Boolean).join(", ");
+    }
+    return model.valueLabel(field,value);
   }
+
+  function getLayerSearchSignature(layerDef) {
+    const readable = getReadableFieldsForLayer(layerDef && layerDef.layerId);
+    const baseSig = model && typeof model.searchPolicySignature === "function"
+      ? model.searchPolicySignature(layerDef, readable)
+      : String(layerDef?.layerId || "");
+    const hasRelation = (layerDef?.fields || []).some(f => f && (f.type === "relation" || f.type === "bidirectional_relation"));
+    return baseSig + "|ep:" + accessState.epoch + (hasRelation ? ("|v:" + (workspace?.version || 0)) : "");
+  }
+
+  function getIndexForLayer(layerId) {
+    if (!isLayerAccessible(layerId)) return null;
+    const layerDef = appState.layers.find(l => l.layerId === layerId);
+    if (!layerDef) return null;
+    const rows = recordsFor(layerId);
+    const sig = getLayerSearchSignature(layerDef);
+    const cached = crossLayerIndexes.get(layerId);
+    if (cached && cached.rows === rows && cached.sig === sig) {
+      if (layerId === appState.activeLayerId) index = cached.index;
+      return cached.index;
+    }
+    if (cached && cached.index && typeof cached.index.clear === "function") {
+      cached.index.clear();
+    }
+    let nextIdx = null;
+    const readable = getReadableFieldsForLayer(layerId);
+    if (preparedIndex && preparedIndex.rows === rows && preparedIndex.signature === model.searchPolicySignature(layerDef, readable)) {
+      nextIdx = preparedIndex;
+      preparedIndex = null;
+    } else {
+      nextIdx = new model.LayerIndex(layerDef, rows, describeRecord, displayedValue, { readableFields: readable });
+    }
+    crossLayerIndexes.set(layerId, { index: nextIdx, rows: rows, sig: sig });
+    if (layerId === appState.activeLayerId) index = nextIdx;
+    return nextIdx;
+  }
+
   function layerIndex() {
-    const rows = getActiveRecords();
-    if (!index || index.rows !== rows) {
-      if (preparedIndex?.rows===rows) {
-        index=preparedIndex;
-        preparedIndex=null;
-      } else index = new model.LayerIndex(getActiveLayer(),rows,describeRecord,displayedValue);
+    const active = getIndexForLayer(appState.activeLayerId);
+    if (active) return active;
+    if (!index || index.rows.length) {
+      index = new model.LayerIndex({ layerId: "", fields: [] }, [], describeRecord, displayedValue);
     }
     return index;
   }
@@ -1088,7 +1232,15 @@
   }
 
   function getFilteredRecords() {
-    return layerIndex().query(appState.search,appState.filter);
+    if (!isLayerAccessible(appState.activeLayerId)) return [];
+    const hasSearch = Boolean(String(appState.search || "").trim());
+    const useLayerWide = hasSearch && appState.searchScope === "current_layer";
+    const filter = useLayerWide ? "all" : appState.filter;
+    const rows = layerIndex().query(appState.search, filter);
+    if (!useLayerWide && typeof appState.viewFilterPredicate === "function") {
+      return rows.filter(appState.viewFilterPredicate);
+    }
+    return rows;
   }
 
   function getRawRecordNote(record) {
@@ -2345,7 +2497,28 @@
     tools.classList.toggle("shifted", shouldOpen && !isMobileViewport());
     var displayBar = document.getElementById("map-display-bar");
     if (displayBar) displayBar.classList.toggle("shifted", shouldOpen && !isMobileViewport());
-    if (!shouldOpen) return;
+    if (!shouldOpen) {
+      // Purge stale summaries/values from the hidden detail card so revoked or switched-account data never lingers in DOM
+      if (el("detail-cover-art")) el("detail-cover-art").innerHTML = "";
+      if (el("detail-status-pill")) el("detail-status-pill").textContent = "";
+      if (el("detail-title")) el("detail-title").textContent = "";
+      if (el("detail-sub")) el("detail-sub").textContent = "";
+      if (el("detail-tags")) el("detail-tags").innerHTML = "";
+      if (el("detail-story")) el("detail-story").textContent = "";
+      if (el("detail-field-blocks")) el("detail-field-blocks").innerHTML = "";
+      if (el("detail-coord-text")) el("detail-coord-text").textContent = "";
+      if (el("detail-rep-count")) el("detail-rep-count").textContent = "0";
+      var editForm = el("detail-edit-form");
+      if (editForm) {
+        editForm.classList.remove("visible");
+        delete editForm.dataset.entryId;
+      }
+      ["edit-title", "edit-material", "edit-year", "edit-coord", "edit-note"].forEach(function (fid) {
+        if (el(fid)) el(fid).value = "";
+      });
+      if (el("edit-fields")) el("edit-fields").innerHTML = "";
+      return;
+    }
 
     var st = statusMeta(rec);
     var fav = isFavorite(rec.entryId);
@@ -2390,6 +2563,15 @@
     for (const value of extras) {
       const p=document.createElement("div"); p.textContent=value;
       document.getElementById("detail-story").appendChild(p);
+    }
+    if (rec.values && rec.values._preservedRaw && typeof rec.values._preservedRaw === "object" && !Array.isArray(rec.values._preservedRaw)) {
+      var rawEntries = Object.entries(rec.values._preservedRaw).filter(function (kv) { return kv[1] != null && kv[1] !== ""; });
+      if (rawEntries.length) {
+        var rawDiv = document.createElement("div");
+        rawDiv.dataset.preservedRaw = "1";
+        rawDiv.textContent = "保留原文 · " + rawEntries.map(function (kv) { return kv[0] + ": " + kv[1]; }).join(" | ");
+        document.getElementById("detail-story").appendChild(rawDiv);
+      }
     }
     renderDetailFieldBlocks(layer, rec);
     var repCountEl = document.getElementById("detail-rep-count");
@@ -2768,23 +2950,60 @@
     });
   }
 
-  function searchScopedRecords(query, scope) {
-    var term = String(query || "").trim().toLowerCase();
-    var activeScope = scope || appState.searchScope || "current_layer";
-    var layersToScan = activeScope === "my_library"
-      ? appState.layers
-      : appState.layers.filter(function (l) { return l.layerId === appState.activeLayerId; });
+  function searchScopedRecords(query, scope, opts) {
+    var options = opts && typeof opts === "object" ? opts : {};
+    var rawScope = scope || appState.searchScope || "current_layer";
+    var activeScope = rawScope === "current" ? "current_layer" : rawScope;
+    var q = String(query || "");
     var hits = [];
+
+    if (activeScope === "current_view") {
+      var activeLayer = getActiveLayer();
+      if (!activeLayer || !activeLayer.layerId || !isLayerAccessible(activeLayer.layerId)) {
+        return { scope: activeScope, viewportClipped: false, hits: hits };
+      }
+      var viewIdx = getIndexForLayer(activeLayer.layerId);
+      if (!viewIdx) return { scope: activeScope, viewportClipped: false, hits: hits };
+      var viewFilter = options.filter !== undefined ? options.filter : appState.filter;
+      var matched = viewIdx.query(q, viewFilter);
+      var pred = typeof options.viewPredicate === "function" ? options.viewPredicate : appState.viewFilterPredicate;
+      var readableView = getReadableFieldsForLayer(activeLayer.layerId);
+      var titleVisible = model.isBuiltinKeySearchable(activeLayer, "f_title", readableView) ||
+        !(activeLayer.fields || []).some(function (f) { return f && f.key === "f_title" && f.hidden === true; });
+      if (readableView && !readableView.has("f_title")) titleVisible = false;
+      for (var i = 0; i < matched.length; i++) {
+        var r = matched[i];
+        if (typeof pred === "function" && !pred(r)) continue;
+        hits.push({
+          layerId: activeLayer.layerId,
+          layerName: activeLayer.displayName,
+          entryId: r.entryId,
+          title: titleVisible ? (r.title || "") : ""
+        });
+      }
+      return { scope: activeScope, viewportClipped: false, hits: hits };
+    }
+
+    var layersToScan = activeScope === "my_library"
+      ? appState.layers.filter(function (l) { return isLayerAccessible(l.layerId); })
+      : appState.layers.filter(function (l) { return l.layerId === appState.activeLayerId && isLayerAccessible(l.layerId); });
+
     layersToScan.forEach(function (layer) {
-      var recs = activeScope === "current_view" && layer.layerId === appState.activeLayerId
-        ? getFilteredRecords()
-        : recordsFor(layer.layerId);
-      recs.forEach(function (rec) {
-        var hay = [rec.title, rec.material, formatTagLabel(rec.material), getRecordCity(rec), layer.displayName, rec.status, getRecordNote(rec), JSON.stringify(rec.values || {})].join("\n").toLowerCase();
-        if (!term || hay.includes(term)) {
-          hits.push({ layerId: layer.layerId, layerName: layer.displayName, entryId: rec.entryId, title: rec.title });
-        }
-      });
+      var idx = getIndexForLayer(layer.layerId);
+      if (!idx) return;
+      var readable = getReadableFieldsForLayer(layer.layerId);
+      var titleField = (layer.fields || []).find(function (f) { return f && f.key === "f_title"; });
+      var titleVisible = (!titleField || titleField.hidden !== true) && (!readable || readable.has("f_title"));
+      var matchedRows = idx.query(q, "all");
+      for (var j = 0; j < matchedRows.length; j++) {
+        var rec = matchedRows[j];
+        hits.push({
+          layerId: layer.layerId,
+          layerName: layer.displayName,
+          entryId: rec.entryId,
+          title: titleVisible ? (rec.title || "") : ""
+        });
+      }
     });
     return { scope: activeScope, viewportClipped: false, hits: hits };
   }
@@ -3747,13 +3966,15 @@
   }
 
   function selectLayer(layerId) {
-    if (!layerId || layerId === appState.activeLayerId) return;
+    if (!layerId || layerId === appState.activeLayerId || !isLayerAccessible(layerId)) return;
+    if (!appState.layers.some(function (l) { return l.layerId === layerId; })) return;
     appState.activeLayerId = layerId;
     resetScope(true);
     appState.selectedEntryId = null;
     appState.detailOpen = false;
     appState.editDrawerOpen = false;
     appState.hasAutoFitted=false;
+    if (typeof onImportTargetLayerChanged === "function") onImportTargetLayerChanged("layer_changed");
     renderAll();
     // A table/gallery switch can happen in this same turn. Never scan or
     // sort a large layer to move an invisible camera.
@@ -4300,6 +4521,8 @@
     appState.runtimeLabel = "未保存";
     appState.runtimeTooltip = String(err.message);
     document.querySelectorAll("form input, form button, form select, form textarea").forEach(el=>el.disabled=true);
+    if (el("btn-imp-file-commit")) el("btn-imp-file-commit").disabled = true;
+    if (el("btn-imp-photos-commit")) el("btn-imp-photos-commit").disabled = true;
     if (appState.view==="map") renderRailStatsAndLayers();
     if (appState.view==="table" && el("select-results")) updateSelection();
     showToast("未保存 · "+err.message);
@@ -4316,31 +4539,163 @@
     }
   }
 
+  function clearAllStaleDomSurfaces(opts) {
+    var options = opts && typeof opts === "object" ? opts : {};
+    var fullReset = Boolean(options.fullAccountReset);
+    if (el("place-list")) el("place-list").innerHTML = "";
+    if (el("pro-table-body")) el("pro-table-body").innerHTML = "";
+    if (el("table-sub")) el("table-sub").textContent = "共 0 条记录";
+    if (el("gallery-grid")) el("gallery-grid").innerHTML = "";
+    if (el("gallery-sub")) el("gallery-sub").textContent = "";
+    if (el("timeline-list")) el("timeline-list").innerHTML = "";
+    if (el("timeline-sub")) el("timeline-sub").textContent = "";
+    if (el("kanban-board")) el("kanban-board").innerHTML = "";
+    if (el("kanban-sub")) el("kanban-sub").textContent = "";
+    if (el("calendar-grid")) el("calendar-grid").innerHTML = "";
+    if (el("calendar-sub")) el("calendar-sub").textContent = "";
+    if (el("active-layer-popover")) {
+      el("active-layer-popover").classList.remove("open");
+      el("active-layer-popover").innerHTML = "";
+    }
+    if (el("modal-layer-settings")) el("modal-layer-settings").classList.remove("open");
+    if (el("ls-name-input")) el("ls-name-input").value = "";
+    if (el("ls-fields-list")) el("ls-fields-list").innerHTML = "";
+    if (el("ls-summary-field")) el("ls-summary-field").innerHTML = "";
+    if (el("modal-compare")) el("modal-compare").classList.remove("open");
+    if (el("cmp-stats-bar")) el("cmp-stats-bar").innerHTML = "";
+    if (el("cmp-columns")) el("cmp-columns").innerHTML = "";
+    if (el("modal-share-local")) el("modal-share-local").classList.remove("open");
+    if (el("share-preview-box")) el("share-preview-box").innerHTML = "";
+    if (el("share-layer-sub")) el("share-layer-sub").textContent = "";
+    if (el("modal-csv-export-warn")) el("modal-csv-export-warn").classList.remove("open");
+    if (el("csv-warn-summary")) el("csv-warn-summary").textContent = "";
+    if (el("csv-warn-list")) el("csv-warn-list").innerHTML = "";
+    if (el("toast")) {
+      el("toast").classList.remove("visible");
+      el("toast").textContent = "";
+    }
+    if (el("map-readout")) el("map-readout").textContent = "";
+    if (fullReset) {
+      if (el("search-input")) el("search-input").value = "";
+      if (el("cmd-input")) el("cmd-input").value = "";
+      if (el("rep-search-input")) el("rep-search-input").value = "";
+      if (el("modal-cmd")) el("modal-cmd").classList.remove("open");
+      if (el("cmd-results")) el("cmd-results").innerHTML = "";
+    } else {
+      var cmdModal = el("modal-cmd");
+      if (cmdModal && cmdModal.classList.contains("open")) {
+        renderCommandPalette((el("cmd-input") && el("cmd-input").value) || "");
+      } else if (el("cmd-results")) {
+        el("cmd-results").innerHTML = "";
+      }
+    }
+    if (!appState.placeFullEntryId || !getRecordById(appState.placeFullEntryId)) {
+      clearPlaceFullPageDom();
+    }
+  }
+
+  function clearPlaceFullPageDom() {
+    if (el("place-full-layer-pill")) el("place-full-layer-pill").textContent = "";
+    if (el("place-full-cover-media")) el("place-full-cover-media").innerHTML = "";
+    if (el("place-full-title-input")) el("place-full-title-input").value = "";
+    if (el("place-full-coord-pill")) el("place-full-coord-pill").textContent = "";
+    if (el("own-public-val")) el("own-public-val").textContent = "";
+    if (el("own-layer-val")) el("own-layer-val").textContent = "";
+    if (el("own-mine-val")) el("own-mine-val").textContent = "";
+    if (el("pf-blocks-badge")) el("pf-blocks-badge").textContent = "0";
+    if (el("pf-rep-badge")) el("pf-rep-badge").textContent = "0";
+    ["pf-material", "pf-year", "pf-city", "pf-date", "pf-coord", "pf-note"].forEach(function (fid) {
+      if (el(fid)) el(fid).value = "";
+    });
+    if (el("pf-custom-fields-list")) el("pf-custom-fields-list").innerHTML = "";
+    if (el("place-blocks-list")) el("place-blocks-list").innerHTML = "";
+    if (el("rep-records-list")) el("rep-records-list").innerHTML = "";
+    if (el("rep-count-badge")) el("rep-count-badge").textContent = "0";
+    if (el("pf-media-preview")) el("pf-media-preview").innerHTML = "";
+  }
+
+  function purgeInaccessibleEntriesFromMemory() {
+    var visibleEntryIds = new Set();
+    appState.layers = appState.layers.filter(function (l) { return l && isLayerAccessible(l.layerId); });
+    var allowedLayerSet = new Set(appState.layers.map(function (l) { return l.layerId; }));
+    Object.keys(appState.recordsByLayer).forEach(function (lid) {
+      if (!allowedLayerSet.has(lid)) {
+        delete appState.recordsByLayer[lid];
+      } else {
+        (appState.recordsByLayer[lid] || []).forEach(function (r) {
+          if (r && r.entryId) visibleEntryIds.add(r.entryId);
+        });
+      }
+    });
+    for (const lid of Array.from(unopened.keys())) {
+      if (!allowedLayerSet.has(lid)) {
+        unopened.delete(lid);
+      } else {
+        (unopened.get(lid) || []).forEach(function (r) {
+          if (r && r.entryId) visibleEntryIds.add(r.entryId);
+        });
+      }
+    }
+    Object.keys(localPhotos).forEach(function (eid) {
+      if (!visibleEntryIds.has(eid)) delete localPhotos[eid];
+    });
+    appState.undoStack = appState.undoStack.filter(function (step) {
+      return step && allowedLayerSet.has(step.layerId);
+    });
+    photoMediaRecoveryItems = photoMediaRecoveryItems.filter(function (it) {
+      return it && allowedLayerSet.has(it.layerId) && visibleEntryIds.has(it.entryId);
+    });
+    for (const eid of Array.from(activeSessionPhotoFiles.keys())) {
+      if (!visibleEntryIds.has(eid)) activeSessionPhotoFiles.delete(eid);
+    }
+  }
+
   function applyWorkspace(prepared) {
     firstScreenRows.clear();
+    coordinates.clear();
     clearSelection();
     pinData=null;
-    index=null;
-    appState.layers=Array.from(workspace.rows.layers.values(),cloneDeep);
+    clearAllIndexes();
+    appState.layers=Array.from(workspace.rows.layers.values())
+      .filter(l => isLayerAccessible(l.layerId))
+      .map(cloneDeep);
+    var accessibleLayerSet = new Set(appState.layers.map(l => l.layerId));
     appState.recordsByLayer = Object.create(null);
     for (const layer of appState.layers) appState.recordsByLayer[layer.layerId]=[];
-    unopened=prepared?.buckets || new Map();
-    if (!prepared?.buckets) groupEntries(unopened,workspace.rows.entries.values());
-    preparedIndex=prepared?.index || null;
+    unopened = new Map();
+    if (prepared?.buckets) {
+      for (const [lid, list] of prepared.buckets.entries()) {
+        if (accessibleLayerSet.has(lid)) unopened.set(lid, list);
+      }
+    } else {
+      const accessibleEntries = [];
+      for (const entry of workspace.rows.entries.values()) {
+        if (accessibleLayerSet.has(entry.layerId)) accessibleEntries.push(entry);
+      }
+      groupEntries(unopened, accessibleEntries);
+    }
+    preparedIndex = (prepared?.index && accessibleLayerSet.has(prepared.layerId)) ? prepared.index : null;
     if (preparedIndex) {
       appState.recordsByLayer[prepared.layerId]=preparedIndex.rows;
       unopened.delete(prepared.layerId);
     }
-    if (!appState.recordsByLayer[appState.activeLayerId]) {
+    if (!accessibleLayerSet.has(appState.activeLayerId)) {
       appState.activeLayerId=appState.layers[0]?.layerId || "";
       resetScope(true);
     }
+    purgeInaccessibleEntriesFromMemory();
     if (!getRecordById(appState.selectedEntryId)) {
       appState.selectedEntryId = null;
       appState.detailOpen = false;
       appState.editDrawerOpen = false;
     }
+    if (!getRecordById(appState.placeFullEntryId)) {
+      appState.placeFullEntryId = null;
+      if (appState.view === "place_full") appState.view = "map";
+    }
     appState.undoStack = [];
+    if (typeof onWorkspaceAppliedForImport === "function") onWorkspaceAppliedForImport();
+    clearAllStaleDomSurfaces();
     renderAll();
   }
   // A committed cover can be displayed without scanning every other photo.
@@ -4348,7 +4703,8 @@
     if (source !== workspace || !workspace) return;
     var changed = false;
     for (const row of rows) {
-      if (!workspace.rows.entries.has(row.entryId) || !/^data:image\/(?:jpeg|png|webp|avif);base64,/i.test(row.dataUrl)) continue;
+      const entry = workspace.rows.entries.get(row.entryId);
+      if (!entry || !isLayerAccessible(entry.layerId) || !/^data:image\/(?:jpeg|png|webp|avif);base64,/i.test(row.dataUrl)) continue;
       if ((localPhotos[row.entryId] || null) !== row.previous) continue;
       localPhotos[row.entryId] = row.dataUrl;
       changed = true;
@@ -4358,14 +4714,19 @@
   async function loadPhotos(redraw=true) {
     const rows = await workspace.photos();
     localPhotos = Object.create(null);
-    for (const row of rows) localPhotos[row.entryId] = row.dataUrl;
+    for (const row of rows) {
+      const entry = workspace.rows.entries.get(row.entryId);
+      if (entry && isLayerAccessible(entry.layerId)) localPhotos[row.entryId] = row.dataUrl;
+    }
     if (redraw) renderAll();
   }
-  async function openWorkspace() {
-    const scope = window.StarMapProfile?.() || "local";
+  async function openWorkspace(scopeOverride) {
+    const scope = scopeOverride || (typeof window.StarMapProfile === "function" && window.StarMapProfile()) || "local";
+    activeProfileScope = scope;
     workspace = new model.Workspace(scope, isNativeHost ? nativeStorage : null);
     const local = scope === "local";
-    STORAGE_FAVS_KEY += local ? "" : ":" + scope;
+    STORAGE_FAVS_KEY = local ? STORAGE_FAVS_KEY_BASE : (STORAGE_FAVS_KEY_BASE + ":" + scope);
+    STORAGE_PHOTO_RECOVERY_KEY = local ? STORAGE_PHOTO_RECOVERY_KEY_BASE : (STORAGE_PHOTO_RECOVERY_KEY_BASE + ":" + scope);
     localFavs = loadJsonStorage(STORAGE_FAVS_KEY, {});
     performance.mark("workspace-open");
     let prepared, lastUpdate=performance.now();
@@ -4416,6 +4777,9 @@
     }
     // Only one initial photo scan and paint when there is no legacy media.
     await loadPhotos(false);
+    if (typeof reconcilePhotoRecoveryOnBoot === "function") {
+      await reconcilePhotoRecoveryOnBoot();
+    }
     await engineReady;
     // Avoid GPU/worker startup competing with SQLite and index construction
     // on Android. Initialize before publishing the workspace to the user.
@@ -4434,16 +4798,138 @@
     performance.mark("workspace-ready");
     return workspace;
   }
+
+  async function switchAccount(nextScope) {
+    const targetScope = String(nextScope || "local").trim() || "local";
+    accessState.epoch++;
+    accessState.authorizedLayerIds = null;
+    accessState.revokedLayerIds.clear();
+    accessState.readableFieldsByLayer.clear();
+    clearAllIndexes();
+    firstScreenRows.clear();
+    coordinates.clear();
+    clearSelection();
+    pinData = null;
+    clearMarkers();
+    localPhotos = Object.create(null);
+    localFavs = {};
+    photoMediaRecoveryItems = [];
+    activeSessionPhotoFiles.clear();
+    lastPhotoImportReport = null;
+    draftNewRecordPhoto = null;
+    pendingPhotoTarget = null;
+    lastCsvExportNotice = null;
+    pendingCsvExportLayerId = null;
+    appState.layers = [];
+    appState.activeLayerId = "";
+    appState.recordsByLayer = Object.create(null);
+    unopened = new Map();
+    appState.selectedEntryId = null;
+    appState.detailOpen = false;
+    appState.editDrawerOpen = false;
+    appState.placeFullEntryId = null;
+    appState.search = "";
+    appState.filter = "all";
+    appState.viewFilterPredicate = null;
+    appState.repSearch = "";
+    appState.undoStack = [];
+    appState.view = "map";
+    if (typeof closeImportModal === "function") closeImportModal("account_switched");
+    clearAllStaleDomSurfaces({ fullAccountReset: true });
+    ready = openWorkspace(targetScope);
+    await ready;
+    window.dispatchEvent(new CustomEvent("starmap:account-switched", { detail: { scope: targetScope } }));
+    return workspace;
+  }
+
+  function applyAccessChangeAndPurge() {
+    accessState.epoch++;
+    clearAllIndexes();
+    firstScreenRows.clear();
+    coordinates.clear();
+    clearSelection();
+    pinData = null;
+    clearMarkers();
+    lastCsvExportNotice = null;
+    pendingCsvExportLayerId = null;
+    if (workspace) {
+      applyWorkspace();
+    } else {
+      purgeInaccessibleEntriesFromMemory();
+      clearAllStaleDomSurfaces();
+      renderAll();
+    }
+    if (typeof onImportTargetLayerChanged === "function") onImportTargetLayerChanged("layer_changed");
+  }
+
+  function revokeLayerAccess(layerIdOrIds) {
+    var ids = Array.isArray(layerIdOrIds) ? layerIdOrIds : [layerIdOrIds];
+    ids.forEach(function (lid) {
+      if (lid) {
+        accessState.revokedLayerIds.add(String(lid));
+        if (accessState.authorizedLayerIds) accessState.authorizedLayerIds.delete(String(lid));
+      }
+    });
+    applyAccessChangeAndPurge();
+    return appState.layers.map(function (l) { return l.layerId; });
+  }
+
+  function setAuthorizedLayers(layerIds) {
+    if (layerIds == null) {
+      accessState.authorizedLayerIds = null;
+      accessState.revokedLayerIds.clear();
+    } else {
+      accessState.authorizedLayerIds = new Set(Array.from(layerIds, String));
+      accessState.revokedLayerIds.clear();
+    }
+    applyAccessChangeAndPurge();
+    return appState.layers.map(function (l) { return l.layerId; });
+  }
+
+  function setReadableFields(layerId, fieldKeys) {
+    if (!layerId) return;
+    if (fieldKeys == null) accessState.readableFieldsByLayer.delete(layerId);
+    else accessState.readableFieldsByLayer.set(layerId, new Set(Array.from(fieldKeys, String)));
+    accessState.epoch++;
+    clearAllIndexes();
+    firstScreenRows.clear();
+    clearAllStaleDomSurfaces();
+    renderAll();
+  }
+
+  async function setFieldSearchable(layerId, fieldKey, searchable) {
+    var targetId = layerId || appState.activeLayerId;
+    var l = appState.layers.find(function (x) { return x.layerId === targetId; });
+    if (!l) return false;
+    var def = model.layer(l);
+    var field = def.fields.find(function (f) { return f.key === fieldKey; });
+    if (!field) return false;
+    field.searchable = Boolean(searchable);
+    def.definitionRevision = (def.definitionRevision || 1) + 1;
+    Object.assign(l, def);
+    clearAllIndexes();
+    await persist([l], [], searchable ? "字段已开启搜索" : "字段已关闭搜索");
+    renderAll();
+    return true;
+  }
+
   function persist(layers,entries,message) {
     clearSelection();
     pinData=null;
     if (layers.length) {
-      index=null;
+      clearAllIndexes();
       firstScreenRows.clear();
-    } else for (const row of entries) firstScreenRows.delete(row);
+    } else {
+      for (const row of entries) firstScreenRows.delete(row);
+    }
     if (preparedIndex && (layers.length || entries.some(r=>r.layerId===preparedIndex.rows[0]?.layerId))) preparedIndex=null;
-    if (index && index.rows===getActiveRecords()) {
-      for (const row of entries) if (row.layerId===appState.activeLayerId) index.update(row,row.deleted);
+    if (!layers.length) {
+      for (const row of entries) {
+        const cached = crossLayerIndexes.get(row.layerId);
+        if (cached && cached.index && cached.rows === recordsFor(row.layerId)) {
+          cached.index.update(row, row.deleted);
+        }
+      }
     }
     // Compare later edits against what this save sends, not the original
     // display defaults. A status reset before reopening must be explicit.
@@ -4472,7 +4958,10 @@
     return data;
   }
 
-  const custom = () => model.fields(getActiveLayer());
+  const custom = () => {
+    const l = getActiveLayer();
+    return model.fields(l).filter(f => isFieldVisibleOnLayer(l, f));
+  };
   const fieldLabel = f => model.name(f.label) || f.key;
   function configureFields(prefix) {
     for (const suffix of ["title","material","year"]) {
@@ -5066,7 +5555,10 @@
 
   function renderPlaceFullPage() {
     var rec = getRecordById(appState.placeFullEntryId || appState.selectedEntryId);
-    if (!rec) return;
+    if (!rec) {
+      clearPlaceFullPageDom();
+      return;
+    }
     var layer = getActiveLayer();
     var isEn = appState.locale === "en";
     var blocks = ensureEntryBlocks(rec);
@@ -5159,6 +5651,23 @@
           wrap.appendChild(inp);
           cfHost.appendChild(wrap);
         });
+      }
+      if (rec.values && rec.values._preservedRaw && typeof rec.values._preservedRaw === "object" && !Array.isArray(rec.values._preservedRaw)) {
+        var pfRawPairs = Object.entries(rec.values._preservedRaw).filter(function (kv) { return kv[1] != null && kv[1] !== ""; });
+        if (pfRawPairs.length) {
+          var rawRow = document.createElement("div");
+          rawRow.className = "notion-prop-row";
+          rawRow.dataset.preservedRaw = "1";
+          var rawLbl = document.createElement("label");
+          rawLbl.className = "notion-prop-lbl";
+          rawLbl.textContent = isEn ? "Preserved Raw" : "保留原文";
+          var rawVal = document.createElement("div");
+          rawVal.className = "notion-prop-input";
+          rawVal.textContent = pfRawPairs.map(function (kv) { return kv[0] + ": " + kv[1]; }).join(" | ");
+          rawRow.appendChild(rawLbl);
+          rawRow.appendChild(rawVal);
+          cfHost.appendChild(rawRow);
+        }
       }
     }
 
@@ -5531,9 +6040,485 @@
      ======================================================================== */
   var localIO = window.StarMapLocalIO || null;
   var docParsers = window.StarMapLocalDocParsers || null;
+  var IMPORT_PREVIEW_PAGE_SIZE = 20;
+  var PHOTO_MEDIA_BATCH_SIZE = 8;
   var pendingPhotoImport = [];
   var pendingFileImport = [];
   var pendingPdfInspection = null;
+  var photoMediaRecoveryItems = [];
+  var activeSessionPhotoFiles = new Map(); // entryId -> File (held ONLY while incomplete in current session)
+  var lastPhotoImportReport = null;
+  var photoRecoveryBusy = false;
+
+  var importSessionId = 0;
+  var importCommitInFlight = false;
+  var suppressImportInvalidationOnApply = false;
+  var fileReadSeq = 0;
+  var fileInputVersion = 0;
+  var photoReadSeq = 0;
+  var photoInputVersion = 0;
+  var fileColumnDraft = null; // { headers: string[], targetLayerId: string, selectedColumns: string[], plan: ColumnPlanItem[] }
+  var backupRestoreDraft = null; // { status, sessionId, readSeq, parsed, rawDigest, workspaceRef }
+  var backupReadSeq = 0;
+  var lastCsvExportNotice = null;
+  var pendingCsvExportLayerId = null;
+  var committedImportBatchKeys = new Set();
+
+  function createEmptyImportBatch(kind) {
+    return {
+      kind: kind,
+      status: "empty", // "empty" | "ready" | "invalidated" | "committing" | "receipt_unknown" | "failed" | "committed"
+      valid: false,
+      batchId: null,
+      commitKey: null,
+      sessionId: importSessionId,
+      readSeq: 0,
+      inputVersion: 0,
+      selectionVersion: 0,
+      sourceKind: null,
+      sourceKey: "",
+      format: "",
+      rawText: null,
+      rawDigest: "",
+      targetLayerId: "",
+      headers: [],
+      selectedColumns: null,
+      columnPlan: null,
+      newFieldsToCreate: [],
+      columnSignature: "",
+      items: [],
+      page: 0,
+      pageSize: IMPORT_PREVIEW_PAGE_SIZE,
+      summaryOverride: "",
+      invalidReason: "",
+      preparedLayers: null,
+      preparedRecords: null,
+      workspaceRef: null
+    };
+  }
+
+  var importState = {
+    file: createEmptyImportBatch("file"),
+    photos: createEmptyImportBatch("photos")
+  };
+
+  function hashStringPair(str) {
+    var s = String(str || "");
+    var h1 = 2166136261 >>> 0;
+    var h2 = 5381 >>> 0;
+    for (var i = 0; i < s.length; i++) {
+      var code = s.charCodeAt(i);
+      h1 ^= code;
+      h1 = Math.imul(h1, 16777619) >>> 0;
+      h2 = (((h2 << 5) + h2) ^ code) >>> 0;
+    }
+    return s.length + ":" + h1.toString(16) + ":" + h2.toString(16);
+  }
+
+  function describeFileKey(file) {
+    if (!file) return "";
+    return [
+      String(file.name || ""),
+      String(file.size != null ? file.size : ""),
+      String(file.lastModified != null ? file.lastModified : ""),
+      String(file.type || "")
+    ].join("|");
+  }
+
+  function getImportTargetLayerId() {
+    var sel = el("imp-target-layer");
+    if (sel && sel.value && appState.layers.some(function (l) { return l.layerId === sel.value; })) {
+      return sel.value;
+    }
+    return appState.activeLayerId || "";
+  }
+
+  function getImportTargetLayer(layerId) {
+    var tid = layerId || getImportTargetLayerId();
+    return appState.layers.find(function (l) { return l.layerId === tid; }) || getActiveLayer();
+  }
+
+  function syncImportTargetLayerSelect() {
+    var sel = el("imp-target-layer");
+    if (!sel) return;
+    var prev = sel.value;
+    sel.innerHTML = appState.layers.map(function (l) {
+      return '<option value="' + escapeHtml(l.layerId) + '">' + escapeHtml(l.displayName || l.layerId) + '</option>';
+    }).join("");
+    var desired = appState.activeLayerId || prev || (appState.layers[0] && appState.layers[0].layerId) || "";
+    if (desired) sel.value = desired;
+  }
+
+  function getColumnSignature(headers, selectedColumns, columnPlan) {
+    if (Array.isArray(columnPlan) && columnPlan.length) {
+      return columnPlan.map(function (p) {
+        return [
+          p.column || "",
+          p.mode || "unassigned",
+          p.targetFieldKey || "",
+          p.newFieldKey || "",
+          p.newFieldLabel || "",
+          p.newFieldType || ""
+        ].join("\u001e");
+      }).join("\u001f");
+    }
+    if (!Array.isArray(headers) || !headers.length) return "";
+    var active = Array.isArray(selectedColumns) ? selectedColumns.slice() : headers.slice();
+    return headers.join("\u001f") + "=>" + active.join("\u001f");
+  }
+
+  function getLiveFileColumnSignature(batch) {
+    if (fileColumnDraft && Array.isArray(fileColumnDraft.plan) && fileColumnDraft.plan.length) {
+      return getColumnSignature(fileColumnDraft.headers, fileColumnDraft.selectedColumns, fileColumnDraft.plan);
+    }
+    if (fileColumnDraft && Array.isArray(fileColumnDraft.headers) && fileColumnDraft.headers.length) {
+      return getColumnSignature(fileColumnDraft.headers, fileColumnDraft.selectedColumns);
+    }
+    if (batch && Array.isArray(batch.columnPlan) && batch.columnPlan.length) {
+      return getColumnSignature(batch.headers, batch.selectedColumns, batch.columnPlan);
+    }
+    if (batch && batch.headers && batch.headers.length) {
+      return getColumnSignature(batch.headers, batch.selectedColumns);
+    }
+    return "";
+  }
+
+  function setImportStatusBanner(kind, message, level) {
+    var node = el(kind === "photos" ? "imp-photo-status" : "imp-file-status");
+    if (!node) return;
+    if (!message) {
+      node.hidden = true;
+      node.textContent = "";
+      node.classList.remove("error");
+      return;
+    }
+    node.hidden = false;
+    node.textContent = message;
+    node.classList.toggle("error", level === "error");
+  }
+
+  function clearImportFileColumnsUi() {
+    var box = el("imp-file-columns");
+    if (box) {
+      box.hidden = true;
+      box.innerHTML = "";
+    }
+  }
+
+  function getImportColumnPlan() {
+    if (fileColumnDraft && Array.isArray(fileColumnDraft.plan)) {
+      return cloneDeep(fileColumnDraft.plan);
+    }
+    if (importState.file && Array.isArray(importState.file.columnPlan)) {
+      return cloneDeep(importState.file.columnPlan);
+    }
+    return [];
+  }
+
+  function updateColumnDraftAndInvalidate(columnName, mutator) {
+    if (!fileColumnDraft || !Array.isArray(fileColumnDraft.plan)) return false;
+    var item = fileColumnDraft.plan.find(function (p) { return p.column === columnName; });
+    if (!item) return false;
+    mutator(item);
+    var targetsByKey = new Map();
+    (item.compatibleTargets || []).forEach(function (t) { targetsByKey.set(t.key, t); });
+    if (item.mode !== "unassigned") item.error = "";
+    if (localIO && typeof localIO.describeColumnDisposition === "function") {
+      item.explanation = localIO.describeColumnDisposition(item, targetsByKey);
+    }
+    fileColumnDraft.selectedColumns = fileColumnDraft.plan
+      .filter(function (p) { return p.mode !== "ignore"; })
+      .map(function (p) { return p.column; });
+    fileReadSeq++;
+    renderImportFileColumns(fileColumnDraft.headers, fileColumnDraft.selectedColumns, fileColumnDraft.plan);
+    invalidateImportBatch("file", "columns_changed", { keepColumnsUi: true, keepColumnDraft: true });
+    return true;
+  }
+
+  function setImportColumnDisposition(columnName, patch) {
+    if (!patch || typeof patch !== "object") return false;
+    return updateColumnDraftAndInvalidate(columnName, function (item) {
+      if (typeof patch.mode === "string") {
+        if (item.mode !== "ignore" && patch.mode === "ignore") item._prevMode = item.mode;
+        item.mode = patch.mode;
+      }
+      if (patch.targetFieldKey !== undefined) item.targetFieldKey = String(patch.targetFieldKey || "").trim();
+      if (patch.newFieldKey !== undefined) item.newFieldKey = String(patch.newFieldKey || "").trim();
+      if (patch.newFieldLabel !== undefined) item.newFieldLabel = String(patch.newFieldLabel || "").trim();
+      if (patch.newFieldType !== undefined) item.newFieldType = String(patch.newFieldType || "").trim();
+      if (item.mode === "map" && !item.targetFieldKey && Array.isArray(item.compatibleTargets) && item.compatibleTargets.length) {
+        item.targetFieldKey = item.compatibleTargets[0].key;
+      }
+    });
+  }
+
+  function renderImportFileColumns(headers, selectedColumns, columnPlan) {
+    var box = el("imp-file-columns");
+    if (!box) return;
+    if (!Array.isArray(headers) || !headers.length) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    var isEn = appState.locale === "en";
+    var plan = Array.isArray(columnPlan) && columnPlan.length
+      ? columnPlan
+      : (fileColumnDraft && Array.isArray(fileColumnDraft.plan) ? fileColumnDraft.plan : null);
+
+    box.hidden = false;
+    if (!plan) {
+      var selectedSet = new Set(Array.isArray(selectedColumns) ? selectedColumns : headers);
+      box.innerHTML =
+        '<div class="imp-col-plan-head"><span>' +
+          (isEn ? "CSV Columns:" : "导入列选择：") +
+        '</span></div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:6px;">' +
+        headers.map(function (col) {
+          var checked = selectedSet.has(col) ? " checked" : "";
+          return (
+            '<label class="imp-col-chip">' +
+              '<input type="checkbox" data-imp-col="' + escapeHtml(col) + '"' + checked + ' />' +
+              '<span>' + escapeHtml(col) + '</span>' +
+            '</label>'
+          );
+        }).join("") + '</div>';
+      box.querySelectorAll("input[data-imp-col]").forEach(function (cb) {
+        cb.onchange = function () {
+          var nextCols = [];
+          box.querySelectorAll("input[data-imp-col]").forEach(function (item) {
+            if (item.checked) nextCols.push(item.getAttribute("data-imp-col"));
+          });
+          fileColumnDraft = { headers: headers.slice(), targetLayerId: getImportTargetLayerId(), selectedColumns: nextCols, plan: null };
+          fileReadSeq++;
+          invalidateImportBatch("file", "columns_changed", { keepColumnsUi: true, keepColumnDraft: true });
+        };
+      });
+      return;
+    }
+
+    var creatableTypes = [
+      ["text", "文本"],
+      ["number", "数字"],
+      ["integer", "整数"],
+      ["date", "日期"],
+      ["boolean", "是非"],
+      ["url", "网址"],
+      ["email", "邮箱"]
+    ];
+
+    var headHtml =
+      '<div class="imp-col-plan-head">' +
+        '<span>' + (isEn ? "CSV Column Destinations (unhandled columns are never silently dropped)" : "逐列导入去向说明（未处理列不会静默舍弃；变更去向后需重新解析预览）") + '</span>' +
+        '<span>' + plan.length + (isEn ? " cols" : " 列") + '</span>' +
+      '</div>';
+
+    var rowsHtml = plan.map(function (item) {
+      var col = item.column;
+      var activeChecked = item.mode !== "ignore" ? " checked" : "";
+      var hasErr = Boolean(item.error || item.mode === "unassigned");
+      var sampleHint = Array.isArray(item.samples) && item.samples.length
+        ? (" · 示例：" + item.samples.slice(0, 2).join(" / "))
+        : "";
+      var modeOpts =
+        (item.mode === "unassigned" ? '<option value="unassigned">未处理（必选去向）</option>' : '') +
+        '<option value="create">新建字段</option>' +
+        '<option value="map">映射同类型已有字段</option>' +
+        '<option value="preserve_raw">保留原文</option>' +
+        '<option value="ignore">明确忽略</option>';
+      var extraCtrl = "";
+      if (item.mode === "map") {
+        var targets = Array.isArray(item.compatibleTargets) ? item.compatibleTargets : [];
+        var targetOpts = targets.length
+          ? '<option value="">请选择同类型字段…</option>' + targets.map(function (t) {
+              return '<option value="' + escapeHtml(t.key) + '">' + escapeHtml(t.label + " (" + t.key + ")") + '</option>';
+            }).join("")
+          : '<option value="">无同类型已有字段</option>';
+        extraCtrl = '<select class="imp-col-select" data-imp-col-target="' + escapeHtml(col) + '" aria-label="目标字段">' + targetOpts + '</select>';
+      } else if (item.mode === "create") {
+        extraCtrl =
+          '<select class="imp-col-select" data-imp-col-type="' + escapeHtml(col) + '" aria-label="新建字段类型">' +
+            creatableTypes.map(function (pair) {
+              return '<option value="' + pair[0] + '">' + pair[1] + '</option>';
+            }).join("") +
+          '</select>';
+      }
+      var descText = item.error ? ("⚠ " + item.error) : (item.explanation || "");
+      return (
+        '<div class="imp-col-row' + (hasErr ? ' has-error' : '') + '" data-imp-col-row="' + escapeHtml(col) + '" data-imp-col-mode-state="' + escapeHtml(item.mode) + '">' +
+          '<input type="checkbox" data-imp-col="' + escapeHtml(col) + '"' + activeChecked + ' />' +
+          '<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' +
+            '<strong>' + escapeHtml(col) + '</strong>' +
+            '<span style="color:var(--ink-muted);font-size:10.5px;">' + escapeHtml(sampleHint) + '</span>' +
+          '</div>' +
+          '<div class="imp-col-controls">' +
+            '<select class="imp-col-select" data-imp-col-mode="' + escapeHtml(col) + '" aria-label="列去向">' + modeOpts + '</select>' +
+            extraCtrl +
+          '</div>' +
+          '<div class="imp-col-desc' + (hasErr ? ' error' : '') + '" data-imp-col-desc="' + escapeHtml(col) + '">' + escapeHtml(descText) + '</div>' +
+        '</div>'
+      );
+    }).join("");
+
+    box.innerHTML = headHtml + rowsHtml;
+
+    // Bind values & handlers explicitly so both real browsers and DOM harnesses stay in sync
+    plan.forEach(function (item) {
+      var col = item.column;
+      var cb = box.querySelector('input[data-imp-col="' + col.replace(/"/g, '\\"') + '"]');
+      var modeSel = box.querySelector('select[data-imp-col-mode="' + col.replace(/"/g, '\\"') + '"]');
+      var targetSel = box.querySelector('select[data-imp-col-target="' + col.replace(/"/g, '\\"') + '"]');
+      var typeSel = box.querySelector('select[data-imp-col-type="' + col.replace(/"/g, '\\"') + '"]');
+      if (modeSel) {
+        modeSel.value = item.mode;
+        modeSel.onchange = function () {
+          var nextMode = modeSel.value;
+          setImportColumnDisposition(col, { mode: nextMode });
+        };
+      }
+      if (targetSel) {
+        targetSel.value = item.targetFieldKey || "";
+        targetSel.onchange = function () {
+          setImportColumnDisposition(col, { mode: "map", targetFieldKey: targetSel.value });
+        };
+      }
+      if (typeSel) {
+        typeSel.value = item.newFieldType || "text";
+        typeSel.onchange = function () {
+          setImportColumnDisposition(col, { mode: "create", newFieldType: typeSel.value });
+        };
+      }
+      if (cb) {
+        cb.checked = item.mode !== "ignore";
+        cb.onchange = function () {
+          if (!cb.checked) {
+            setImportColumnDisposition(col, { mode: "ignore" });
+          } else {
+            var restored = item._prevMode && item._prevMode !== "ignore"
+              ? item._prevMode
+              : (item.targetFieldKey ? "map" : "create");
+            setImportColumnDisposition(col, { mode: restored });
+          }
+        };
+      }
+    });
+  }
+
+  function syncLegacyPendingArrays(kind) {
+    if (kind === "photos") pendingPhotoImport = importState.photos.items;
+    else pendingFileImport = importState.file.items;
+  }
+
+  function describeInvalidReason(reason) {
+    var isEn = appState.locale === "en";
+    if (reason === "input_changed") return isEn ? "Input changed — re-parse to preview before confirming." : "原始输入已修改，旧预览批次已作废，请重新解析预览后再确认。";
+    if (reason === "columns_changed") return isEn ? "Column selection changed — re-parse to refresh preview before confirming." : "CSV 列选择已变更，旧预览批次已作废，请重新点击「解析并预览」后再确认。";
+    if (reason === "layer_changed") return isEn ? "Target layer changed — re-parse before confirming." : "目标图层已切换，旧预览批次已作废，请重新解析预览后再确认。";
+    if (reason === "source_switched") return isEn ? "Import source switched — previous preview invalidated." : "导入源已切换，旧预览批次已作废。";
+    if (reason === "parse_failed") return isEn ? "Parse failed — previous preview cleared." : "解析失败，旧预览批次已立即作废。";
+    if (reason === "empty_input") return isEn ? "Input is empty — previous preview cleared." : "输入已清空，旧预览批次已立即作废。";
+    if (reason === "workspace_reloaded") return isEn ? "Workspace reloaded — re-parse before confirming." : "资料库已刷新，旧预览批次已作废，请重新解析。";
+    if (reason === "session_closed") return "";
+    return isEn ? "Preview invalidated — please parse again." : "当前批次已失效，请重新解析后再确认。";
+  }
+
+  function invalidateImportBatch(kind, reason, opts) {
+    opts = opts || {};
+    var prev = importState[kind];
+    var hadBatch = prev && (prev.items.length > 0 || prev.valid || prev.status === "receipt_unknown" || prev.status === "failed" || (kind === "file" && pendingPdfInspection));
+    var next = createEmptyImportBatch(kind);
+    next.status = reason && reason !== "clear" && reason !== "session_closed" ? "invalidated" : "empty";
+    next.invalidReason = reason || "";
+    importState[kind] = next;
+    syncLegacyPendingArrays(kind);
+
+    if (kind === "file") {
+      if (!opts.keepPdfPanel) {
+        pendingPdfInspection = null;
+        renderPdfInspectionPanel(null);
+      }
+      if (!opts.keepColumnsUi) {
+        if (!opts.keepColumnDraft) fileColumnDraft = null;
+        clearImportFileColumnsUi();
+      }
+    }
+    renderImportPreviewForKind(kind);
+    var bannerText = opts.statusMessage !== undefined
+      ? opts.statusMessage
+      : (hadBatch && reason && reason !== "clear" && reason !== "session_closed" ? describeInvalidReason(reason) : "");
+    setImportStatusBanner(kind, bannerText, opts.level || (reason === "parse_failed" ? "error" : "warn"));
+  }
+
+  function onImportTargetLayerChanged(reason) {
+    syncImportTargetLayerSelect();
+    fileReadSeq++;
+    photoReadSeq++;
+    invalidateImportBatch("file", reason || "layer_changed");
+    invalidateImportBatch("photos", reason || "layer_changed");
+    renderBackupExportNotice();
+  }
+
+  function onWorkspaceAppliedForImport() {
+    syncImportTargetLayerSelect();
+    renderBackupExportNotice();
+    if (suppressImportInvalidationOnApply) return;
+    fileReadSeq++;
+    photoReadSeq++;
+    backupReadSeq++;
+    clearBackupRestoreDraft();
+    invalidateImportBatch("file", "workspace_reloaded");
+    invalidateImportBatch("photos", "workspace_reloaded");
+  }
+
+  function clearImportSourceInputs() {
+    if (el("import-data-paste")) el("import-data-paste").value = "";
+    if (el("import-data-file")) el("import-data-file").value = "";
+    if (el("import-photo-input")) el("import-photo-input").value = "";
+    if (el("import-folder-input")) el("import-folder-input").value = "";
+    if (el("import-backup-file")) el("import-backup-file").value = "";
+  }
+
+  function setBackupStatusBanner(message, level) {
+    var node = el("imp-backup-status");
+    if (!node) return;
+    if (!message) {
+      node.hidden = true;
+      node.textContent = "";
+      node.classList.remove("error");
+      return;
+    }
+    node.hidden = false;
+    node.textContent = message;
+    node.classList.toggle("error", level === "error");
+  }
+
+  function clearBackupRestoreDraft(message, level) {
+    backupRestoreDraft = null;
+    var panel = el("imp-backup-restore-panel");
+    var summary = el("imp-backup-restore-summary");
+    var btn = el("btn-bak-restore-commit");
+    if (panel) panel.hidden = true;
+    if (summary) summary.textContent = "";
+    if (btn) btn.disabled = true;
+    if (el("import-backup-file")) el("import-backup-file").value = "";
+    setBackupStatusBanner(message || "", level);
+  }
+
+  function closeImportModal(reason) {
+    var modal = el("modal-import");
+    importSessionId++;
+    fileReadSeq++;
+    photoReadSeq++;
+    backupReadSeq++;
+    fileInputVersion++;
+    photoInputVersion++;
+    fileColumnDraft = null;
+    clearBackupRestoreDraft();
+    clearImportSourceInputs();
+    invalidateImportBatch("file", "session_closed");
+    invalidateImportBatch("photos", "session_closed");
+    if (modal) modal.classList.remove("open");
+    return reason || "closed";
+  }
 
   function triggerDownloadFile(filename, content, mimeType) {
     var blob = new Blob([content], { type: mimeType || "application/octet-stream" });
@@ -5545,45 +6530,391 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
-  function exportActiveLayer(format) {
+  function inspectCsvExport(layerId, mediaOverride) {
+    if (!localIO || typeof localIO.inspectCsvExportLimitations !== "function") return null;
+    var targetLayer = layerId
+      ? (appState.layers.find(function (l) { return l.layerId === layerId; }) || getActiveLayer())
+      : getActiveLayer();
+    var records = targetLayer && targetLayer.layerId ? recordsFor(targetLayer.layerId) : [];
+    var mediaInfo = mediaOverride || { photosByEntry: localPhotos };
+    var report = localIO.inspectCsvExportLimitations(targetLayer, records, mediaInfo);
+    lastCsvExportNotice = report;
+    return report;
+  }
+
+  async function inspectCsvExportAsync(layerId) {
+    var originals = [];
+    var photos = [];
+    if (workspace && typeof workspace.originals === "function") {
+      try { originals = await workspace.originals(); } catch (_) { originals = []; }
+    }
+    if (workspace && typeof workspace.photos === "function") {
+      try { photos = await workspace.photos(); } catch (_) { photos = []; }
+    }
+    return inspectCsvExport(layerId, {
+      photos: photos.length ? photos : Object.keys(localPhotos).map(function (eid) { return { entryId: eid }; }),
+      originals: originals
+    });
+  }
+
+  function renderBackupExportNotice() {
+    var node = el("imp-csv-loss-notice");
+    if (!node || !localIO) return;
+    var report = inspectCsvExport(appState.activeLayerId);
+    if (!report) {
+      node.textContent = "";
+      return;
+    }
+    node.textContent = "导出前说明：" + report.summary;
+  }
+
+  async function openCsvExportWarningModal(layerId) {
+    pendingCsvExportLayerId = layerId || appState.activeLayerId;
+    var report = await inspectCsvExportAsync(pendingCsvExportLayerId);
+    var sumEl = el("csv-warn-summary");
+    var listEl = el("csv-warn-list");
+    if (sumEl && report) sumEl.textContent = report.summary;
+    if (listEl && report) {
+      listEl.innerHTML = (report.limitations || []).map(function (item) {
+        return '<li><strong>' + escapeHtml(item.label) + '</strong>：' + escapeHtml(item.detail) + '</li>';
+      }).join("");
+    }
+    var m = el("modal-csv-export-warn");
+    if (m) m.classList.add("open");
+    return report;
+  }
+
+  function exportActiveLayer(format, opts) {
     if (!localIO) return showToast("本地导入导出模块未加载");
-    var layer = getActiveLayer();
-    var records = getActiveRecords();
-    var safeName = String(layer.displayName || "starmap-layer").replace(/[\\/:*?"<>|]/g, "_");
+    var options = opts && typeof opts === "object" ? opts : {};
+    var layer = options.layerId
+      ? (appState.layers.find(function (l) { return l.layerId === options.layerId; }) || getActiveLayer())
+      : getActiveLayer();
+    var records = layer && layer.layerId ? recordsFor(layer.layerId) : [];
+    var safeName = String((layer && layer.displayName) || "starmap-layer").replace(/[\\/:*?"<>|]/g, "_");
     if (format === "csv") {
-      var csv = localIO.exportLayerToCsv(layer, records, formatTagLabel);
+      inspectCsvExport(layer && layer.layerId);
+      if (options.requireConfirm && !options.confirmed) {
+        openCsvExportWarningModal(layer && layer.layerId);
+        return null;
+      }
+      var csv = localIO.exportLayerToCsv(layer, records, formatTagLabel, {
+        readableFields: getReadableFieldsForLayer(layer && layer.layerId)
+      });
       triggerDownloadFile(safeName + ".csv", csv, "text/csv;charset=utf-8");
       showToast(appState.locale === "en" ? ("Exported " + records.length + " rows to CSV") : ("已导出 " + records.length + " 条记录到 CSV"));
       return csv;
     }
     if (format === "geojson") {
-      var gj = localIO.exportLayerToGeoJson(layer, records);
+      var gj = localIO.exportLayerToGeoJson(layer, records, {
+        readableFields: getReadableFieldsForLayer(layer && layer.layerId)
+      });
       triggerDownloadFile(safeName + ".geojson", gj, "application/geo+json;charset=utf-8");
       showToast(appState.locale === "en" ? ("Exported " + records.length + " features to GeoJSON") : ("已导出 " + records.length + " 条记录到 GeoJSON"));
       return gj;
     }
-    var full = exportFullBackup();
-    return full;
+    return exportFullBackup();
   }
 
-  function exportFullBackup() {
+  function uint8ToBase64(bytes) {
+    var u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    var binary = "";
+    for (var i = 0; i < u8.length; i += 8192) {
+      binary += String.fromCharCode.apply(null, u8.subarray(i, Math.min(u8.length, i + 8192)));
+    }
+    return btoa(binary);
+  }
+
+  function base64ToUint8(b64) {
+    var binary = atob(String(b64 || ""));
+    var out = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+    return out;
+  }
+
+  async function readOriginalBytesForBackup(orig) {
+    if (!orig) return null;
+    var blob = orig.blob;
+    if (blob && typeof blob.arrayBuffer === "function") {
+      return new Uint8Array(await blob.arrayBuffer());
+    }
+    if (blob && blob._bytes instanceof Uint8Array) {
+      return new Uint8Array(blob._bytes);
+    }
+    if (typeof orig.dataBase64 === "string" && orig.dataBase64) {
+      return base64ToUint8(orig.dataBase64);
+    }
+    return null;
+  }
+
+  async function exportFullBackup() {
     if (!localIO) return null;
+    var accessibleLayers = appState.layers.filter(function (l) { return isLayerAccessible(l.layerId); });
     var mapByLayer = Object.create(null);
-    appState.layers.forEach(function (l) { mapByLayer[l.layerId] = recordsFor(l.layerId); });
-    var json = localIO.exportWorkspaceBackupJson(appState.layers, mapByLayer);
+    accessibleLayers.forEach(function (l) { mapByLayer[l.layerId] = recordsFor(l.layerId); });
+    var photos = [];
+    var rawOriginals = [];
+    if (workspace && typeof workspace.photos === "function") {
+      try { photos = await workspace.photos(); } catch (_) { photos = []; }
+    }
+    if (!photos.length) {
+      Object.keys(localPhotos).forEach(function (eid) {
+        if (localPhotos[eid]) photos.push({ entryId: eid, dataUrl: localPhotos[eid] });
+      });
+    }
+    if (workspace && typeof workspace.originals === "function") {
+      try { rawOriginals = await workspace.originals(); } catch (_) { rawOriginals = []; }
+    }
+    var serializedOriginals = [];
+    for (var i = 0; i < rawOriginals.length; i++) {
+      var orig = rawOriginals[i];
+      var bytes = await readOriginalBytesForBackup(orig);
+      if (!bytes || !bytes.byteLength) continue;
+      var digest = orig.sha256 || await computeSha256Hex(bytes);
+      serializedOriginals.push({
+        mediaId: orig.mediaId,
+        entryId: orig.entryId,
+        name: orig.name || "attachment.bin",
+        type: orig.type || (orig.blob && orig.blob.type) || "application/octet-stream",
+        size: bytes.byteLength,
+        sha256: digest,
+        dataBase64: uint8ToBase64(bytes)
+      });
+    }
+    var json = localIO.exportWorkspaceBackupJson(accessibleLayers, mapByLayer, {
+      photos: photos,
+      originals: serializedOriginals
+    });
     var stamp = new Date().toISOString().slice(0, 10);
     triggerDownloadFile("StarMap-Backup-" + stamp + ".starmap.json", json, "application/json;charset=utf-8");
-    showToast(appState.locale === "en" ? "Full local backup exported" : "已导出全库离线备份文件 (.starmap.json)");
+    showToast(appState.locale === "en"
+      ? ("Full local backup exported (" + accessibleLayers.length + " layers, " + photos.length + " covers, " + serializedOriginals.length + " originals)")
+      : ("已导出完整备份（" + accessibleLayers.length + " 个图层 · " + photos.length + " 张封面 · " + serializedOriginals.length + " 个原始附件）"));
     return json;
   }
 
+  function stageBackupRestoreFromText(text, filename, ctx) {
+    if (!localIO || typeof localIO.parseWorkspaceBackupJson !== "function") return { ok: false, error: "备份解析器不可用" };
+    var mySession = ctx ? ctx.sessionId : importSessionId;
+    var mySeq = ctx ? ctx.readSeq : (++backupReadSeq);
+    var wsRef = ctx ? ctx.workspaceRef : workspace;
+    var parsed = localIO.parseWorkspaceBackupJson(text);
+    if (!parsed.ok) {
+      clearBackupRestoreDraft(parsed.error || "无效的备份文件", "error");
+      showToast(parsed.error || "无效的备份文件");
+      return parsed;
+    }
+    backupRestoreDraft = {
+      status: "ready",
+      sessionId: mySession,
+      readSeq: mySeq,
+      workspaceRef: wsRef,
+      parsed: parsed,
+      rawDigest: hashStringPair(String(text || ""))
+    };
+    var panel = el("imp-backup-restore-panel");
+    var summary = el("imp-backup-restore-summary");
+    var btn = el("btn-bak-restore-commit");
+    if (panel) panel.hidden = false;
+    if (summary) {
+      var s = parsed.summary;
+      summary.textContent =
+        "备份已校验（" + (filename || parsed.backupFormat) + "）：" +
+        "图层 " + s.layerCount + " 个 · 记录 " + s.entryCount + " 条 · " +
+        "关联关系 " + s.relationCount + " 条 · 封面附件 " + s.photoCount + " 张 · 原始附件 " + s.originalCount + " 个" +
+        (s.attachmentFieldItemCount ? (" · 附件字段项 " + s.attachmentFieldItemCount + " 条") : "") +
+        "。恢复将保留图层结构、关系引用与附件原件，不保留备份源文件。";
+    }
+    if (btn) btn.disabled = failed;
+    setBackupStatusBanner("");
+    return parsed;
+  }
+
+  async function handleBackupRestoreFile(file) {
+    if (!file) return null;
+    var mySession = importSessionId;
+    var mySeq = ++backupReadSeq;
+    var wsRef = workspace;
+    clearBackupRestoreDraft();
+    var txt;
+    try {
+      txt = await file.text();
+    } catch (err) {
+      if (mySession !== importSessionId || mySeq !== backupReadSeq || wsRef !== workspace) return { ok: false, stale: true };
+      clearBackupRestoreDraft((err && err.message) || "备份文件读取失败", "error");
+      return { ok: false, error: err && err.message };
+    }
+    if (mySession !== importSessionId || mySeq !== backupReadSeq || wsRef !== workspace) {
+      return { ok: false, stale: true };
+    }
+    if (el("import-backup-file")) el("import-backup-file").value = "";
+    return stageBackupRestoreFromText(txt, file.name || "backup.starmap.json", {
+      sessionId: mySession,
+      readSeq: mySeq,
+      workspaceRef: wsRef
+    });
+  }
+
+  async function restoreParsedBackup(parsed) {
+    if (!parsed || !parsed.ok || !workspace || failed) return { ok: false, error: "无法执行恢复" };
+    var layersToSave = parsed.layers.map(function (l) { return model.layer(l); });
+    var entriesToSave = parsed.entries.map(function (e) {
+      var vals = e.values ? cloneDeep(e.values) : {};
+      delete vals._sourceFile;
+      delete vals._rawCsv;
+      return {
+        entryId: e.entryId,
+        layerId: e.layerId,
+        entityId: e.entityId ?? null,
+        revision: Number(e.revision) || 1,
+        values: vals
+      };
+    });
+    await workspace.save(layersToSave, entriesToSave);
+
+    var photosByEntry = new Map();
+    for (var p = 0; p < (parsed.attachments.photos || []).length; p++) {
+      var ph = parsed.attachments.photos[p];
+      photosByEntry.set(ph.entryId, ph);
+    }
+    var originalsByEntry = new Map();
+    for (var o = 0; o < (parsed.attachments.originals || []).length; o++) {
+      var og = parsed.attachments.originals[o];
+      if (!originalsByEntry.has(og.entryId)) originalsByEntry.set(og.entryId, []);
+      originalsByEntry.get(og.entryId).push(og);
+    }
+
+    var photosRestored = 0;
+    var originalsRestored = 0;
+    var entryIdsWithMedia = new Set([...photosByEntry.keys(), ...originalsByEntry.keys()]);
+    for (const eid of entryIdsWithMedia) {
+      if (!workspace.rows.entries.has(eid)) continue;
+      var photoObj = photosByEntry.get(eid) || null;
+      var origList = originalsByEntry.get(eid) || [];
+      if (photoObj && !origList.length) {
+        await workspace.saveMedia(eid, { dataUrl: photoObj.dataUrl, width: photoObj.width, height: photoObj.height }, null);
+        photosRestored++;
+      } else {
+        for (var j = 0; j < origList.length; j++) {
+          var item = origList[j];
+          var bytes = base64ToUint8(item.dataBase64);
+          var actualSha = await computeSha256Hex(bytes);
+          if (item.sha256 && actualSha !== item.sha256) {
+            throw new Error("附件原件校验摘要不匹配：" + (item.name || item.mediaId));
+          }
+          var blob = new Blob([bytes], { type: item.type || "application/octet-stream" });
+          var phPayload = (j === 0 && photoObj) ? { dataUrl: photoObj.dataUrl, width: photoObj.width, height: photoObj.height } : null;
+          await workspace.saveMedia(eid, phPayload, {
+            mediaId: item.mediaId,
+            name: item.name || "attachment.bin",
+            type: item.type || "application/octet-stream",
+            size: bytes.byteLength,
+            sha256: actualSha,
+            blob: blob
+          });
+          if (phPayload) photosRestored++;
+          originalsRestored++;
+        }
+      }
+    }
+
+    await loadPhotos(false);
+    var preferredLayerId = layersToSave[0] ? layersToSave[0].layerId : appState.activeLayerId;
+    suppressImportInvalidationOnApply = true;
+    try {
+      applyWorkspace();
+      if (preferredLayerId && appState.layers.some(function (l) { return l.layerId === preferredLayerId; })) {
+        appState.activeLayerId = preferredLayerId;
+        resetScope(true);
+        renderAll();
+      }
+    } finally {
+      suppressImportInvalidationOnApply = false;
+    }
+    window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+    return {
+      ok: true,
+      layersRestored: layersToSave.length,
+      entriesRestored: entriesToSave.length,
+      relationsRestored: (parsed.relations || []).length,
+      photosRestored: photosRestored,
+      originalsRestored: originalsRestored
+    };
+  }
+
+  async function commitBackupRestore() {
+    if (!backupRestoreDraft || backupRestoreDraft.status !== "ready" ||
+        backupRestoreDraft.sessionId !== importSessionId ||
+        backupRestoreDraft.readSeq !== backupReadSeq ||
+        backupRestoreDraft.workspaceRef !== workspace) {
+      clearBackupRestoreDraft("备份预览已失效，请重新选择备份文件", "error");
+      return { ok: false, error: "backup_draft_invalid" };
+    }
+    var parsed = backupRestoreDraft.parsed;
+    backupRestoreDraft.status = "committing";
+    if (el("btn-bak-restore-commit")) el("btn-bak-restore-commit").disabled = true;
+    try {
+      var report = await restoreParsedBackup(parsed);
+      closeImportModal("committed");
+      showToast(
+        "已无损恢复备份：" + report.layersRestored + " 个图层 · " +
+        report.entriesRestored + " 条记录 · " + report.relationsRestored + " 条关系 · " +
+        report.photosRestored + " 张封面 · " + report.originalsRestored + " 个附件原件"
+      );
+      if (appState.view === "map") fitGlobeToPlaced(true);
+      return report;
+    } catch (err) {
+      clearBackupRestoreDraft("备份恢复失败：" + ((err && err.message) || err), "error");
+      showToast("备份恢复失败：" + ((err && err.message) || err));
+      return { ok: false, error: (err && err.message) || String(err) };
+    }
+  }
+
+  async function restoreFullBackupJson(jsonText, filename) {
+    var staged = stageBackupRestoreFromText(jsonText, filename || "backup.starmap.json");
+    if (!staged.ok) return staged;
+    return commitBackupRestore();
+  }
+
   function openImportModal(tab) {
+    var modal = el("modal-import");
+    var wasOpen = Boolean(modal && modal.classList.contains("open"));
+    if (!wasOpen) {
+      importSessionId++;
+      fileReadSeq++;
+      photoReadSeq++;
+      backupReadSeq++;
+      fileInputVersion++;
+      photoInputVersion++;
+      fileColumnDraft = null;
+      clearBackupRestoreDraft();
+      clearImportSourceInputs();
+      invalidateImportBatch("file", "clear");
+      invalidateImportBatch("photos", "clear");
+    }
+    syncImportTargetLayerSelect();
     setImportTab(tab || "photos");
-    el("modal-import").classList.add("open");
+    renderPhotoRecoveryPanel();
+    renderBackupExportNotice();
+    if (modal) modal.classList.add("open");
   }
 
   function setImportTab(tabKey) {
     var k = ["photos", "file", "backup"].includes(tabKey) ? tabKey : "photos";
+    var prevBtn = document.querySelector("#import-tabs [data-imp-tab].active");
+    var prevKey = prevBtn ? prevBtn.getAttribute("data-imp-tab") : null;
+    if (prevKey && prevKey !== k) {
+      if (prevKey === "file" && importState.file.status !== "empty") {
+        fileReadSeq++;
+        invalidateImportBatch("file", "source_switched");
+      } else if (prevKey === "photos" && importState.photos.status !== "empty") {
+        photoReadSeq++;
+        invalidateImportBatch("photos", "source_switched");
+      } else if (prevKey === "backup" && backupRestoreDraft) {
+        backupReadSeq++;
+        clearBackupRestoreDraft();
+      }
+    }
     document.querySelectorAll("#import-tabs [data-imp-tab]").forEach(function (b) {
       b.classList.toggle("active", b.getAttribute("data-imp-tab") === k);
     });
@@ -5591,58 +6922,1018 @@
       var node = el("imp-pane-" + pane);
       if (node) node.classList.toggle("active", pane === k);
     });
+    var targetBar = el("imp-target-bar");
+    if (targetBar) targetBar.hidden = k === "backup";
+    if (k === "backup") renderBackupExportNotice();
   }
 
-  function renderImportPreview(list, summaryId, listId, commitBtnId, summaryOverride) {
-    var sumEl = el(summaryId);
-    var listEl = el(listId);
-    var btn = el(commitBtnId);
-    if (!listEl || !btn) return;
-    var withGps = list.filter(function (it) { return typeof it.lat === "number" && typeof it.lon === "number"; }).length;
-    if (sumEl) {
-      sumEl.hidden = list.length === 0;
-      sumEl.textContent = summaryOverride || (appState.locale === "en"
-        ? ("Parsed " + list.length + " items · " + withGps + " with GPS coordinates · " + (list.length - withGps) + " unplaced")
-        : ("共解析 " + list.length + " 条记录 · 含精确坐标 " + withGps + " 条 · 待定位 " + (list.length - withGps) + " 条"));
+  function normalizeImportCompareTitle(raw) {
+    return String(raw || "").trim().toLowerCase().replace(/[\s·\-_,，。()（）]/g, "");
+  }
+
+  function formatCoordBucketKey(lat, lon) {
+    if (typeof lat !== "number" || typeof lon !== "number" || isNaN(lat) || isNaN(lon)) return "";
+    return lat.toFixed(4) + "," + lon.toFixed(4);
+  }
+
+  function annotateImportReviewFlags(items, targetLayerId) {
+    if (!Array.isArray(items) || !items.length) return;
+    var existingRecs = targetLayerId ? recordsFor(targetLayerId) : [];
+    var existingByTitle = Object.create(null);
+    var existingByCoord = Object.create(null);
+    for (var e = 0; e < existingRecs.length; e++) {
+      var rec = existingRecs[e];
+      var et = normalizeImportCompareTitle(rec && rec.title);
+      if (et && !existingByTitle[et]) existingByTitle[et] = rec.title || et;
+      var ec = formatCoordBucketKey(rec && rec.lat, rec && rec.lon);
+      if (ec && !existingByCoord[ec]) existingByCoord[ec] = rec.title || ec;
     }
-    listEl.innerHTML = list.slice(0, 60).map(function (it, idx) {
+
+    var batchTitleRows = Object.create(null);
+    var batchCoordRows = Object.create(null);
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      var rowNum = (typeof it.rowIndex === "number" ? it.rowIndex : i) + 1;
+      var tKey = normalizeImportCompareTitle(it.title);
+      if (tKey) {
+        if (!batchTitleRows[tKey]) batchTitleRows[tKey] = [];
+        batchTitleRows[tKey].push(rowNum);
+      }
+      var cKey = formatCoordBucketKey(it.lat, it.lon);
+      if (cKey) {
+        if (!batchCoordRows[cKey]) batchCoordRows[cKey] = [];
+        batchCoordRows[cKey].push(rowNum);
+      }
+    }
+
+    var isEn = appState.locale === "en";
+    for (var j = 0; j < items.length; j++) {
+      var item = items[j];
+      var myRow = (typeof item.rowIndex === "number" ? item.rowIndex : j) + 1;
+      var reasons = [];
+      var basisCodes = [];
+      var tKey2 = normalizeImportCompareTitle(item.title);
+      var cKey2 = formatCoordBucketKey(item.lat, item.lon);
+
+      if (tKey2 && existingByTitle[tKey2]) {
+        basisCodes.push("existing_same_title");
+        reasons.push(isEn
+          ? "Same title as existing record in target layer (title match; kept separate)"
+          : "与目标层已有记录重名（判断依据：标题一致；保留独立记录不自动合并）");
+      }
+      if (cKey2 && existingByCoord[cKey2]) {
+        basisCodes.push("existing_same_coord");
+        reasons.push(isEn
+          ? ("Same coordinates as existing record \"" + existingByCoord[cKey2] + "\" (coord match; kept separate)")
+          : ("与目标层已有记录「" + existingByCoord[cKey2] + "」同址（判断依据：坐标重合；同址不同记录不自动合并或剔除）"));
+      }
+      if (tKey2 && batchTitleRows[tKey2] && batchTitleRows[tKey2].length > 1) {
+        var othersT = batchTitleRows[tKey2].filter(function (n) { return n !== myRow; });
+        basisCodes.push("batch_same_title");
+        reasons.push(isEn
+          ? ("Duplicate title in batch with #" + othersT.slice(0, 3).join(", #") + " (title match; kept separate)")
+          : ("批内与第 #" + othersT.slice(0, 3).join("、#") + " 行重名（判断依据：标题一致；保留不自动合并）"));
+      }
+      if (cKey2 && batchCoordRows[cKey2] && batchCoordRows[cKey2].length > 1) {
+        var othersC = batchCoordRows[cKey2].filter(function (n) { return n !== myRow; });
+        basisCodes.push("batch_same_coord");
+        reasons.push(isEn
+          ? ("Same coordinates in batch as #" + othersC.slice(0, 3).join(", #") + " (coord match; kept separate)")
+          : ("批内与第 #" + othersC.slice(0, 3).join("、#") + " 行同址（判断依据：坐标重合；同址不同记录不自动合并或剔除）"));
+      }
+      item.reviewReasons = reasons;
+      item.reviewBasisCodes = basisCodes;
+      item.needsReview = reasons.length > 0;
+    }
+  }
+
+  function computeBatchSelectionStats(items) {
+    var total = items.length;
+    var selected = 0;
+    var withGps = 0;
+    var selectedWithGps = 0;
+    var reviewCount = 0;
+    var selectedReviewCount = 0;
+    var sameCoordCount = 0;
+    var sameTitleCount = 0;
+    for (var i = 0; i < total; i++) {
+      var it = items[i];
+      var placed = typeof it.lat === "number" && typeof it.lon === "number";
+      var hasReview = Boolean(it.needsReview || (Array.isArray(it.reviewReasons) && it.reviewReasons.length > 0));
+      var codes = Array.isArray(it.reviewBasisCodes) ? it.reviewBasisCodes : [];
+      if (placed) withGps++;
+      if (hasReview) reviewCount++;
+      if (codes.indexOf("batch_same_coord") >= 0 || codes.indexOf("existing_same_coord") >= 0) sameCoordCount++;
+      if (codes.indexOf("batch_same_title") >= 0 || codes.indexOf("existing_same_title") >= 0) sameTitleCount++;
+      if (it.selected !== false) {
+        selected++;
+        if (placed) selectedWithGps++;
+        if (hasReview) selectedReviewCount++;
+      }
+    }
+    return {
+      total: total,
+      selected: selected,
+      unselected: total - selected,
+      withGps: withGps,
+      unplaced: total - withGps,
+      selectedWithGps: selectedWithGps,
+      selectedUnplaced: selected - selectedWithGps,
+      reviewCount: reviewCount,
+      selectedReviewCount: selectedReviewCount,
+      sameCoordCount: sameCoordCount,
+      sameTitleCount: sameTitleCount
+    };
+  }
+
+  function renderImportPreviewForKind(kind) {
+    var batch = importState[kind];
+    var isPhoto = kind === "photos";
+    var sumEl = el(isPhoto ? "imp-photo-summary" : "imp-file-summary");
+    var ctrlEl = el(isPhoto ? "imp-photo-controls" : "imp-file-controls");
+    var listEl = el(isPhoto ? "imp-photo-preview" : "imp-file-preview");
+    var btn = el(isPhoto ? "btn-imp-photos-commit" : "btn-imp-file-commit");
+    var prevBtn = el(isPhoto ? "btn-imp-photo-prev" : "btn-imp-file-prev");
+    var nextBtn = el(isPhoto ? "btn-imp-photo-next" : "btn-imp-file-next");
+    var pageInfoEl = el(isPhoto ? "imp-photo-page-info" : "imp-file-page-info");
+    if (!listEl || !btn) return;
+
+    var items = batch && Array.isArray(batch.items) ? batch.items : [];
+    var isEn = appState.locale === "en";
+    var stats = computeBatchSelectionStats(items);
+    var targetLayer = getImportTargetLayer(batch.targetLayerId || getImportTargetLayerId());
+    var targetName = (targetLayer && targetLayer.displayName) || "";
+
+    if (!items.length) {
+      if (sumEl) { sumEl.hidden = true; sumEl.textContent = ""; }
+      if (ctrlEl) ctrlEl.hidden = true;
+      listEl.innerHTML = "";
+      if (prevBtn) prevBtn.disabled = true;
+      if (nextBtn) nextBtn.disabled = true;
+      if (pageInfoEl) pageInfoEl.textContent = "";
+      btn.disabled = true;
+      btn.textContent = tr("impCommitBtn", isEn ? "Import into Active Layer" : "确认导入到当前图层");
+      return;
+    }
+
+    var pageSize = Math.max(1, batch.pageSize || IMPORT_PREVIEW_PAGE_SIZE);
+    var totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+    if (batch.page < 0) batch.page = 0;
+    if (batch.page >= totalPages) batch.page = totalPages - 1;
+    var start = batch.page * pageSize;
+    var end = Math.min(items.length, start + pageSize);
+
+    if (sumEl) {
+      sumEl.hidden = false;
+      var baseSummary = batch.summaryOverride || (isEn
+        ? ("Parsed " + stats.total + " items · " + stats.withGps + " placed")
+        : ("共解析 " + stats.total + " 条记录 · 含精确坐标 " + stats.withGps + " 条"));
+      var basisParts = [];
+      if (stats.sameTitleCount > 0) basisParts.push(isEn ? "title match" : "重名");
+      if (stats.sameCoordCount > 0) basisParts.push(isEn ? "coordinate overlap" : "坐标重合");
+      var basisNote = basisParts.length
+        ? (isEn
+          ? (" (" + basisParts.join(" / ") + "; same-address distinct records are NOT auto-merged or dropped)")
+          : ("（依据：" + basisParts.join(" / ") + "；同址不同记录不自动合并或剔除）"))
+        : "";
+      var selSummary = isEn
+        ? (" · Selected " + stats.selected + "/" + stats.total +
+           " · Unplaced: " + stats.unplaced + " total / " + stats.selectedUnplaced + " selected" +
+           " · Conflicts/Review: " + stats.reviewCount + " total / " + stats.selectedReviewCount + " selected" + basisNote +
+           (targetName ? (" · Target: " + targetName) : ""))
+        : (" · 已选 " + stats.selected + "/" + stats.total + " 条（未选 " + stats.unselected + " 条）" +
+           " · 待定位：全批 " + stats.unplaced + " 条 / 已选 " + stats.selectedUnplaced + " 条" +
+           " · 冲突/需检查：全批 " + stats.reviewCount + " 条 / 已选 " + stats.selectedReviewCount + " 条" + basisNote +
+           (targetName ? (" · 目标层：" + targetName) : ""));
+      sumEl.textContent = baseSummary + selSummary;
+    }
+
+    if (ctrlEl) ctrlEl.hidden = false;
+    if (prevBtn) prevBtn.disabled = batch.page <= 0;
+    if (nextBtn) nextBtn.disabled = batch.page >= totalPages - 1;
+    if (pageInfoEl) {
+      pageInfoEl.textContent = isEn
+        ? ("Page " + (batch.page + 1) + "/" + totalPages + " (" + (start + 1) + "–" + end + " of " + items.length + ")")
+        : ("第 " + (batch.page + 1) + " / " + totalPages + " 页（第 " + (start + 1) + "–" + end + " / 共 " + items.length + " 条）");
+    }
+
+    var slice = items.slice(start, end);
+    listEl.innerHTML = slice.map(function (it, localIdx) {
+      var globalIdx = start + localIdx;
       var coordStr = (typeof it.lat === "number" && typeof it.lon === "number")
         ? (it.lat.toFixed(4) + ", " + it.lon.toFixed(4))
         : tr("stUnplaced", "待定位");
       var metaBadge = it.camera
         || (typeof it.elevation === "number" ? (it.elevation + "m") : "")
-        || (it.extraValues && it.extraValues.f_route_points ? (it.extraValues.f_route_points + (appState.locale === "en" ? " pts" : " 轨迹点")) : "");
+        || (it.extraValues && it.extraValues.f_route_points ? (it.extraValues.f_route_points + (isEn ? " pts" : " 轨迹点")) : "");
+      var reviewBadge = (it.needsReview && Array.isArray(it.reviewReasons) && it.reviewReasons.length)
+        ? ('<span class="imp-review-badge" title="' + escapeHtml(it.reviewReasons.join("；")) + '">' +
+            escapeHtml(isEn ? "Review" : "需核对") + '</span>')
+        : "";
       return (
-        '<div class="imp-preview-row">' +
-          '<input type="checkbox" data-imp-idx="' + idx + '" ' + (it.selected !== false ? "checked" : "") + ' />' +
+        '<div class="imp-preview-row" data-imp-row="' + globalIdx + '"' + (it.needsReview ? ' data-imp-review="1"' : '') + '>' +
+          '<input type="checkbox" data-imp-idx="' + globalIdx + '" ' + (it.selected !== false ? "checked" : "") + ' />' +
+          '<span class="imp-row-num">#' + (globalIdx + 1) + '</span>' +
           '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>' + escapeHtml(it.title) + '</strong>' +
-            (metaBadge ? (' <span style="color:var(--ink-muted);font-size:11px;">' + escapeHtml(metaBadge) + '</span>') : '') + '</span>' +
+            (metaBadge ? (' <span style="color:var(--ink-muted);font-size:11px;">' + escapeHtml(metaBadge) + '</span>') : '') +
+            reviewBadge + '</span>' +
           '<span class="mono" style="font-size:11px;color:var(--accent-sky);">' + escapeHtml(coordStr) + '</span>' +
           '<span style="font-size:11px;color:var(--ink-muted);">' + escapeHtml(it.date || (it.year ? String(it.year) : "—")) + '</span>' +
         '</div>'
       );
     }).join("");
+
     listEl.querySelectorAll("[data-imp-idx]").forEach(function (cb) {
       cb.onchange = function () {
         var i = Number(cb.getAttribute("data-imp-idx"));
-        if (list[i]) list[i].selected = cb.checked;
-        btn.disabled = !list.some(function (x) { return x.selected !== false; });
+        if (!Number.isInteger(i) || !items[i]) return;
+        items[i].selected = Boolean(cb.checked);
+        batch.selectionVersion++;
+        if (batch.status === "receipt_unknown") {
+          invalidateImportBatch(kind, "input_changed");
+          return;
+        }
+        batch.preparedRecords = null;
+        batch.commitKey = null;
+        renderImportPreviewForKind(kind);
       };
     });
-    btn.disabled = !list.some(function (x) { return x.selected !== false; });
+
+    var canCommit = !failed && !importCommitInFlight && stats.selected > 0 &&
+      (batch.status === "ready" || batch.status === "receipt_unknown" || batch.status === "failed");
+    btn.disabled = !canCommit;
+    if (batch.status === "committing") {
+      btn.textContent = isEn ? "Saving…" : "正在保存…";
+    } else if (batch.status === "receipt_unknown") {
+      btn.textContent = isEn ? ("Verify Receipt (" + stats.selected + ")") : ("核对写入状态 (" + stats.selected + ")");
+    } else if (batch.status === "failed") {
+      btn.textContent = isEn ? ("Retry Import (" + stats.selected + ")") : ("重试导入 (" + stats.selected + ")");
+    } else if (stats.selected > 0) {
+      btn.textContent = isEn
+        ? ("Import " + stats.selected + " Selected")
+        : ("确认导入 " + stats.selected + " 条到当前图层");
+    } else {
+      btn.textContent = tr("impCommitBtn", isEn ? "Import into Active Layer" : "确认导入到当前图层");
+    }
+  }
+
+  function mutateImportSelection(kind, mode) {
+    var batch = importState[kind];
+    if (!batch || !batch.items.length || importCommitInFlight) return;
+    if (batch.status === "receipt_unknown") {
+      invalidateImportBatch(kind, "input_changed");
+      return;
+    }
+    for (var i = 0; i < batch.items.length; i++) {
+      if (mode === "all") batch.items[i].selected = true;
+      else if (mode === "none") batch.items[i].selected = false;
+      else if (mode === "invert") batch.items[i].selected = batch.items[i].selected === false;
+    }
+    batch.selectionVersion++;
+    batch.preparedRecords = null;
+    batch.commitKey = null;
+    renderImportPreviewForKind(kind);
+  }
+
+  function stepImportPreviewPage(kind, delta) {
+    var batch = importState[kind];
+    if (!batch || !batch.items.length) return;
+    var pageSize = Math.max(1, batch.pageSize || IMPORT_PREVIEW_PAGE_SIZE);
+    var totalPages = Math.max(1, Math.ceil(batch.items.length / pageSize));
+    var nextPage = Math.max(0, Math.min(totalPages - 1, batch.page + delta));
+    if (nextPage === batch.page) return;
+    batch.page = nextPage;
+    renderImportPreviewForKind(kind);
+  }
+
+  function bytesToHex(bytes) {
+    var out = "";
+    for (var i = 0; i < bytes.length; i++) {
+      var h = bytes[i].toString(16);
+      out += h.length === 1 ? ("0" + h) : h;
+    }
+    return out;
+  }
+
+  function sha256PureJs(bytes) {
+    var K = [
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ];
+    var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var l = bytes.length;
+    var bitLenHi = Math.floor(l / 0x20000000);
+    var bitLenLo = (l << 3) >>> 0;
+    var paddedLen = ((l + 9 + 63) & ~63);
+    var padded = new Uint8Array(paddedLen);
+    padded.set(bytes);
+    padded[l] = 0x80;
+    var dv = new DataView(padded.buffer);
+    dv.setUint32(paddedLen - 8, bitLenHi, false);
+    dv.setUint32(paddedLen - 4, bitLenLo, false);
+    var W = new Uint32Array(64);
+    for (var off = 0; off < paddedLen; off += 64) {
+      for (var t = 0; t < 16; t++) W[t] = dv.getUint32(off + t * 4, false);
+      for (var t2 = 16; t2 < 64; t2++) {
+        var s0 = ((W[t2 - 15] >>> 7) | (W[t2 - 15] << 25)) ^ ((W[t2 - 15] >>> 18) | (W[t2 - 15] << 14)) ^ (W[t2 - 15] >>> 3);
+        var s1 = ((W[t2 - 2] >>> 17) | (W[t2 - 2] << 15)) ^ ((W[t2 - 2] >>> 19) | (W[t2 - 2] << 13)) ^ (W[t2 - 2] >>> 10);
+        W[t2] = (W[t2 - 16] + s0 + W[t2 - 7] + s1) >>> 0;
+      }
+      var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (var i = 0; i < 64; i++) {
+        var S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        var ch = (e & f) ^ (~e & g);
+        var temp1 = (h + S1 + ch + K[i] + W[i]) >>> 0;
+        var S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        var maj = (a & b) ^ (a & c) ^ (b & c);
+        var temp2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + temp1) >>> 0;
+        d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+      }
+      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    }
+    var out = new Uint8Array(32);
+    var odv = new DataView(out.buffer);
+    for (var j = 0; j < 8; j++) odv.setUint32(j * 4, H[j], false);
+    return bytesToHex(out);
+  }
+
+  async function computeSha256Hex(bufferOrBytes) {
+    var u8 = bufferOrBytes instanceof Uint8Array
+      ? bufferOrBytes
+      : new Uint8Array(bufferOrBytes instanceof ArrayBuffer ? bufferOrBytes : bufferOrBytes.buffer);
+    if (window.crypto && window.crypto.subtle && typeof window.crypto.subtle.digest === "function") {
+      try {
+        var digest = await window.crypto.subtle.digest("SHA-256", u8);
+        return bytesToHex(new Uint8Array(digest));
+      } catch (_) {}
+    }
+    return sha256PureJs(u8);
+  }
+
+  function isDiskFullError(err) {
+    var name = String((err && err.name) || "").toLowerCase();
+    var msg = String((err && err.message) || err || "").toLowerCase();
+    return name.indexOf("quota") >= 0 ||
+      msg.indexOf("quotaexceeded") >= 0 ||
+      msg.indexOf("disk full") >= 0 ||
+      msg.indexOf("no space") >= 0 ||
+      msg.indexOf("空间不足") >= 0 ||
+      msg.indexOf("满盘") >= 0;
+  }
+
+  function serializeRecoveryItem(item) {
+    return {
+      entryId: item.entryId,
+      mediaId: item.mediaId,
+      layerId: item.layerId || "",
+      title: item.title || "",
+      fileName: item.fileName || "",
+      fileSize: Number(item.fileSize || 0),
+      fileType: item.fileType || "",
+      expectedSha256: item.expectedSha256 || "",
+      recordStatus: item.recordStatus || "saved",
+      thumbnailStatus: item.thumbnailStatus || "pending",
+      originalStatus: item.originalStatus || "pending",
+      thumbnailError: item.thumbnailError || "",
+      originalError: item.originalError || ""
+    };
+  }
+
+  async function persistRecoveryManifestList(itemsList) {
+    var serialized = (Array.isArray(itemsList) ? itemsList : []).map(serializeRecoveryItem);
+    var lsOk = false;
+    var idbOk = false;
+    var lastErr = null;
+    try {
+      if (serialized.length) window.localStorage.setItem(STORAGE_PHOTO_RECOVERY_KEY, JSON.stringify(serialized));
+      else window.localStorage.removeItem(STORAGE_PHOTO_RECOVERY_KEY);
+      lsOk = true;
+    } catch (lsErr) {
+      lastErr = lsErr;
+    }
+    if (workspace && typeof workspace.saveMediaRecovery === "function") {
+      try {
+        var res = await workspace.saveMediaRecovery(serialized);
+        if (res !== false) idbOk = true;
+      } catch (idbErr) {
+        lastErr = idbErr;
+      }
+    }
+    return { ok: lsOk || idbOk, lsOk: lsOk, idbOk: idbOk, error: lastErr };
+  }
+
+  async function savePhotoRecoveryManifest() {
+    return persistRecoveryManifestList(photoMediaRecoveryItems);
+  }
+
+  async function reconcilePhotoRecoveryOnBoot() {
+    if (!workspace) return [];
+    var fromIdb = [];
+    if (typeof workspace.loadMediaRecovery === "function") {
+      try { fromIdb = await workspace.loadMediaRecovery(); } catch (_) { fromIdb = []; }
+    }
+    var fromLs = loadJsonStorage(STORAGE_PHOTO_RECOVERY_KEY, []);
+    if (!Array.isArray(fromLs)) fromLs = [];
+
+    var mergedByEntry = new Map();
+    var sources = [fromIdb, fromLs, photoMediaRecoveryItems];
+    for (var s = 0; s < sources.length; s++) {
+      var list = Array.isArray(sources[s]) ? sources[s] : [];
+      for (var i = 0; i < list.length; i++) {
+        var row = list[i];
+        if (!row || !row.entryId) continue;
+        mergedByEntry.set(row.entryId, Object.assign({}, mergedByEntry.get(row.entryId) || {}, row));
+      }
+    }
+
+    if (!mergedByEntry.size) {
+      photoMediaRecoveryItems = [];
+      renderPhotoRecoveryPanel();
+      return [];
+    }
+
+    var persistedPhotos = new Set();
+    var persistedOriginals = new Set();
+    try {
+      var pRows = await workspace.photos();
+      for (var p = 0; p < pRows.length; p++) persistedPhotos.add(pRows[p].entryId);
+    } catch (_) {}
+    try {
+      var oRows = await workspace.originals();
+      for (var o = 0; o < oRows.length; o++) persistedOriginals.add(oRows[o].entryId);
+    } catch (_) {}
+
+    var next = [];
+    mergedByEntry.forEach(function (item) {
+      if (!workspace.rows.entries.has(item.entryId)) {
+        activeSessionPhotoFiles.delete(item.entryId);
+        return;
+      }
+      var thumbSaved = persistedPhotos.has(item.entryId);
+      var origSaved = persistedOriginals.has(item.entryId);
+      if (thumbSaved && origSaved) {
+        activeSessionPhotoFiles.delete(item.entryId);
+        return;
+      }
+      var hasHandle = activeSessionPhotoFiles.has(item.entryId);
+      next.push(Object.assign(serializeRecoveryItem(item), {
+        recordStatus: "saved",
+        thumbnailStatus: thumbSaved ? "saved" : (item.thumbnailStatus === "failed" ? "failed" : "pending"),
+        originalStatus: origSaved ? "saved" : (item.originalStatus === "failed" ? "failed" : "pending"),
+        hasFileHandle: hasHandle,
+        needsReselect: !hasHandle
+      }));
+    });
+    photoMediaRecoveryItems = next;
+    await savePhotoRecoveryManifest();
+    renderPhotoRecoveryPanel();
+    return photoMediaRecoveryItems;
+  }
+
+  function formatPhotoTriStateSummary(report) {
+    if (!report) return "";
+    var isEn = appState.locale === "en";
+    if (isEn) {
+      return "Records: " + report.records.saved + " saved / " + report.records.pending + " pending / " + report.records.failed + " failed" +
+        " · Thumbnails: " + report.thumbnails.saved + " saved / " + report.thumbnails.pending + " pending / " + report.thumbnails.failed + " failed" +
+        (report.thumbnails.skipped ? (" / " + report.thumbnails.skipped + " skipped") : "") +
+        " · Originals: " + report.originals.saved + " saved / " + report.originals.pending + " pending / " + report.originals.failed + " failed" +
+        (report.originals.skipped ? (" / " + report.originals.skipped + " skipped") : "");
+    }
+    return "记录：" + report.records.saved + " 成功 / " + report.records.pending + " 待处理 / " + report.records.failed + " 失败" +
+      " · 缩略图：" + report.thumbnails.saved + " 成功 / " + report.thumbnails.pending + " 待处理 / " + report.thumbnails.failed + " 失败" +
+      (report.thumbnails.skipped ? (" / " + report.thumbnails.skipped + " 跳过") : "") +
+      " · 原件：" + report.originals.saved + " 成功 / " + report.originals.pending + " 待处理 / " + report.originals.failed + " 失败" +
+      (report.originals.skipped ? (" / " + report.originals.skipped + " 跳过") : "");
+  }
+
+  function renderPhotoRecoveryPanel(extraNotice) {
+    var panel = el("imp-photo-recovery");
+    if (!panel) return;
+    if (!photoMediaRecoveryItems.length) {
+      panel.hidden = true;
+      panel.innerHTML = "";
+      return;
+    }
+    var isEn = appState.locale === "en";
+    var missingHandles = photoMediaRecoveryItems.filter(function (it) { return !activeSessionPhotoFiles.has(it.entryId); }).length;
+    var failedCount = photoMediaRecoveryItems.filter(function (it) { return it.thumbnailStatus === "failed" || it.originalStatus === "failed"; }).length;
+    var pendingCount = photoMediaRecoveryItems.length - failedCount;
+    var reportLine = lastPhotoImportReport ? ('<div style="font-size:11.5px;color:var(--ink-secondary);">' + escapeHtml(formatPhotoTriStateSummary(lastPhotoImportReport)) + '</div>') : "";
+    var handleHint = missingHandles > 0
+      ? (isEn
+        ? (missingHandles + " photo file handles cannot be restored automatically. Please re-select missing photos; StarMap verifies content digests (SHA-256) and fills ONLY missing media without duplicating records.")
+        : ("有 " + missingHandles + " 张待补照片无法自动恢复文件句柄（例如重启后）。请点击「重新选择待补照片」，系统将按内容摘要（SHA-256）严格核对并仅补齐缺项，不会重复写入地点记录。"))
+      : (isEn
+        ? (photoMediaRecoveryItems.length + " photos have pending/failed thumbnails or originals. Retry fills only missing media without duplicating records.")
+        : ("待补照片清单共 " + photoMediaRecoveryItems.length + " 项（失败 " + failedCount + " / 待处理 " + pendingCount + "）。重试仅补齐缺失的缩略图或原件，不会重复写记录。"));
+    var rowsHtml = photoMediaRecoveryItems.slice(0, 30).map(function (it) {
+      var stLabel = (isEn ? "Thumb:" : "缩略图:") + it.thumbnailStatus + " · " + (isEn ? "Orig:" : "原件:") + it.originalStatus;
+      var handleTag = activeSessionPhotoFiles.has(it.entryId)
+        ? (isEn ? "Handle ready" : "句柄可用")
+        : (isEn ? "Reselect required" : "需重选文件");
+      return (
+        '<div class="imp-recovery-row" data-recovery-entry="' + escapeHtml(it.entryId) + '">' +
+          '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>' + escapeHtml(it.fileName || it.title) + '</strong></span>' +
+          '<span class="mono" style="font-size:10.5px;color:var(--ink-muted);">' + escapeHtml(stLabel) + '</span>' +
+          '<span style="font-size:10.5px;color:var(--amber);">' + escapeHtml(handleTag) + '</span>' +
+        '</div>'
+      );
+    }).join("") + (photoMediaRecoveryItems.length > 30
+      ? ('<div style="font-size:11px;color:var(--ink-muted);padding:4px 6px;">' + (isEn ? ("… and " + (photoMediaRecoveryItems.length - 30) + " more pending items") : ("… 其余 " + (photoMediaRecoveryItems.length - 30) + " 项待补")) + '</div>')
+      : "");
+
+    panel.hidden = false;
+    panel.innerHTML =
+      '<div class="imp-recovery-head">' +
+        '<strong>' + (isEn ? ("Pending Photo Media Recovery (" + photoMediaRecoveryItems.length + ")") : ("待补照片持久化清单（" + photoMediaRecoveryItems.length + " 项）")) + '</strong>' +
+        '<div class="imp-recovery-actions">' +
+          '<button id="btn-imp-recovery-retry" class="mini-action-btn" type="button">' + (isEn ? "Retry Missing" : "重试待补项") + '</button>' +
+          '<button id="btn-imp-recovery-reselect" class="btn-primary" type="button" style="height:28px;padding:0 10px;font-size:11.5px;">' + (isEn ? "Reselect Missing Photos" : "重新选择待补照片") + '</button>' +
+          '<button id="btn-imp-recovery-clear" class="mini-action-btn" type="button">' + (isEn ? "Dismiss List" : "忽略清单") + '</button>' +
+        '</div>' +
+      '</div>' +
+      reportLine +
+      '<div style="font-size:11.5px;color:var(--ink-secondary);line-height:1.5;">' + escapeHtml(extraNotice || handleHint) + '</div>' +
+      '<div class="imp-recovery-list">' + rowsHtml + '</div>';
+
+    var retryBtn = el("btn-imp-recovery-retry");
+    if (retryBtn) retryBtn.onclick = function () { retryPendingPhotoMedia(); };
+    var reselectBtn = el("btn-imp-recovery-reselect");
+    if (reselectBtn) reselectBtn.onclick = function () {
+      var inp = el("import-recovery-photo-input");
+      if (inp) { inp.value = ""; inp.click(); }
+    };
+    var clearBtn = el("btn-imp-recovery-clear");
+    if (clearBtn) clearBtn.onclick = function () {
+      photoMediaRecoveryItems = [];
+      activeSessionPhotoFiles.clear();
+      savePhotoRecoveryManifest();
+      renderPhotoRecoveryPanel();
+    };
+  }
+
+  async function generatePhotoThumbnail(file) {
+    var url = URL.createObjectURL(file);
+    var canvas = null;
+    try {
+      var img = new Image();
+      img.src = url;
+      await img.decode();
+      var scale = Math.min(1, 1024 / Math.max(img.width || 1, img.height || 1));
+      canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
+      canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      var dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+      return { dataUrl: dataUrl, width: canvas.width, height: canvas.height };
+    } finally {
+      URL.revokeObjectURL(url);
+      if (canvas) { canvas.width = 0; canvas.height = 0; }
+    }
+  }
+
+  function tallyPhotoMediaReport(items, recordsTotal, skippedCount, hitDiskFull) {
+    var thumbSaved = 0, thumbPending = 0, thumbFailed = 0;
+    var origSaved = 0, origPending = 0, origFailed = 0;
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it.thumbnailStatus === "saved") thumbSaved++;
+      else if (it.thumbnailStatus === "failed") thumbFailed++;
+      else if (it.thumbnailStatus === "pending") thumbPending++;
+
+      if (it.originalStatus === "saved") origSaved++;
+      else if (it.originalStatus === "failed") origFailed++;
+      else if (it.originalStatus === "pending") origPending++;
+    }
+    return {
+      batchSize: PHOTO_MEDIA_BATCH_SIZE,
+      records: { saved: recordsTotal, pending: 0, failed: 0 },
+      thumbnails: { saved: thumbSaved, pending: thumbPending, failed: thumbFailed, skipped: skippedCount || 0 },
+      originals: { saved: origSaved, pending: origPending, failed: origFailed, skipped: skippedCount || 0 },
+      diskFull: Boolean(hitDiskFull),
+      pendingRecoveryCount: photoMediaRecoveryItems.length
+    };
+  }
+
+  function upsertRecoveryItem(item) {
+    var idx = photoMediaRecoveryItems.findIndex(function (x) { return x.entryId === item.entryId; });
+    var snap = Object.assign(serializeRecoveryItem(item), {
+      hasFileHandle: activeSessionPhotoFiles.has(item.entryId),
+      needsReselect: !activeSessionPhotoFiles.has(item.entryId)
+    });
+    if (idx >= 0) photoMediaRecoveryItems[idx] = snap;
+    else photoMediaRecoveryItems.push(snap);
+  }
+
+  function removeRecoveryItem(entryId) {
+    photoMediaRecoveryItems = photoMediaRecoveryItems.filter(function (x) { return x.entryId !== entryId; });
+    activeSessionPhotoFiles.delete(entryId);
+  }
+
+  async function persistPhotoMediaItems(items, opts) {
+    opts = opts || {};
+    var recordsSavedTotal = opts.recordsSavedTotal != null ? opts.recordsSavedTotal : 0;
+    var hitDiskFull = false;
+    var anyOriginalSaved = false;
+
+    for (var start = 0; start < items.length; start += PHOTO_MEDIA_BATCH_SIZE) {
+      if (hitDiskFull) break;
+      var end = Math.min(items.length, start + PHOTO_MEDIA_BATCH_SIZE);
+      for (var i = start; i < end; i++) {
+        var item = items[i];
+        if (hitDiskFull) {
+          if (item.thumbnailStatus !== "saved") item.thumbnailStatus = "pending";
+          if (item.originalStatus !== "saved") item.originalStatus = "pending";
+          upsertRecoveryItem(item);
+          continue;
+        }
+
+        var file = activeSessionPhotoFiles.get(item.entryId) || null;
+        if (!file) {
+          item.hasFileHandle = false;
+          item.needsReselect = true;
+          if (item.thumbnailStatus !== "saved") item.thumbnailStatus = "pending";
+          if (item.originalStatus !== "saved") item.originalStatus = "pending";
+          upsertRecoveryItem(item);
+          continue;
+        }
+
+        var rawBuf = null;
+        var actualSha = "";
+        try {
+          rawBuf = await file.arrayBuffer();
+          actualSha = await computeSha256Hex(rawBuf);
+        } catch (readErr) {
+          activeSessionPhotoFiles.delete(item.entryId);
+          item.hasFileHandle = false;
+          item.needsReselect = true;
+          var rMsg = String((readErr && readErr.message) || "文件句柄不可读取");
+          if (item.thumbnailStatus !== "saved") { item.thumbnailStatus = "failed"; item.thumbnailError = rMsg; }
+          if (item.originalStatus !== "saved") { item.originalStatus = "failed"; item.originalError = rMsg; }
+          upsertRecoveryItem(item);
+          continue;
+        }
+
+        if (item.expectedSha256 && actualSha !== item.expectedSha256) {
+          activeSessionPhotoFiles.delete(item.entryId);
+          item.hasFileHandle = false;
+          item.needsReselect = true;
+          var mismatchMsg = "文件内容摘要不匹配";
+          if (item.thumbnailStatus !== "saved") { item.thumbnailStatus = "failed"; item.thumbnailError = mismatchMsg; }
+          if (item.originalStatus !== "saved") { item.originalStatus = "failed"; item.originalError = mismatchMsg; }
+          upsertRecoveryItem(item);
+          continue;
+        }
+        if (!item.expectedSha256) item.expectedSha256 = actualSha;
+
+        // 1) Thumbnail generation & persistence (independent of original so corrupt codec still retains original)
+        if (item.thumbnailStatus !== "saved") {
+          var thumbData = null;
+          try {
+            thumbData = await generatePhotoThumbnail(file);
+          } catch (decodeErr) {
+            item.thumbnailStatus = "failed";
+            item.thumbnailError = String((decodeErr && decodeErr.message) || "缩略图解码失败");
+          }
+          if (thumbData) {
+            try {
+              var thumbSha = await computeSha256Hex(new TextEncoder().encode(thumbData.dataUrl));
+              await workspace.saveMedia(item.entryId, {
+                dataUrl: thumbData.dataUrl,
+                mediaId: item.mediaId,
+                sha256: thumbSha,
+                width: thumbData.width,
+                height: thumbData.height,
+                createdAt: Date.now()
+              }, null);
+              localPhotos[item.entryId] = thumbData.dataUrl;
+              item.thumbnailStatus = "saved";
+              item.thumbnailError = "";
+            } catch (thumbWriteErr) {
+              var twMsg = String((thumbWriteErr && thumbWriteErr.message) || "缩略图保存失败");
+              item.thumbnailStatus = "failed";
+              item.thumbnailError = twMsg;
+              if (isDiskFullError(thumbWriteErr)) {
+                hitDiskFull = true;
+                if (item.originalStatus !== "saved") {
+                  item.originalStatus = "failed";
+                  item.originalError = twMsg;
+                }
+                upsertRecoveryItem(item);
+                break;
+              }
+            }
+          }
+        }
+
+        // 2) Original persistence -> emit starmap:photo-saved ONLY AFTER original truly lands in storage
+        if (!hitDiskFull && item.originalStatus !== "saved") {
+          try {
+            await workspace.saveMedia(item.entryId, null, {
+              mediaId: item.mediaId,
+              blob: file,
+              name: item.fileName || file.name,
+              type: item.fileType || file.type,
+              size: rawBuf.byteLength,
+              sha256: actualSha,
+              createdAt: Date.now()
+            });
+            item.originalStatus = "saved";
+            item.originalError = "";
+            anyOriginalSaved = true;
+            window.dispatchEvent(new CustomEvent("starmap:photo-saved", {
+              detail: { entryId: item.entryId, scope: workspace.scope, mediaId: item.mediaId }
+            }));
+          } catch (origWriteErr) {
+            var owMsg = String((origWriteErr && origWriteErr.message) || "原件保存失败");
+            item.originalStatus = "failed";
+            item.originalError = owMsg;
+            if (isDiskFullError(origWriteErr)) {
+              hitDiskFull = true;
+              upsertRecoveryItem(item);
+              break;
+            }
+          }
+        }
+
+        if (item.thumbnailStatus === "saved" && item.originalStatus === "saved") {
+          removeRecoveryItem(item.entryId);
+        } else {
+          upsertRecoveryItem(item);
+        }
+      }
+
+      // If disk full interrupted mid-batch, ensure all unattempted items stay explicitly pending in recovery manifest
+      if (hitDiskFull) {
+        for (var rem = start; rem < items.length; rem++) {
+          var remItem = items[rem];
+          if (remItem.thumbnailStatus === "saved" && remItem.originalStatus === "saved") continue;
+          if (remItem.thumbnailStatus !== "saved" && remItem.thumbnailStatus !== "failed") remItem.thumbnailStatus = "pending";
+          if (remItem.originalStatus !== "saved" && remItem.originalStatus !== "failed") remItem.originalStatus = "pending";
+          upsertRecoveryItem(remItem);
+        }
+      }
+
+      await savePhotoRecoveryManifest();
+      // Yield between bounded batches so UI and timers stay responsive
+      if (!hitDiskFull && end < items.length) {
+        await new Promise(function (resolve) { setTimeout(resolve, 0); });
+      }
+    }
+
+    var report = tallyPhotoMediaReport(items, recordsSavedTotal, 0, hitDiskFull);
+    lastPhotoImportReport = report;
+    return { report: report, anyOriginalSaved: anyOriginalSaved, hitDiskFull: hitDiskFull };
+  }
+
+  async function retryPendingPhotoMedia() {
+    if (photoRecoveryBusy || importCommitInFlight) return { ok: false, busy: true };
+    photoRecoveryBusy = true;
+    try {
+      await reconcilePhotoRecoveryOnBoot();
+      if (!photoMediaRecoveryItems.length) {
+        var emptyReport = tallyPhotoMediaReport([], 0, 0, false);
+        lastPhotoImportReport = emptyReport;
+        renderPhotoRecoveryPanel();
+        return Object.assign({ ok: true, needsReselect: false, missingHandleCount: 0, remainingCount: 0 }, emptyReport);
+      }
+
+      var withHandles = [];
+      var missingHandles = [];
+      for (var i = 0; i < photoMediaRecoveryItems.length; i++) {
+        var it = photoMediaRecoveryItems[i];
+        if (activeSessionPhotoFiles.has(it.entryId)) withHandles.push(Object.assign({}, it));
+        else missingHandles.push(it);
+      }
+
+      if (!withHandles.length) {
+        var isEn = appState.locale === "en";
+        var promptMsg = isEn
+          ? ("Cannot restore " + missingHandles.length + " photo file handles after restart. Click \"Reselect Missing Photos\" to fill only missing items without duplicating records.")
+          : ("无法恢复 " + missingHandles.length + " 张照片的文件句柄（重启后需重新授权），请点击「重新选择待补照片」仅补齐缺项，不会重复写入记录。");
+        setImportStatusBanner("photos", promptMsg, "warn");
+        renderPhotoRecoveryPanel(promptMsg);
+        showToast(promptMsg);
+        var pendingOnlyReport = tallyPhotoMediaReport(photoMediaRecoveryItems, 0, 0, false);
+        lastPhotoImportReport = pendingOnlyReport;
+        return Object.assign({
+          ok: false,
+          needsReselect: true,
+          missingHandleCount: missingHandles.length,
+          savedCount: 0,
+          remainingCount: photoMediaRecoveryItems.length,
+          report: pendingOnlyReport
+        }, pendingOnlyReport);
+      }
+
+      var outcome = await persistPhotoMediaItems(withHandles, { recordsSavedTotal: 0 });
+      if (outcome.anyOriginalSaved) {
+        window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+      }
+      renderPhotoRecoveryPanel();
+      renderAll();
+      var summary = formatPhotoTriStateSummary(outcome.report);
+      setImportStatusBanner("photos", summary, outcome.report.pendingRecoveryCount > 0 ? "error" : "warn");
+      showToast(summary);
+      return Object.assign({
+        ok: photoMediaRecoveryItems.length === 0,
+        needsReselect: photoMediaRecoveryItems.some(function (x) { return !activeSessionPhotoFiles.has(x.entryId); }),
+        missingHandleCount: photoMediaRecoveryItems.filter(function (x) { return !activeSessionPhotoFiles.has(x.entryId); }).length,
+        remainingCount: photoMediaRecoveryItems.length,
+        report: outcome.report
+      }, outcome.report);
+    } finally {
+      photoRecoveryBusy = false;
+    }
+  }
+
+  async function reselectPendingPhotoMedia(fileList) {
+    if (photoRecoveryBusy || importCommitInFlight) return { ok: false, busy: true };
+    photoRecoveryBusy = true;
+    try {
+      await reconcilePhotoRecoveryOnBoot();
+      var files = Array.from(fileList || []).filter(Boolean);
+      if (!photoMediaRecoveryItems.length || !files.length) {
+        return {
+          ok: photoMediaRecoveryItems.length === 0,
+          matchedCount: 0,
+          ignoredAlreadySavedCount: 0,
+          mismatchedCount: 0,
+          unmatchedCount: 0,
+          remainingCount: photoMediaRecoveryItems.length
+        };
+      }
+
+      var alreadySavedShas = new Set();
+      try {
+        var existingOriginals = await workspace.originals();
+        for (var o = 0; o < existingOriginals.length; o++) {
+          if (existingOriginals[o] && existingOriginals[o].sha256) alreadySavedShas.add(existingOriginals[o].sha256);
+        }
+      } catch (_) {}
+
+      var pendingByName = new Map();
+      for (var p = 0; p < photoMediaRecoveryItems.length; p++) {
+        var pit = photoMediaRecoveryItems[p];
+        if (pit.fileName) {
+          var arr = pendingByName.get(pit.fileName) || [];
+          arr.push(pit);
+          pendingByName.set(pit.fileName, arr);
+        }
+      }
+
+      var matchedItems = [];
+      var matchedEntryIds = new Set();
+      var ignoredAlreadySavedCount = 0;
+      var mismatchedCount = 0;
+      var unmatchedCount = 0;
+
+      for (var i = 0; i < files.length; i++) {
+        var file = files[i];
+        var buf;
+        try {
+          buf = await file.arrayBuffer();
+        } catch (_) {
+          unmatchedCount++;
+          continue;
+        }
+        var sha = await computeSha256Hex(buf);
+        // Strictly match pending items by exact content SHA-256 digest!
+        // Same filename + same byte length with different content MUST NOT match.
+        var match = null;
+        for (var k = 0; k < photoMediaRecoveryItems.length; k++) {
+          var cand = photoMediaRecoveryItems[k];
+          if (matchedEntryIds.has(cand.entryId)) continue;
+          if (cand.expectedSha256 && cand.expectedSha256 === sha) {
+            match = cand;
+            break;
+          }
+        }
+        if (match) {
+          matchedEntryIds.add(match.entryId);
+          activeSessionPhotoFiles.set(match.entryId, file);
+          match.hasFileHandle = true;
+          match.needsReselect = false;
+          matchedItems.push(Object.assign({}, match));
+        } else if (file.name && pendingByName.has(file.name)) {
+          mismatchedCount++;
+        } else if (alreadySavedShas.has(sha)) {
+          ignoredAlreadySavedCount++;
+        } else {
+          unmatchedCount++;
+        }
+      }
+
+      var outcome = null;
+      if (matchedItems.length) {
+        outcome = await persistPhotoMediaItems(matchedItems, { recordsSavedTotal: 0 });
+        if (outcome.anyOriginalSaved) {
+          window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+        }
+      }
+
+      var isEn = appState.locale === "en";
+      var noticeParts = [];
+      if (matchedItems.length) {
+        noticeParts.push(isEn
+          ? ("Matched & processed " + matchedItems.length + " missing photos (0 duplicate records)")
+          : ("已匹配并补齐 " + matchedItems.length + " 项缺失照片（0 重复记录）"));
+      }
+      if (ignoredAlreadySavedCount > 0) {
+        noticeParts.push(isEn
+          ? ("Ignored " + ignoredAlreadySavedCount + " already-persisted photos")
+          : ("跳过已入库照片 " + ignoredAlreadySavedCount + " 张"));
+      }
+      if (mismatchedCount > 0) {
+        noticeParts.push(isEn
+          ? ("Rejected " + mismatchedCount + " file(s) with mismatched SHA-256 content digest")
+          : ("拒绝 " + mismatchedCount + " 个内容摘要不匹配的文件（同名同长度但内容不同不予误配）"));
+      }
+      var notice = noticeParts.join(" · ");
+      if (notice) {
+        setImportStatusBanner("photos", notice, mismatchedCount > 0 || photoMediaRecoveryItems.length > 0 ? "error" : "warn");
+        showToast(notice);
+      }
+      renderPhotoRecoveryPanel(notice || undefined);
+      renderAll();
+      return {
+        ok: photoMediaRecoveryItems.length === 0 && mismatchedCount === 0,
+        matchedCount: matchedItems.length,
+        ignoredAlreadySavedCount: ignoredAlreadySavedCount,
+        mismatchedCount: mismatchedCount,
+        unmatchedCount: unmatchedCount,
+        remainingCount: photoMediaRecoveryItems.length,
+        report: outcome ? outcome.report : null
+      };
+    } finally {
+      photoRecoveryBusy = false;
+      if (el("import-recovery-photo-input")) el("import-recovery-photo-input").value = "";
+    }
   }
 
   async function handleImportPhotoFiles(fileList) {
-    if (!localIO || !fileList || !fileList.length) return;
-    pendingPhotoImport = [];
-    var files = Array.from(fileList).filter(function (f) { return !f.type || f.type.startsWith("image/"); });
+    if (!localIO) return null;
+    var mySession = importSessionId;
+    var mySeq = ++photoReadSeq;
+    var myInputVer = ++photoInputVersion;
+    var targetLayerId = getImportTargetLayerId();
+    var wsRef = workspace;
+    invalidateImportBatch("photos", "clear");
+
+    if (!fileList || !fileList.length) {
+      invalidateImportBatch("photos", "empty_input");
+      return null;
+    }
+    var files = Array.from(fileList).filter(function (f) { return f && (!f.type || f.type.startsWith("image/")); });
+    if (!files.length) {
+      invalidateImportBatch("photos", "parse_failed");
+      return null;
+    }
+
+    var parsedItems = [];
+    var fileKeys = [];
     for (var i = 0; i < files.length; i++) {
       var file = files[i];
-      var baseTitle = String(file.name || ("照片 " + (i + 1))).replace(/\.[^.]+$/, "");
-      var buf = await file.arrayBuffer();
+      var buf;
+      try {
+        buf = await file.arrayBuffer();
+      } catch (err) {
+        if (mySession !== importSessionId || mySeq !== photoReadSeq || wsRef !== workspace) {
+          return { ok: false, stale: true };
+        }
+        invalidateImportBatch("photos", "parse_failed", {
+          statusMessage: (appState.locale === "en" ? "Failed to read photo: " : "读取照片失败：") + (file.name || ("#" + (i + 1)))
+        });
+        return { ok: false, error: err && err.message ? err.message : "read_failed" };
+      }
+      if (mySession !== importSessionId || mySeq !== photoReadSeq || wsRef !== workspace || targetLayerId !== getImportTargetLayerId()) {
+        return { ok: false, stale: true };
+      }
       var exif = localIO.parseExifFromJpeg(buf);
-      pendingPhotoImport.push({
+      var sha256 = await computeSha256Hex(buf);
+      if (mySession !== importSessionId || mySeq !== photoReadSeq || wsRef !== workspace || targetLayerId !== getImportTargetLayerId()) {
+        return { ok: false, stale: true };
+      }
+      var baseTitle = String(file.name || ("照片 " + (i + 1))).replace(/\.[^.]+$/, "");
+      fileKeys.push(describeFileKey(file) + "|" + sha256);
+      parsedItems.push({
         selected: true,
+        rowIndex: i,
+        plannedEntryId: generateUuidV4(),
+        plannedMediaId: generateUuidV4(),
+        fileName: String(file.name || (baseTitle + ".jpg")),
+        fileSize: buf.byteLength,
+        fileType: String(file.type || ""),
+        sha256: sha256,
         title: baseTitle,
         lat: exif.hasGps ? exif.lat : null,
         lon: exif.hasGps ? exif.lon : null,
@@ -5653,10 +7944,37 @@
         file: file
       });
     }
-    renderImportPreview(pendingPhotoImport, "imp-photo-summary", "imp-photo-preview", "btn-imp-photos-commit");
+
+    if (mySession !== importSessionId || mySeq !== photoReadSeq || wsRef !== workspace || targetLayerId !== getImportTargetLayerId()) {
+      return { ok: false, stale: true };
+    }
+
+    annotateImportReviewFlags(parsedItems, targetLayerId);
+    var sourceSig = hashStringPair(fileKeys.join("\n"));
+    var batch = createEmptyImportBatch("photos");
+    batch.status = "ready";
+    batch.valid = true;
+    batch.batchId = generateUuidV4();
+    batch.sessionId = mySession;
+    batch.readSeq = mySeq;
+    batch.inputVersion = myInputVer;
+    batch.sourceKind = "photos";
+    batch.sourceKey = sourceSig;
+    batch.format = "photos";
+    batch.rawDigest = sourceSig;
+    batch.targetLayerId = targetLayerId;
+    batch.items = parsedItems;
+    batch.workspaceRef = wsRef;
+    importState.photos = batch;
+    syncLegacyPendingArrays("photos");
+    setImportStatusBanner("photos", "");
+    renderImportPreviewForKind("photos");
+    if (el("import-photo-input")) el("import-photo-input").value = "";
+    if (el("import-folder-input")) el("import-folder-input").value = "";
+    return { ok: true, count: parsedItems.length, batchId: batch.batchId };
   }
 
-  function renderPdfInspectionPanel(pdfRes, filename, extractedCount) {
+  function renderPdfInspectionPanel(pdfRes, filename, extractedCount, bindingMeta) {
     var panel = el("imp-pdf-panel");
     if (!panel) return;
     if (!pdfRes) {
@@ -5717,7 +8035,14 @@
     }
     var saveNoteBtn = el("btn-imp-pdf-save-note");
     if (saveNoteBtn) {
+      var noteEntryId = generateUuidV4();
+      var noteBatchKey = "pdf-note:" + noteEntryId;
       saveNoteBtn.onclick = function () {
+        if (!bindingMeta || bindingMeta.sessionId !== importSessionId || bindingMeta.readSeq !== fileReadSeq ||
+            bindingMeta.targetLayerId !== getImportTargetLayerId() || bindingMeta.workspaceRef !== workspace) {
+          showToast(describeInvalidReason("input_changed"));
+          return;
+        }
         var baseName = String(safeName).replace(/\.pdf$/i, "") || (isEn ? "PDF Guide" : "PDF 攻略");
         var blocks = isScanned
           ? [{ id: generateUuidV4(), type: "callout", text: (isEn ? "Scanned PDF detected (" : "扫描型 PDF（") + pdfRes.totalPages + (isEn ? " pages, no text layer). Add coordinates or OCR notes manually." : " 页，无文字层）。请手动补录地点或使用多模态 OCR。") }]
@@ -5725,8 +8050,10 @@
               { id: generateUuidV4(), type: "heading", text: baseName },
               { id: generateUuidV4(), type: "paragraph", text: (pdfRes.text || "").slice(0, 4000) }
             ];
-        commitImportedRecords([{
+        commitStandaloneRecordBatch(noteBatchKey, bindingMeta.targetLayerId, [{
           selected: true,
+          rowIndex: 0,
+          plannedEntryId: noteEntryId,
           title: baseName,
           lat: null,
           lon: null,
@@ -5735,119 +8062,382 @@
             ? (isEn ? ("Scanned PDF (" + pdfRes.totalPages + " pages, OCR required)") : ("扫描型 PDF（" + pdfRes.totalPages + " 页，待识别）"))
             : (pdfRes.text || "").slice(0, 280),
           extraValues: { _blocks: blocks }
-        }], false);
+        }]);
       };
     }
   }
 
-  async function handleImportPdfBuffer(arrayBuffer, filename) {
+  async function handleImportPdfBuffer(arrayBuffer, filename, internalCtx) {
     if (!docParsers || typeof docParsers.extractPdfTextLayer !== "function") {
       showToast(appState.locale === "en" ? "Local PDF parser unavailable" : "本地 PDF 解析模块未就绪");
       return null;
     }
+    var mySession = internalCtx ? internalCtx.sessionId : importSessionId;
+    var mySeq = internalCtx ? internalCtx.readSeq : (++fileReadSeq);
+    var myInputVer = internalCtx ? internalCtx.inputVersion : (++fileInputVersion);
+    var targetLayerId = internalCtx ? internalCtx.targetLayerId : getImportTargetLayerId();
+    var wsRef = internalCtx ? internalCtx.workspaceRef : workspace;
+    var sourceKey = internalCtx ? internalCtx.sourceKey : ("pdf:" + String(filename || "document.pdf") + ":" + (arrayBuffer ? arrayBuffer.byteLength : 0));
+
+    if (!internalCtx) {
+      fileColumnDraft = null;
+      invalidateImportBatch("file", "clear");
+    }
+
     var pdfRes = await docParsers.extractPdfTextLayer(arrayBuffer);
+    if (mySession !== importSessionId || mySeq !== fileReadSeq || wsRef !== workspace || targetLayerId !== getImportTargetLayerId()) {
+      return { ok: false, stale: true };
+    }
     if (!pdfRes || !pdfRes.ok) {
+      invalidateImportBatch("file", "parse_failed", {
+        statusMessage: (pdfRes && pdfRes.error) || (appState.locale === "en" ? "Invalid PDF file" : "无效的 PDF 文件")
+      });
       showToast((pdfRes && pdfRes.error) || (appState.locale === "en" ? "Invalid PDF file" : "无效的 PDF 文件"));
       return pdfRes;
     }
-    pendingPdfInspection = Object.assign({ filename: filename || "document.pdf" }, pdfRes);
+
+    var safeFilename = filename || "document.pdf";
+    pendingPdfInspection = Object.assign({ filename: safeFilename, sessionId: mySession, readSeq: mySeq, targetLayerId: targetLayerId }, pdfRes);
     var extracted = (!pdfRes.needsMultimodalOcr && typeof docParsers.extractGeoLinesFromPdfText === "function")
       ? docParsers.extractGeoLinesFromPdfText(pdfRes.text)
       : [];
-    pendingFileImport = extracted.map(function (r) { return Object.assign({ selected: true }, r); });
-    renderPdfInspectionPanel(pdfRes, filename, pendingFileImport.length);
+    var parsedItems = extracted.map(function (r, idx) {
+      return Object.assign({ selected: true, rowIndex: idx, plannedEntryId: generateUuidV4() }, r);
+    });
+    annotateImportReviewFlags(parsedItems, targetLayerId);
     var isEn = appState.locale === "en";
-    var summaryText = pendingFileImport.length > 0
+    var summaryText = parsedItems.length > 0
       ? (isEn
-        ? ("PDF text layer · Extracted " + pendingFileImport.length + " coordinate places · 0 bytes uploaded")
-        : ("PDF 文本层预解析 · 自动识别 " + pendingFileImport.length + " 处含坐标地点 · 0 字节上传"))
+        ? ("PDF text layer · Extracted " + parsedItems.length + " coordinate places · 0 bytes uploaded")
+        : ("PDF 文本层预解析 · 自动识别 " + parsedItems.length + " 处含坐标地点 · 0 字节上传"))
       : "";
-    renderImportPreview(pendingFileImport, "imp-file-summary", "imp-file-preview", "btn-imp-file-commit", summaryText);
+
+    var batch = createEmptyImportBatch("file");
+    batch.status = parsedItems.length > 0 ? "ready" : "empty";
+    batch.valid = parsedItems.length > 0;
+    batch.batchId = generateUuidV4();
+    batch.sessionId = mySession;
+    batch.readSeq = mySeq;
+    batch.inputVersion = myInputVer;
+    batch.sourceKind = "pdf";
+    batch.sourceKey = sourceKey;
+    batch.format = "pdf";
+    batch.rawText = null;
+    batch.rawDigest = hashStringPair(sourceKey + "|" + (pdfRes.text || ""));
+    batch.targetLayerId = targetLayerId;
+    batch.items = parsedItems;
+    batch.summaryOverride = summaryText;
+    batch.workspaceRef = wsRef;
+    importState.file = batch;
+    syncLegacyPendingArrays("file");
+
+    clearImportFileColumnsUi();
+    setImportStatusBanner("file", "");
+    renderPdfInspectionPanel(pdfRes, safeFilename, parsedItems.length, {
+      sessionId: mySession,
+      readSeq: mySeq,
+      targetLayerId: targetLayerId,
+      workspaceRef: wsRef
+    });
+    renderImportPreviewForKind("file");
     window.dispatchEvent(new CustomEvent("starmap:import-pdf-inspected", {
-      detail: { filename: filename || "document.pdf", result: pdfRes, extractedCount: pendingFileImport.length }
+      detail: { filename: safeFilename, result: pdfRes, extractedCount: parsedItems.length }
     }));
     return pdfRes;
   }
 
   async function handleImportDataFile(file) {
     if (!file) return null;
+    var mySession = importSessionId;
+    var mySeq = ++fileReadSeq;
+    var myInputVer = ++fileInputVersion;
+    var targetLayerId = getImportTargetLayerId();
+    var wsRef = workspace;
     var name = String(file.name || "");
+    var sourceKey = describeFileKey(file);
+    fileColumnDraft = null;
+    invalidateImportBatch("file", "clear");
+
     var isPdf = /\.pdf$/i.test(name) || String(file.type || "").toLowerCase() === "application/pdf";
     if (isPdf) {
-      var buf = await file.arrayBuffer();
-      return handleImportPdfBuffer(buf, name);
+      var buf;
+      try {
+        buf = await file.arrayBuffer();
+      } catch (err) {
+        if (mySession !== importSessionId || mySeq !== fileReadSeq || wsRef !== workspace) return { ok: false, stale: true };
+        invalidateImportBatch("file", "parse_failed", { statusMessage: String((err && err.message) || "PDF 读取失败") });
+        return { ok: false, error: err && err.message };
+      }
+      if (mySession !== importSessionId || mySeq !== fileReadSeq || wsRef !== workspace || targetLayerId !== getImportTargetLayerId()) {
+        return { ok: false, stale: true };
+      }
+      if (el("import-data-file")) el("import-data-file").value = "";
+      return handleImportPdfBuffer(buf, name, {
+        sessionId: mySession,
+        readSeq: mySeq,
+        inputVersion: myInputVer,
+        targetLayerId: targetLayerId,
+        workspaceRef: wsRef,
+        sourceKey: sourceKey
+      });
     }
-    var txt = await file.text();
+
+    var txt;
+    try {
+      txt = await file.text();
+    } catch (err) {
+      if (mySession !== importSessionId || mySeq !== fileReadSeq || wsRef !== workspace) return { ok: false, stale: true };
+      invalidateImportBatch("file", "parse_failed", { statusMessage: String((err && err.message) || "文件读取失败") });
+      return { ok: false, error: err && err.message };
+    }
+    if (mySession !== importSessionId || mySeq !== fileReadSeq || wsRef !== workspace || targetLayerId !== getImportTargetLayerId()) {
+      return { ok: false, stale: true };
+    }
     if (el("import-data-paste")) el("import-data-paste").value = txt;
-    return handleImportDataText(txt, name);
+    if (el("import-data-file")) el("import-data-file").value = "";
+    return handleImportDataText(txt, name, {
+      sessionId: mySession,
+      readSeq: mySeq,
+      inputVersion: myInputVer,
+      targetLayerId: targetLayerId,
+      workspaceRef: wsRef,
+      sourceKind: "file",
+      sourceKey: sourceKey
+    });
   }
 
-  function handleImportDataText(text, filename) {
-    if (!localIO && !docParsers) return;
-    pendingPdfInspection = null;
-    renderPdfInspectionPanel(null);
-    var trimmed = String(text || "").trim();
+  function handleImportDataText(text, filename, internalCtx) {
+    if (!localIO && !docParsers) return null;
+    var mySession = internalCtx ? internalCtx.sessionId : importSessionId;
+    var mySeq = internalCtx ? internalCtx.readSeq : (++fileReadSeq);
+    var myInputVer = internalCtx ? internalCtx.inputVersion : (++fileInputVersion);
+    var targetLayerId = internalCtx ? internalCtx.targetLayerId : getImportTargetLayerId();
+    var wsRef = internalCtx ? internalCtx.workspaceRef : workspace;
+    var rawText = String(text == null ? "" : text);
+    var trimmed = rawText.trim();
+
+    if (el("import-data-paste") && el("import-data-paste").value !== rawText) {
+      el("import-data-paste").value = rawText;
+    }
+
     if (!trimmed) {
+      fileColumnDraft = null;
+      invalidateImportBatch("file", "empty_input");
       showToast(appState.locale === "en" ? "Select a file or paste GPX / KML / CSV / GeoJSON content first" : "请先选择文件或粘贴 GPX / KML / CSV / GeoJSON 内容");
       return null;
     }
+
     var fname = String(filename || "");
     var isGpx = /\.gpx$/i.test(fname) || /<gpx\b/i.test(trimmed);
     var isKml = !isGpx && (/\.kml$/i.test(fname) || /<kml\b/i.test(trimmed) || /<Placemark\b/i.test(trimmed));
     var isJson = !isGpx && !isKml && (trimmed[0] === "{" || trimmed[0] === "[" || /\.geo?json$/i.test(fname));
     var parsed;
+    var csvSelectedColumns = null;
     if (isGpx && docParsers && typeof docParsers.parseGpxText === "function") {
+      fileColumnDraft = null;
       parsed = docParsers.parseGpxText(trimmed);
     } else if (isKml && docParsers && typeof docParsers.parseKmlText === "function") {
+      fileColumnDraft = null;
       parsed = docParsers.parseKmlText(trimmed);
     } else if (isJson && localIO) {
+      fileColumnDraft = null;
       parsed = localIO.parseGeoJsonText(trimmed);
+      if (parsed && parsed.ok && parsed.format === "starmap_backup") {
+        // Route StarMap full backup files to the lossless Backup Restore flow so relations & attachments are preserved
+        if (el("import-data-paste")) el("import-data-paste").value = "";
+        invalidateImportBatch("file", "clear");
+        setImportTab("backup");
+        return stageBackupRestoreFromText(trimmed, fname || "backup.starmap.json", {
+          sessionId: mySession,
+          readSeq: ++backupReadSeq,
+          workspaceRef: wsRef
+        });
+      }
     } else if (localIO) {
-      parsed = localIO.parseCsvText(trimmed);
+      var targetLayerForCsv = getImportTargetLayer(targetLayerId);
+      var inspected = typeof localIO.inspectCsvColumns === "function"
+        ? localIO.inspectCsvColumns(trimmed, targetLayerForCsv)
+        : null;
+      if (inspected && inspected.ok) {
+        var useExistingDraft = Boolean(
+          fileColumnDraft &&
+          Array.isArray(fileColumnDraft.headers) &&
+          fileColumnDraft.headers.join("\u001f") === inspected.headers.join("\u001f") &&
+          fileColumnDraft.targetLayerId === targetLayerId &&
+          Array.isArray(fileColumnDraft.plan) &&
+          fileColumnDraft.plan.length > 0
+        );
+        var planToUse = useExistingDraft ? fileColumnDraft.plan : inspected.columnPlan;
+        parsed = localIO.parseCsvText(trimmed, {
+          columnPlan: planToUse,
+          targetLayer: targetLayerForCsv
+        });
+        if (Array.isArray(parsed.columnPlan) && parsed.columnPlan.length) {
+          csvSelectedColumns = parsed.columnPlan
+            .filter(function (p) { return p.mode !== "ignore"; })
+            .map(function (p) { return p.column; });
+          fileColumnDraft = {
+            headers: inspected.headers.slice(),
+            targetLayerId: targetLayerId,
+            selectedColumns: csvSelectedColumns.slice(),
+            plan: cloneDeep(parsed.columnPlan)
+          };
+        } else {
+          fileColumnDraft = null;
+        }
+      } else {
+        fileColumnDraft = null;
+        parsed = inspected ? { ok: false, error: inspected.error, records: [] } : localIO.parseCsvText(trimmed);
+      }
     } else {
+      fileColumnDraft = null;
       parsed = { ok: false, error: "Parser unavailable", records: [] };
     }
-    if (!parsed.ok) {
-      showToast(parsed.error || (appState.locale === "en" ? "Parse failed" : "解析失败"));
+
+    if (!parsed || !parsed.ok) {
+      var keepCols = Boolean(fileColumnDraft && parsed && Array.isArray(parsed.headers) && parsed.headers.length);
+      invalidateImportBatch("file", "parse_failed", {
+        keepColumnsUi: keepCols,
+        keepColumnDraft: keepCols,
+        statusMessage: (parsed && parsed.error) || (appState.locale === "en" ? "Parse failed" : "解析失败")
+      });
+      if (keepCols) renderImportFileColumns(fileColumnDraft.headers, fileColumnDraft.selectedColumns, fileColumnDraft.plan);
+      showToast((parsed && parsed.error) || (appState.locale === "en" ? "Parse failed" : "解析失败"));
       return parsed;
     }
-    pendingFileImport = (parsed.records || []).map(function (r) {
-      return Object.assign({ selected: true }, r);
+
+    var records = parsed.records || [];
+    if (!records.length) {
+      invalidateImportBatch("file", "parse_failed", {
+        statusMessage: appState.locale === "en" ? "No importable rows found" : "未解析到可导入的有效记录"
+      });
+      return parsed;
+    }
+
+    pendingPdfInspection = null;
+    renderPdfInspectionPanel(null);
+
+    var parsedItems = records.map(function (r, idx) {
+      return Object.assign({ selected: true, rowIndex: idx, plannedEntryId: generateUuidV4() }, r);
     });
+    annotateImportReviewFlags(parsedItems, targetLayerId);
+
     var isEn = appState.locale === "en";
-    var withGps = pendingFileImport.filter(function (it) { return typeof it.lat === "number" && typeof it.lon === "number"; }).length;
+    var withGps = parsedItems.filter(function (it) { return typeof it.lat === "number" && typeof it.lon === "number"; }).length;
     var summaryOverride = "";
     if (parsed.format === "gpx") {
       var trkCount = (parsed.tracks || []).length;
       var trkPts = (parsed.tracks || []).reduce(function (s, trk) { return s + (trk.pointCount || 0); }, 0);
       summaryOverride = isEn
-        ? ("GPX parsed · " + pendingFileImport.length + " items" + (trkCount ? (" (" + trkCount + " tracks · " + trkPts + " pts)") : "") + " · " + withGps + " placed · 0 AI cost")
-        : ("GPX 解析完成 · 共 " + pendingFileImport.length + " 条记录" + (trkCount ? ("（含 " + trkCount + " 条轨迹 · " + trkPts + " 个轨迹点）") : "") + " · 精确坐标 " + withGps + " 条 · 0 AI 消耗");
+        ? ("GPX parsed · " + parsedItems.length + " items" + (trkCount ? (" (" + trkCount + " tracks · " + trkPts + " pts)") : "") + " · " + withGps + " placed · 0 AI cost")
+        : ("GPX 解析完成 · 共 " + parsedItems.length + " 条记录" + (trkCount ? ("（含 " + trkCount + " 条轨迹 · " + trkPts + " 个轨迹点）") : "") + " · 精确坐标 " + withGps + " 条 · 0 AI 消耗");
     } else if (parsed.format === "kml") {
       summaryOverride = isEn
-        ? ("KML parsed · " + pendingFileImport.length + " placemarks · " + withGps + " placed (auto-centroids) · 0 AI cost")
-        : ("KML 解析完成 · 共 " + pendingFileImport.length + " 处地标 · 含精确坐标 " + withGps + " 条（含质心计算）· 0 AI 消耗");
+        ? ("KML parsed · " + parsedItems.length + " placemarks · " + withGps + " placed (auto-centroids) · 0 AI cost")
+        : ("KML 解析完成 · 共 " + parsedItems.length + " 处地标 · 含精确坐标 " + withGps + " 条（含质心计算）· 0 AI 消耗");
     }
-    renderImportPreview(pendingFileImport, "imp-file-summary", "imp-file-preview", "btn-imp-file-commit", summaryOverride);
+
+    var headers = Array.isArray(parsed.headers) ? parsed.headers.slice() : [];
+    var parsedPlan = Array.isArray(parsed.columnPlan) ? cloneDeep(parsed.columnPlan) : null;
+    var selCols = headers.length ? (csvSelectedColumns || parsed.selectedColumns || headers.slice()) : null;
+    if (headers.length) {
+      fileColumnDraft = {
+        headers: headers.slice(),
+        targetLayerId: targetLayerId,
+        selectedColumns: selCols.slice(),
+        plan: parsedPlan ? cloneDeep(parsedPlan) : null
+      };
+      renderImportFileColumns(headers, selCols, parsedPlan);
+    } else {
+      clearImportFileColumnsUi();
+    }
+
+    var batch = createEmptyImportBatch("file");
+    batch.status = "ready";
+    batch.valid = true;
+    batch.batchId = generateUuidV4();
+    batch.sessionId = mySession;
+    batch.readSeq = mySeq;
+    batch.inputVersion = myInputVer;
+    batch.sourceKind = (internalCtx && internalCtx.sourceKind) || (fname ? "sample" : "text");
+    batch.sourceKey = (internalCtx && internalCtx.sourceKey) || (fname || "paste");
+    batch.format = parsed.format || "";
+    batch.rawText = rawText;
+    batch.rawDigest = hashStringPair(rawText);
+    batch.targetLayerId = targetLayerId;
+    batch.headers = headers;
+    batch.selectedColumns = selCols ? selCols.slice() : null;
+    batch.columnPlan = parsedPlan;
+    batch.newFieldsToCreate = Array.isArray(parsed.newFieldsToCreate) ? cloneDeep(parsed.newFieldsToCreate) : [];
+    batch.columnSignature = getColumnSignature(headers, selCols, parsedPlan);
+    batch.items = parsedItems;
+    batch.summaryOverride = summaryOverride;
+    batch.workspaceRef = wsRef;
+    importState.file = batch;
+    syncLegacyPendingArrays("file");
+    setImportStatusBanner("file", "");
+    renderImportPreviewForKind("file");
     return parsed;
   }
 
-  async function commitImportedRecords(items, attachCovers) {
-    var chosen = (items || []).filter(function (it) { return it.selected !== false; });
-    if (!chosen.length) return 0;
-    var layerId = appState.activeLayerId;
-    if (!appState.recordsByLayer[layerId]) appState.recordsByLayer[layerId] = [];
-    var created = [];
-    var coverJobs = [];
-    chosen.forEach(function (it) {
-      var eid = generateUuidV4();
-      var vals = Object.assign({}, it.extraValues || {}, {
+  function buildPreparedLayerForImport(batch, layerId) {
+    var newFields = batch && Array.isArray(batch.newFieldsToCreate) ? batch.newFieldsToCreate : [];
+    if (!newFields.length) return [];
+    var targetLayer = getImportTargetLayer(layerId);
+    if (!targetLayer || targetLayer.layerId !== layerId) return [];
+    var def = model.layer(targetLayer);
+    var added = [];
+    for (var i = 0; i < newFields.length; i++) {
+      var nf = newFields[i];
+      if (!nf || !nf.key) continue;
+      if (def.fields.some(function (f) { return f.key === nf.key; })) continue;
+      var fieldObj = {
+        key: nf.key,
+        label: typeof nf.label === "string" ? { "zh-Hans": nf.label } : cloneDeep(nf.label || { "zh-Hans": nf.key }),
+        type: nf.type || "text",
+        required: false,
+        searchable: nf.searchable !== false
+      };
+      def.fields.push(fieldObj);
+      added.push(fieldObj.key);
+    }
+    if (!added.length) return [];
+    if (Array.isArray(def.views)) {
+      def.views = def.views.map(function (v) {
+        if (v && v.id === "table" && Array.isArray(v.columns)) {
+          var nextCols = v.columns.slice();
+          added.forEach(function (k) { if (!nextCols.includes(k)) nextCols.push(k); });
+          return Object.assign({}, v, { columns: nextCols });
+        }
+        return v;
+      });
+    }
+    if (Array.isArray(def.panels)) {
+      def.panels = def.panels.map(function (p) {
+        if (p && p.id === "place" && Array.isArray(p.fieldKeys)) {
+          var nextKeys = p.fieldKeys.slice();
+          added.forEach(function (k) { if (!nextKeys.includes(k)) nextKeys.push(k); });
+          return Object.assign({}, p, { fieldKeys: nextKeys });
+        }
+        return p;
+      });
+    }
+    def.definitionRevision = (def.definitionRevision || 1) + 1;
+    return [def];
+  }
+
+  function buildPreparedRecordsForImport(chosen, layerId) {
+    return chosen.map(function (it) {
+      var eid = it.plannedEntryId || (it.plannedEntryId = generateUuidV4());
+      var vals = Object.assign({}, it.extraValues ? cloneDeep(it.extraValues) : {}, {
         f_title: it.title,
         f_status: it.status || "visited",
         f_date: it.date || undefined
       });
       if (!vals.f_date) delete vals.f_date;
-      var rec = {
+      delete vals._sourceFile;
+      delete vals._rawCsv;
+      return {
         entryId: eid,
         layerId: layerId,
         title: it.title || "导入地点",
@@ -5860,42 +8450,392 @@
         note: it.note || "",
         values: vals
       };
-      appState.recordsByLayer[layerId].unshift(rec);
-      created.push(rec);
-      if (attachCovers && it.file) {
-        coverJobs.push({ entryId: eid, file: it.file });
-      }
     });
+  }
 
-    await persist([], created, appState.locale === "en"
-      ? ("Imported " + created.length + " records into \"" + getActiveLayer().displayName + "\"")
-      : ("已批量导入 " + created.length + " 条记录到「" + getActiveLayer().displayName + "」"));
+  function computeBatchCommitKey(batch, chosen) {
+    var indices = chosen.map(function (it) { return it.rowIndex; }).join(",");
+    return [
+      batch.batchId || "",
+      batch.targetLayerId || "",
+      batch.rawDigest || "",
+      batch.columnSignature || "",
+      indices
+    ].join("|");
+  }
 
-    // Optionally generate compressed local cover thumbnails for imported photos
-    for (var j = 0; j < Math.min(coverJobs.length, 30); j++) {
-      var job = coverJobs[j];
-      try {
-        var url = URL.createObjectURL(job.file);
-        var img = new Image();
-        img.src = url;
-        await img.decode();
-        var scale = Math.min(1, 1024 / Math.max(img.width, img.height));
-        var canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-        var dataUrl = canvas.toDataURL("image/jpeg", 0.82);
-        URL.revokeObjectURL(url);
-        var mid = generateUuidV4();
-        await workspace.saveMedia(job.entryId, { dataUrl: dataUrl, mediaId: mid, createdAt: Date.now() }, { mediaId: mid, blob: job.file, name: job.file.name, type: job.file.type, createdAt: Date.now() });
-        localPhotos[job.entryId] = dataUrl;
-      } catch (_) {}
+  function revalidateImportBatch(kind, allowRetryStates) {
+    var batch = importState[kind];
+    if (failed) return { ok: false, reason: "workspace_failed", invalidate: false };
+    if (importCommitInFlight) return { ok: false, reason: "already_committing", invalidate: false };
+    if (!batch || !batch.items.length) return { ok: false, reason: "empty", invalidate: false };
+    var allowedStatus = batch.status === "ready" ||
+      (allowRetryStates && (batch.status === "receipt_unknown" || batch.status === "failed"));
+    if (!allowedStatus) return { ok: false, reason: batch.status || "invalidated", invalidate: false };
+    if (batch.workspaceRef !== workspace) return { ok: false, reason: "workspace_reloaded", invalidate: true };
+    if (batch.sessionId !== importSessionId) return { ok: false, reason: "session_closed", invalidate: true };
+    var liveReadSeq = kind === "photos" ? photoReadSeq : fileReadSeq;
+    var liveInputVer = kind === "photos" ? photoInputVersion : fileInputVersion;
+    if (batch.readSeq !== liveReadSeq || batch.inputVersion !== liveInputVer) {
+      return { ok: false, reason: "input_changed", invalidate: true };
+    }
+    var liveTargetLayerId = getImportTargetLayerId();
+    if (!batch.targetLayerId || batch.targetLayerId !== liveTargetLayerId || batch.targetLayerId !== appState.activeLayerId ||
+        !workspace || !workspace.rows.layers.has(batch.targetLayerId)) {
+      return { ok: false, reason: "layer_changed", invalidate: true };
+    }
+    if (kind === "file") {
+      if (batch.sourceKind !== "pdf") {
+        var pasteEl = el("import-data-paste");
+        if (pasteEl && String(pasteEl.value || "") !== String(batch.rawText || "")) {
+          return { ok: false, reason: "input_changed", invalidate: true };
+        }
+      }
+      if (getLiveFileColumnSignature(batch) !== batch.columnSignature) {
+        return { ok: false, reason: "columns_changed", invalidate: true };
+      }
+      if (Array.isArray(batch.columnPlan) && batch.columnPlan.some(function (p) { return !p || p.mode === "unassigned" || Boolean(p.error); })) {
+        return { ok: false, reason: "columns_changed", invalidate: true };
+      }
+    }
+    var chosen = batch.items.filter(function (it) { return it.selected !== false; });
+    if (!chosen.length) return { ok: false, reason: "no_selection", invalidate: false };
+    var commitKey = batch.commitKey || computeBatchCommitKey(batch, chosen);
+    if (batch.status === "ready" && committedImportBatchKeys.has(commitKey)) {
+      return { ok: false, reason: "already_committed", invalidate: false };
+    }
+    return { ok: true, batch: batch, chosen: chosen, commitKey: commitKey };
+  }
+
+  function isAmbiguousReceiptError(err) {
+    var msg = String((err && err.message) || err || "").toLowerCase();
+    return msg.indexOf("确认") >= 0 || msg.indexOf("timeout") >= 0 || msg.indexOf("receipt") >= 0 ||
+      msg.indexOf("回执") >= 0 || msg.indexOf("version") >= 0 || msg.indexOf("版本") >= 0;
+  }
+
+  async function readPersistedEntryIdsReadOnly(ws) {
+    var entryIds = new Set();
+    var layersById = new Map();
+    var page = await ws.storage(undefined, {});
+    if (Array.isArray(page.layers)) {
+      for (var l = 0; l < page.layers.length; l++) {
+        if (page.layers[l] && page.layers[l].layerId) layersById.set(page.layers[l].layerId, page.layers[l]);
+      }
+    }
+    if (Array.isArray(page.entries)) {
+      for (var i = 0; i < page.entries.length; i++) {
+        if (page.entries[i] && page.entries[i].entryId) entryIds.add(page.entries[i].entryId);
+      }
+      return { version: page.version, entryIds: entryIds, layersById: layersById };
+    }
+    var version = page.version;
+    for (;;) {
+      if (page.version !== version || !Array.isArray(page.records)) {
+        throw Error("资料库版本已变化，请重试核对");
+      }
+      for (var j = 0; j < page.records.length; j++) {
+        if (page.records[j] && page.records[j][0]) entryIds.add(page.records[j][0]);
+      }
+      if (page.next === null) break;
+      page = await ws.storage(undefined, { version: version, after: page.next });
+    }
+    return { version: version, entryIds: entryIds, layersById: layersById };
+  }
+
+  function applyConfirmedImportRecordsToState(layerId, records, savedLayers) {
+    clearSelection();
+    pinData = null;
+    var schemaChanged = false;
+    if (Array.isArray(savedLayers) && savedLayers.length) {
+      savedLayers.forEach(function (nextDef) {
+        var idxL = appState.layers.findIndex(function (l) { return l.layerId === nextDef.layerId; });
+        if (idxL >= 0) appState.layers[idxL] = cloneDeep(nextDef);
+        else appState.layers.push(cloneDeep(nextDef));
+      });
+      schemaChanged = true;
+      clearAllIndexes();
+      firstScreenRows.clear();
+    }
+    if (!appState.recordsByLayer[layerId]) appState.recordsByLayer[layerId] = [];
+    var existing = new Set(appState.recordsByLayer[layerId].map(function (r) { return r.entryId; }));
+    for (var i = records.length - 1; i >= 0; i--) {
+      var rec = records[i];
+      firstScreenRows.delete(rec);
+      if (!existing.has(rec.entryId)) {
+        appState.recordsByLayer[layerId].unshift(rec);
+        existing.add(rec.entryId);
+      }
+    }
+    if (preparedIndex && preparedIndex.rows[0] && preparedIndex.rows[0].layerId === layerId) preparedIndex = null;
+    if (!schemaChanged) {
+      var cachedLayerIdx = crossLayerIndexes.get(layerId);
+      if (cachedLayerIdx && cachedLayerIdx.index && cachedLayerIdx.rows === appState.recordsByLayer[layerId]) {
+        for (var k = 0; k < records.length; k++) cachedLayerIdx.index.update(records[k], false);
+      } else {
+        crossLayerIndexes.delete(layerId);
+        if (layerId === appState.activeLayerId) index = null;
+      }
+    }
+  }
+
+  async function savePreparedRecordsWithVerification(batch, preparedRecords, preparedLayers) {
+    var layersList = Array.isArray(preparedLayers) ? preparedLayers : [];
+    if (batch.status === "receipt_unknown" || batch.status === "failed") {
+      var probe = await readPersistedEntryIdsReadOnly(workspace);
+      var missing = preparedRecords.filter(function (rec) { return !probe.entryIds.has(rec.entryId); });
+      var missingLayers = layersList.filter(function (def) {
+        var diskLayer = probe.layersById.get(def.layerId);
+        if (!diskLayer || !Array.isArray(diskLayer.fields)) return true;
+        var diskKeys = new Set(diskLayer.fields.map(function (f) { return f.key; }));
+        return (def.fields || []).some(function (f) { return !diskKeys.has(f.key); });
+      });
+      if (missing.length === 0 && missingLayers.length === 0) {
+        // Already committed on disk! Reconcile without issuing a second write.
+        await workspace.open(false);
+        suppressImportInvalidationOnApply = true;
+        try { applyWorkspace(); }
+        finally { suppressImportInvalidationOnApply = false; }
+        return { written: preparedRecords.length, reconciled: true };
+      }
+      if (probe.version !== workspace.version) {
+        await workspace.open(false);
+        suppressImportInvalidationOnApply = true;
+        try { applyWorkspace(); }
+        finally { suppressImportInvalidationOnApply = false; }
+      }
+      await workspace.save(missingLayers, missing);
+      return { written: preparedRecords.length, reconciled: false };
+    }
+    await workspace.save(layersList, preparedRecords);
+    return { written: preparedRecords.length, reconciled: false };
+  }
+
+  async function commitStandaloneRecordBatch(batchKey, targetLayerId, items) {
+    if (failed || importCommitInFlight || committedImportBatchKeys.has(batchKey)) return 0;
+    if (!items || !items.length || !targetLayerId || targetLayerId !== appState.activeLayerId || !workspace.rows.layers.has(targetLayerId)) return 0;
+    importCommitInFlight = true;
+    try {
+      var prepared = buildPreparedRecordsForImport(items, targetLayerId);
+      await workspace.save([], prepared);
+      committedImportBatchKeys.add(batchKey);
+      applyConfirmedImportRecordsToState(targetLayerId, prepared);
+      window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+      var targetLayer = getImportTargetLayer(targetLayerId);
+      showToast(appState.locale === "en"
+        ? ("Imported " + prepared.length + " records into \"" + targetLayer.displayName + "\"")
+        : ("已批量导入 " + prepared.length + " 条记录到「" + targetLayer.displayName + "」"));
+      closeImportModal("committed");
+      renderAll();
+      if (appState.view === "map") fitGlobeToPlaced(true);
+      return prepared.length;
+    } catch (err) {
+      showToast((appState.locale === "en" ? "Import save failed: " : "导入保存未确认：") + ((err && err.message) || err));
+      return 0;
+    } finally {
+      importCommitInFlight = false;
+    }
+  }
+
+  async function commitImportBatch(kind, attachCovers) {
+    var check = revalidateImportBatch(kind, true);
+    if (!check.ok) {
+      if (check.invalidate) {
+        invalidateImportBatch(kind, check.reason);
+      }
+      if (check.reason !== "already_committing" && check.reason !== "already_committed") {
+        var msg = describeInvalidReason(check.reason);
+        if (msg) showToast(msg);
+      }
+      return 0;
     }
 
-    el("modal-import").classList.remove("open");
-    renderAll();
-    if (appState.view === "map") fitGlobeToPlaced(true);
-    return created.length;
+    var batch = check.batch;
+    var chosen = check.chosen;
+    var layerId = batch.targetLayerId;
+    var commitKey = check.commitKey;
+    batch.commitKey = commitKey;
+    var prepared = batch.preparedRecords || buildPreparedRecordsForImport(chosen, layerId);
+    batch.preparedRecords = prepared;
+    var preparedLayers = batch.preparedLayers || buildPreparedLayerForImport(batch, layerId);
+    batch.preparedLayers = preparedLayers;
+
+    var prevStatus = batch.status;
+    var coverJobs = [];
+    if (kind === "photos" && attachCovers) {
+      for (var i = 0; i < chosen.length; i++) {
+        if (chosen[i].file) {
+          coverJobs.push({
+            entryId: prepared[i].entryId,
+            mediaId: chosen[i].plannedMediaId || generateUuidV4(),
+            layerId: layerId,
+            title: chosen[i].title || prepared[i].title,
+            fileName: chosen[i].fileName || chosen[i].file.name || "",
+            fileSize: chosen[i].fileSize || chosen[i].file.size || 0,
+            fileType: chosen[i].fileType || chosen[i].file.type || "",
+            expectedSha256: chosen[i].sha256 || "",
+            recordStatus: "saved",
+            thumbnailStatus: "pending",
+            originalStatus: "pending",
+            thumbnailError: "",
+            originalError: "",
+            file: chosen[i].file
+          });
+        }
+      }
+    }
+
+    importCommitInFlight = true;
+    batch.status = "committing";
+    renderImportPreviewForKind(kind);
+
+    // Write-ahead recovery intent: BEFORE writing records for a photo batch with covers/originals,
+    // durably persist pending recovery intents (with stable entryId, mediaId, content SHA-256) merged
+    // with any pre-existing pending recovery items. At least one store (IndexedDB metadata or
+    // localStorage) MUST succeed before records may be written; if both fail, refuse commit!
+    var prevRecoverySnapshot = photoMediaRecoveryItems.slice();
+    var addedIntentEntryIds = new Set();
+    if (kind === "photos" && attachCovers && coverJobs.length > 0) {
+      var mergedIntentByEntry = new Map();
+      for (var pIdx = 0; pIdx < prevRecoverySnapshot.length; pIdx++) {
+        mergedIntentByEntry.set(prevRecoverySnapshot[pIdx].entryId, prevRecoverySnapshot[pIdx]);
+      }
+      for (var cIdx = 0; cIdx < coverJobs.length; cIdx++) {
+        var cj = coverJobs[cIdx];
+        addedIntentEntryIds.add(cj.entryId);
+        mergedIntentByEntry.set(cj.entryId, Object.assign(serializeRecoveryItem(cj), {
+          hasFileHandle: true,
+          needsReselect: false
+        }));
+      }
+      var plannedRecoveryList = Array.from(mergedIntentByEntry.values());
+      var intentOutcome = await persistRecoveryManifestList(plannedRecoveryList);
+      if (!intentOutcome.ok) {
+        var isEnIntent = appState.locale === "en";
+        var intentErrMsg = isEnIntent
+          ? "Storage full: unable to persist photo recovery manifest in IndexedDB or localStorage. Record write blocked to prevent losing pending media."
+          : "存储空间不足，无法持久化待补照片恢复清单（IndexedDB 与 localStorage 均写入失败）。已阻止本次记录写入以避免丢失待补项，请清理空间后重试。";
+        batch.status = "failed";
+        lastPhotoImportReport = {
+          batchSize: PHOTO_MEDIA_BATCH_SIZE,
+          records: { saved: 0, pending: 0, failed: prepared.length },
+          thumbnails: { saved: 0, pending: 0, failed: coverJobs.length, skipped: 0 },
+          originals: { saved: 0, pending: 0, failed: coverJobs.length, skipped: 0 },
+          diskFull: isDiskFullError(intentOutcome.error),
+          pendingRecoveryCount: prevRecoverySnapshot.length,
+          blockedReason: "recovery_manifest_unwritable"
+        };
+        setImportStatusBanner(kind, intentErrMsg, "error");
+        renderPhotoRecoveryPanel(intentErrMsg);
+        showToast(intentErrMsg);
+        importCommitInFlight = false;
+        renderImportPreviewForKind(kind);
+        return 0;
+      }
+      photoMediaRecoveryItems = plannedRecoveryList;
+      for (var hIdx = 0; hIdx < coverJobs.length; hIdx++) {
+        activeSessionPhotoFiles.set(coverJobs[hIdx].entryId, coverJobs[hIdx].file);
+      }
+    }
+
+    var saveOutcome = null;
+    try {
+      saveOutcome = await savePreparedRecordsWithVerification(
+        Object.assign({}, batch, { status: prevStatus }),
+        prepared,
+        preparedLayers
+      );
+      batch.status = "committed";
+      batch.valid = false;
+      committedImportBatchKeys.add(commitKey);
+      if (!saveOutcome.reconciled) {
+        applyConfirmedImportRecordsToState(layerId, prepared, preparedLayers);
+      }
+      if (kind !== "photos" || !coverJobs.length) {
+        window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+      }
+    } catch (err) {
+      var ambiguous = prevStatus === "receipt_unknown" || isAmbiguousReceiptError(err);
+      // On definite pre-commit failure (records definitely not persisted), roll back ONLY this batch's
+      // newly added intents while preserving any pre-existing recovery items. On ambiguous receipt,
+      // keep the persisted intents so a restart reconciles against whichever records actually landed.
+      if (!ambiguous && addedIntentEntryIds.size > 0) {
+        photoMediaRecoveryItems = prevRecoverySnapshot.slice();
+        addedIntentEntryIds.forEach(function (eid) { activeSessionPhotoFiles.delete(eid); });
+        await persistRecoveryManifestList(photoMediaRecoveryItems);
+      }
+      batch.status = ambiguous ? "receipt_unknown" : "failed";
+      var isEn = appState.locale === "en";
+      var errText = ambiguous
+        ? (isEn
+          ? "Storage receipt unconfirmed. Click Verify Receipt to check persisted rows without duplicating records."
+          : "本机存储回执不明，暂未重复写入。请点击「核对写入状态」先检查已落盘记录，避免重复入库。")
+        : ((isEn ? "Import write failed: " : "导入保存失败，可点击重试（保留原批次 ID，不会重复入库）：") + ((err && err.message) || err));
+      setImportStatusBanner(kind, errText, "error");
+      showToast(errText);
+      importCommitInFlight = false;
+      renderImportPreviewForKind(kind);
+      return 0;
+    }
+
+    // Post-commit phase: record save is already confirmed on disk.
+    try {
+      var targetLayer = getImportTargetLayer(layerId);
+      if (kind === "photos") {
+        if (!attachCovers || !coverJobs.length) {
+          lastPhotoImportReport = {
+            batchSize: PHOTO_MEDIA_BATCH_SIZE,
+            records: { saved: prepared.length, pending: 0, failed: 0 },
+            thumbnails: { saved: 0, pending: 0, failed: 0, skipped: prepared.length },
+            originals: { saved: 0, pending: 0, failed: 0, skipped: prepared.length },
+            diskFull: false,
+            pendingRecoveryCount: photoMediaRecoveryItems.length
+          };
+          showToast(formatPhotoTriStateSummary(lastPhotoImportReport));
+          closeImportModal("committed");
+          renderAll();
+          if (appState.view === "map") fitGlobeToPlaced(true);
+        } else {
+          // Recovery intents were already persisted write-ahead before workspace.save!
+          // Release committed preview source references while bounded media batches run.
+          invalidateImportBatch("photos", "clear");
+          var mediaOutcome = await persistPhotoMediaItems(coverJobs, { recordsSavedTotal: prepared.length });
+          window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+          var summaryText = formatPhotoTriStateSummary(mediaOutcome.report);
+          var hasIncomplete = mediaOutcome.report.thumbnails.pending > 0 || mediaOutcome.report.thumbnails.failed > 0 ||
+            mediaOutcome.report.originals.pending > 0 || mediaOutcome.report.originals.failed > 0;
+          if (!hasIncomplete && photoMediaRecoveryItems.length === 0) {
+            showToast(summaryText);
+            closeImportModal("committed");
+          } else {
+            setImportStatusBanner("photos", summaryText, "error");
+            renderPhotoRecoveryPanel();
+            showToast(summaryText);
+          }
+          renderAll();
+          if (appState.view === "map") fitGlobeToPlaced(true);
+        }
+      } else {
+        showToast(appState.locale === "en"
+          ? ((saveOutcome.reconciled ? "Verified existing commit: " : "Imported ") + prepared.length + " records into \"" + targetLayer.displayName + "\"")
+          : ((saveOutcome.reconciled ? "已核对到上次写入已入库：" : "已批量导入 ") + prepared.length + " 条记录到「" + targetLayer.displayName + "」"));
+        closeImportModal("committed");
+        renderAll();
+        if (appState.view === "map") fitGlobeToPlaced(true);
+      }
+    } finally {
+      importCommitInFlight = false;
+    }
+    return prepared.length;
+  }
+
+  async function commitImportedRecords(items, attachCovers) {
+    if (items === importState.photos.items || items === pendingPhotoImport) {
+      return commitImportBatch("photos", Boolean(attachCovers));
+    }
+    if (items === importState.file.items || items === pendingFileImport) {
+      return commitImportBatch("file", false);
+    }
+    return commitStandaloneRecordBatch("adhoc:" + generateUuidV4(), appState.activeLayerId, items || []);
   }
 
   /* ========================================================================
@@ -6726,7 +9666,7 @@
       expPop.style.top = (rect.bottom + 6) + "px";
       expPop.classList.toggle("open");
     });
-    if (el("exp-layer-csv")) el("exp-layer-csv").onclick = function () { expPop.classList.remove("open"); exportActiveLayer("csv"); };
+    if (el("exp-layer-csv")) el("exp-layer-csv").onclick = function () { expPop.classList.remove("open"); openCsvExportWarningModal(); };
     if (el("exp-layer-geojson")) el("exp-layer-geojson").onclick = function () { expPop.classList.remove("open"); exportActiveLayer("geojson"); };
     if (el("exp-workspace-json")) el("exp-workspace-json").onclick = function () { expPop.classList.remove("open"); exportFullBackup(); };
 
@@ -6764,7 +9704,7 @@
     });
     if (el("ls-summary-field")) el("ls-summary-field").onchange = function () { lsDraft.summaryField = el("ls-summary-field").value; };
     if (el("btn-ls-add-field")) el("btn-ls-add-field").onclick = function () { el("modal-layer-settings").classList.remove("open"); editField(null); };
-    if (el("btn-ls-export-csv")) el("btn-ls-export-csv").onclick = function () { exportActiveLayer("csv"); };
+    if (el("btn-ls-export-csv")) el("btn-ls-export-csv").onclick = function () { openCsvExportWarningModal(); };
     if (el("btn-ls-export-geojson")) el("btn-ls-export-geojson").onclick = function () { exportActiveLayer("geojson"); };
     if (el("btn-ls-save")) el("btn-ls-save").onclick = saveLayerSettingsModal;
 
@@ -6772,12 +9712,27 @@
     document.querySelectorAll("#import-tabs [data-imp-tab]").forEach(function (btn) {
       btn.addEventListener("click", function () { setImportTab(btn.getAttribute("data-imp-tab")); });
     });
+    if (el("imp-target-layer")) el("imp-target-layer").onchange = function () {
+      var nextLayerId = el("imp-target-layer").value;
+      if (nextLayerId && nextLayerId !== appState.activeLayerId) {
+        selectLayer(nextLayerId);
+      } else {
+        onImportTargetLayerChanged("layer_changed");
+      }
+    };
     if (el("btn-imp-pick-photos")) el("btn-imp-pick-photos").onclick = function () { el("import-photo-input").value = ""; el("import-photo-input").click(); };
     if (el("btn-imp-pick-folder")) el("btn-imp-pick-folder").onclick = function () { el("import-folder-input").value = ""; el("import-folder-input").click(); };
     if (el("import-photo-input")) el("import-photo-input").onchange = function (ev) { handleImportPhotoFiles(ev.target.files); };
     if (el("import-folder-input")) el("import-folder-input").onchange = function (ev) { handleImportPhotoFiles(ev.target.files); };
+    if (el("import-recovery-photo-input")) el("import-recovery-photo-input").onchange = function (ev) { reselectPendingPhotoMedia(ev.target.files); };
+    if (el("btn-imp-photo-select-all")) el("btn-imp-photo-select-all").onclick = function () { mutateImportSelection("photos", "all"); };
+    if (el("btn-imp-photo-invert")) el("btn-imp-photo-invert").onclick = function () { mutateImportSelection("photos", "invert"); };
+    if (el("btn-imp-photo-select-none")) el("btn-imp-photo-select-none").onclick = function () { mutateImportSelection("photos", "none"); };
+    if (el("btn-imp-photo-prev")) el("btn-imp-photo-prev").onclick = function () { stepImportPreviewPage("photos", -1); };
+    if (el("btn-imp-photo-next")) el("btn-imp-photo-next").onclick = function () { stepImportPreviewPage("photos", 1); };
+    if (el("btn-imp-photos-cancel")) el("btn-imp-photos-cancel").onclick = function () { closeImportModal("cancel"); };
     if (el("btn-imp-photos-commit")) el("btn-imp-photos-commit").onclick = function () {
-      commitImportedRecords(pendingPhotoImport, Boolean(el("imp-attach-cover")?.checked));
+      commitImportBatch("photos", Boolean(el("imp-attach-cover")?.checked));
     };
     if (el("btn-imp-pick-data")) el("btn-imp-pick-data").onclick = function () { el("import-data-file").value = ""; el("import-data-file").click(); };
     if (el("import-data-file")) el("import-data-file").onchange = function (ev) {
@@ -6801,6 +9756,16 @@
         if (f) handleImportDataFile(f);
       });
     }
+    var pasteEl = el("import-data-paste");
+    if (pasteEl) {
+      pasteEl.addEventListener("input", function () {
+        fileInputVersion++;
+        fileReadSeq++;
+        var trimmedNow = String(pasteEl.value || "").trim();
+        fileColumnDraft = null;
+        invalidateImportBatch("file", trimmedNow ? "input_changed" : "empty_input");
+      });
+    }
     document.querySelectorAll("[data-imp-sample]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var kind = btn.getAttribute("data-imp-sample");
@@ -6822,24 +9787,45 @@
             ]
           }, null, 2);
         }
+        fileColumnDraft = null;
         if (el("import-data-paste")) el("import-data-paste").value = sampleText;
         handleImportDataText(sampleText, sampleName);
       });
     });
     if (el("btn-imp-parse-text")) el("btn-imp-parse-text").onclick = function () { handleImportDataText(el("import-data-paste").value, ""); };
-    if (el("btn-imp-file-commit")) el("btn-imp-file-commit").onclick = function () { commitImportedRecords(pendingFileImport, false); };
-    if (el("btn-bak-csv")) el("btn-bak-csv").onclick = function () { exportActiveLayer("csv"); };
+    if (el("btn-imp-file-select-all")) el("btn-imp-file-select-all").onclick = function () { mutateImportSelection("file", "all"); };
+    if (el("btn-imp-file-invert")) el("btn-imp-file-invert").onclick = function () { mutateImportSelection("file", "invert"); };
+    if (el("btn-imp-file-select-none")) el("btn-imp-file-select-none").onclick = function () { mutateImportSelection("file", "none"); };
+    if (el("btn-imp-file-prev")) el("btn-imp-file-prev").onclick = function () { stepImportPreviewPage("file", -1); };
+    if (el("btn-imp-file-next")) el("btn-imp-file-next").onclick = function () { stepImportPreviewPage("file", 1); };
+    if (el("btn-imp-file-cancel")) el("btn-imp-file-cancel").onclick = function () { closeImportModal("cancel"); };
+    if (el("btn-imp-file-commit")) el("btn-imp-file-commit").onclick = function () { commitImportBatch("file", false); };
+    if (el("btn-bak-csv")) el("btn-bak-csv").onclick = function () { openCsvExportWarningModal(); };
     if (el("btn-bak-geojson")) el("btn-bak-geojson").onclick = function () { exportActiveLayer("geojson"); };
     if (el("btn-bak-full-export")) el("btn-bak-full-export").onclick = function () { exportFullBackup(); };
     if (el("btn-bak-restore")) el("btn-bak-restore").onclick = function () { el("import-backup-file").value = ""; el("import-backup-file").click(); };
+    if (el("btn-bak-restore-cancel")) el("btn-bak-restore-cancel").onclick = function () { clearBackupRestoreDraft(); };
+    if (el("btn-bak-restore-commit")) el("btn-bak-restore-commit").onclick = function () { commitBackupRestore(); };
     if (el("import-backup-file")) el("import-backup-file").onchange = function (ev) {
       var file = ev.target.files && ev.target.files[0];
       if (!file) return;
-      file.text().then(function (txt) {
-        setImportTab("file");
-        el("import-data-paste").value = txt;
-        handleImportDataText(txt, file.name);
-      });
+      setImportTab("backup");
+      handleBackupRestoreFile(file);
+    };
+    if (el("btn-csv-warn-cancel")) el("btn-csv-warn-cancel").onclick = function () {
+      pendingCsvExportLayerId = null;
+      if (el("modal-csv-export-warn")) el("modal-csv-export-warn").classList.remove("open");
+    };
+    if (el("btn-csv-warn-confirm")) el("btn-csv-warn-confirm").onclick = function () {
+      var lid = pendingCsvExportLayerId || appState.activeLayerId;
+      pendingCsvExportLayerId = null;
+      if (el("modal-csv-export-warn")) el("modal-csv-export-warn").classList.remove("open");
+      exportActiveLayer("csv", { layerId: lid, confirmed: true });
+    };
+    if (el("btn-csv-warn-backup")) el("btn-csv-warn-backup").onclick = function () {
+      pendingCsvExportLayerId = null;
+      if (el("modal-csv-export-warn")) el("modal-csv-export-warn").classList.remove("open");
+      exportFullBackup();
     };
     var topBtnSettings = document.getElementById("btn-top-settings");
     if (topBtnSettings) topBtnSettings.addEventListener("click", openSettingsModal);
@@ -7171,6 +10157,7 @@
     document.querySelectorAll("[data-close-modal]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var id = btn.getAttribute("data-close-modal");
+        if (id === "modal-import") { closeImportModal("close"); return; }
         var modal = document.getElementById(id);
         if (modal) modal.classList.remove("open");
       });
@@ -7178,7 +10165,10 @@
 
     document.querySelectorAll(".modal-backdrop").forEach(function (backdrop) {
       backdrop.addEventListener("click", function (ev) {
-        if (ev.target === backdrop) backdrop.classList.remove("open");
+        if (ev.target === backdrop) {
+          if (backdrop.id === "modal-import") closeImportModal("backdrop");
+          else backdrop.classList.remove("open");
+        }
       });
     });
 
@@ -7197,7 +10187,10 @@
       if (ev.key === "Escape") {
         setPickLocationMode(false);
         closeMobileMenu();
-        document.querySelectorAll(".modal-backdrop.open").forEach(function (m) { m.classList.remove("open"); });
+        document.querySelectorAll(".modal-backdrop.open").forEach(function (m) {
+          if (m.id === "modal-import") closeImportModal("escape");
+          else m.classList.remove("open");
+        });
         var pop = document.getElementById("active-layer-popover");
         if (pop) pop.classList.remove("open");
         var ctx = document.getElementById("layer-ctx-menu");
@@ -7237,6 +10230,23 @@
       if (sel) sel.value = appState.searchScope;
       return appState.searchScope;
     },
+    setFilter: function (filterKey) {
+      appState.filter = ["all", "visited", "wishlist", "unplaced"].includes(filterKey) ? filterKey : "all";
+      resetScope(false);
+      renderAll();
+      return appState.filter;
+    },
+    getFilter: function () { return appState.filter; },
+    setViewFilterPredicate: function (fn) {
+      appState.viewFilterPredicate = typeof fn === "function" ? fn : null;
+      renderAll();
+    },
+    setFieldSearchable: setFieldSearchable,
+    switchAccount: switchAccount,
+    getAccountScope: function () { return activeProfileScope; },
+    revokeLayerAccess: revokeLayerAccess,
+    setAuthorizedLayers: setAuthorizedLayers,
+    setReadableFields: setReadableFields,
     setTheme: function (t) { applyTheme(t, true); },
     setLayoutMode: applyLayoutMode,
     getLayoutMode: function () { return appState.layoutMode; },
@@ -7279,15 +10289,71 @@
     addRepeatableSubRecord: addRepeatableSubRecord,
     openLayerSettingsModal: openLayerSettingsModal,
     openImportModal: openImportModal,
+    closeImportModal: closeImportModal,
+    getImportColumnPlan: getImportColumnPlan,
+    setImportColumnDisposition: setImportColumnDisposition,
+    inspectCsvExport: inspectCsvExport,
+    inspectCsvExportAsync: inspectCsvExportAsync,
+    openCsvExportWarningModal: openCsvExportWarningModal,
+    getLastCsvExportNotice: function () { return lastCsvExportNotice ? cloneDeep(lastCsvExportNotice) : null; },
     exportActiveLayer: exportActiveLayer,
     exportFullBackup: exportFullBackup,
+    handleBackupRestoreFile: handleBackupRestoreFile,
+    commitBackupRestore: commitBackupRestore,
+    restoreFullBackupJson: restoreFullBackupJson,
     setTableSort: setTableSort,
     setKanbanGroupBy: function (fk) { appState.kanbanGroupBy = fk || "f_status"; if (appState.view === "kanban") renderKanban(); },
     setCalendarMode: function (mode) { appState.calendarMode = mode || "split"; if (appState.view === "calendar") renderCalendar(); },
     handleImportDataText: handleImportDataText,
     handleImportDataFile: handleImportDataFile,
     handleImportPdfBuffer: handleImportPdfBuffer,
-    commitImportedFilePreview: function () { return commitImportedRecords(pendingFileImport, false); },
+    handleImportPhotoFiles: handleImportPhotoFiles,
+    commitImportedFilePreview: function () { return commitImportBatch("file", false); },
+    commitImportedPhotoPreview: function (attachCovers) {
+      var attach = attachCovers !== undefined ? Boolean(attachCovers) : Boolean(el("imp-attach-cover")?.checked);
+      return commitImportBatch("photos", attach);
+    },
+    getLastPhotoImportReport: function () { return lastPhotoImportReport ? cloneDeep(lastPhotoImportReport) : null; },
+    getPendingPhotoRecovery: function () {
+      return photoMediaRecoveryItems.map(function (it) {
+        return Object.assign(serializeRecoveryItem(it), {
+          hasFileHandle: activeSessionPhotoFiles.has(it.entryId),
+          needsReselect: !activeSessionPhotoFiles.has(it.entryId)
+        });
+      });
+    },
+    retryPendingPhotoMedia: retryPendingPhotoMedia,
+    reselectPendingPhotoMedia: reselectPendingPhotoMedia,
+    getImportState: function (kind) {
+      var b = importState[kind || "file"];
+      if (!b) return null;
+      var st = computeBatchSelectionStats(b.items);
+      return {
+        kind: b.kind,
+        status: b.status,
+        valid: b.valid,
+        batchId: b.batchId,
+        sessionId: b.sessionId,
+        targetLayerId: b.targetLayerId,
+        total: st.total,
+        selected: st.selected,
+        unselected: st.unselected,
+        withGps: st.withGps,
+        unplaced: st.unplaced,
+        selectedWithGps: st.selectedWithGps,
+        selectedUnplaced: st.selectedUnplaced,
+        reviewCount: st.reviewCount,
+        selectedReviewCount: st.selectedReviewCount,
+        sameCoordCount: st.sameCoordCount,
+        sameTitleCount: st.sameTitleCount,
+        page: b.page,
+        pageSize: b.pageSize,
+        headers: b.headers.slice(),
+        selectedColumns: b.selectedColumns ? b.selectedColumns.slice() : null,
+        columnPlan: Array.isArray(b.columnPlan) ? cloneDeep(b.columnPlan) : null,
+        newFieldsToCreate: Array.isArray(b.newFieldsToCreate) ? cloneDeep(b.newFieldsToCreate) : []
+      };
+    },
     openTemplateCenter: openTemplateCenter,
     saveCurrentLayerAsTemplate: saveCurrentLayerAsTemplate,
     openPlazaDetailModal: openPlazaDetailModal,

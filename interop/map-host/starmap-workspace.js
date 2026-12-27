@@ -108,7 +108,36 @@
   }
 
   const fold=value=>String(value).normalize('NFKC').toLowerCase();
-  // One layer per index. Only declared, searchable columns contribute text.
+  function isFieldVisible(field, readableFields=null) {
+    if (!field || !field.key || field.hidden === true) return false;
+    if (readableFields) {
+      const set = readableFields instanceof Set ? readableFields : new Set(readableFields);
+      if (!set.has(field.key)) return false;
+    }
+    return true;
+  }
+  function isFieldSearchable(field, readableFields=null) {
+    return isFieldVisible(field, readableFields) && field.searchable !== false;
+  }
+  function isBuiltinKeySearchable(def, key, readableFields=null) {
+    if (readableFields) {
+      const set = readableFields instanceof Set ? readableFields : new Set(readableFields);
+      if (!set.has(key)) return false;
+    }
+    const decl = (def?.fields || []).find(f => f && f.key === key);
+    if (!decl) return true; // Legacy compatibility: undeclared builtin remains searchable unless restricted
+    return !decl.hidden && decl.searchable !== false;
+  }
+  function searchPolicySignature(def, readableFields=null) {
+    const fieldSig = (def?.fields || []).map(f =>
+      `${f?.key || ''}:${f?.type || ''}:${f?.searchable === false ? 0 : 1}:${f?.hidden ? 1 : 0}:${f?.targetLayerId || ''}`
+    ).join('|');
+    const readSig = readableFields
+      ? Array.from(readableFields instanceof Set ? readableFields : readableFields).sort().join(',')
+      : '*';
+    return `${def?.layerId || ''}#${def?.definitionRevision || 0}#${fieldSig}#${readSig}`;
+  }
+  // One layer per index. Only declared, visible, searchable columns contribute text.
   // Missing values, zero and false have distinct display and query semantics.
   const blockSize=128;
   // 1 KiB per 128 rows. A missing trigram safely rules out the whole
@@ -127,12 +156,16 @@
     }
   }
   class LayerIndex {
-    constructor(def,rows,describe,label=valueLabel) {
+    constructor(def,rows,describe,label=valueLabel,options=null) {
+      this.def=def || {fields:[]};
       this.label=label;
       this.rows=rows;
       this.byId=new Map();
       this.recent=[];
-      this.columns=fields(def).filter(f=>f.searchable!==false && !f.hidden);
+      this.readableFields=options?.readableFields ? new Set(options.readableFields) : null;
+      this.signature=searchPolicySignature(this.def, this.readableFields);
+      this.columns=fields(this.def).filter(f=>isFieldSearchable(f, this.readableFields));
+      this.nonSearchableKeys=new Set((this.def.fields || []).filter(f=>!isFieldSearchable(f, this.readableFields)).map(f=>f.key));
       this.describe=describe;
       this.counts={visited:0,wishlist:0,unplaced:0};
       // Keep search strings in display order. Lookups by ID are for edits;
@@ -140,6 +173,16 @@
       this.ordered=[];
       this.blocks=[];
       this.appendRange(0);
+    }
+    clear() {
+      this.rows=[];
+      this.byId.clear();
+      this.recent.length=0;
+      this.ordered=[];
+      this.blocks.length=0;
+      this.counts={visited:0,wishlist:0,unplaced:0};
+      this.columns=[];
+      this.nonSearchableKeys.clear();
     }
     // During a cold read the next page is already in flight. Only use
     // this on the unpublished index, before its first query or edit.
@@ -172,13 +215,22 @@
       }
     }
     describeItem(row) {
-      const {state,text}=this.describe(row);
-      let hay=text;
+      const {state,text}=this.describe(row, this.def, this.readableFields);
+      let hay=text || '';
       for (const f of this.columns) {
         const value=row.values?.[f.key];
         if (value==null) continue;
         hay+="\n"+this.label(f,value);
         if (typeof value==='boolean') hay+="\n"+String(value);
+      }
+      const preserved=row.values?._preservedRaw;
+      if (preserved && typeof preserved==='object' && !Array.isArray(preserved) &&
+          (!this.readableFields || this.readableFields.has('_preservedRaw'))) {
+        for (const [k,v] of Object.entries(preserved)) {
+          if (v==null || v==='') continue;
+          if (this.nonSearchableKeys?.has(k)) continue;
+          hay+="\n"+String(v);
+        }
       }
       return {row,state,hay:fold(hay),block:null};
     }
@@ -373,22 +425,25 @@
   function nativeLayerPages(source, def, rows, tags) {
     if (source.scope!=='local' || !source.rows.layers.has(def.layerId)) throw Error('非本地图层');
     const version=source.version, count=rows.length, snapshot=source.rows;
-    const columns=def.fields.filter(f=>!f.hidden);
-    const searchable=columns.filter(f=>f.searchable!==false).map(field=>{
+    const columns=def.fields.filter(f=>isFieldVisible(f));
+    const searchable=columns.filter(f=>isFieldSearchable(f)).map(field=>{
       const labels=new Map((field.options || []).map(o=>[String(optionId(o)),optionLabel(o)]));
       if (field.key==='f_status' && !labels.size) {
         labels.set('visited','已打卡').set('queued','想去收藏').set('revisit','值得二刷');
       }
       return {key:field.key,type:field.type,targetLayerId:field.targetLayerId,labels};
     });
+    const nonSearchableKeys=new Set((def.fields || []).filter(f=>!isFieldSearchable(f)).map(f=>f.key));
+    const statusSearchable=isBuiltinKeySearchable(def,'f_status');
     const targets=new Set(columns.filter(f=>f.type==='relation').map(f=>f.targetLayerId));
     function related(field,key) {
       const item=snapshot.entries.get(key);
       return item?.layerId===field.targetLayerId ? item.values.f_title || '未命名记录' : '关联记录不可用';
     }
     function describe(values, state, raw) {
-      let text=raw+'\n'+(state==='unplaced'?'待定位':state==='wishlist'?'想去收藏':
-        raw==='revisit'?'值得二刷':'已打卡');
+      let text=statusSearchable
+        ? (raw+'\n'+(state==='unplaced'?'待定位':state==='wishlist'?'想去收藏':raw==='revisit'?'值得二刷':'已打卡'))
+        : '';
       for (const f of searchable) {
         const v=values[f.key];
         if (v==null) continue;
@@ -400,6 +455,13 @@
         text+='\n'+part;
         if (f.type==='boolean') text+='\n'+v;
         if (f.key==='f_material') text+='\n'+(Object.hasOwn(tags,v)?tags[v]:'');
+      }
+      const preserved=values?._preservedRaw;
+      if (preserved && typeof preserved==='object' && !Array.isArray(preserved)) {
+        for (const [k,v] of Object.entries(preserved)) {
+          if (v==null || v==='' || nonSearchableKeys.has(k)) continue;
+          text+='\n'+String(v);
+        }
       }
       return fold(text);
     }
@@ -644,6 +706,22 @@
       return ()=>true;
     });
   };
+  Workspace.prototype.loadMediaRecovery = async function () {
+    if (!this.db) return [];
+    return transaction(await this.db,['metadata'],false,store=>{
+      const q=store('metadata').get('photo_media_recovery_v1');
+      return ()=>Array.isArray(q.result?.items) ? copy(q.result.items) : [];
+    });
+  };
+  Workspace.prototype.saveMediaRecovery = async function (items) {
+    if (!this.db) return false;
+    const list=Array.isArray(items) ? copy(items) : [];
+    return transaction(await this.db,['metadata'],true,store=>{
+      if (list.length) store('metadata').put({key:'photo_media_recovery_v1',items:list,updatedAt:Date.now()});
+      else store('metadata').delete('photo_media_recovery_v1');
+      return ()=>true;
+    });
+  };
 
   // Acknowledge each chunk before reading the next. Never materialize an entire video in JS.
   async function writeDocument(file, send, check = () => {}) {
@@ -668,24 +746,38 @@
     }
   }
 
-  // Default search only scans the current layer. Cross-layer search ("我的资料")
-  // is explicit, attributes each hit to its owning layer, and filters by authorized layers.
+  // Default search only scans the current layer. Scopes:
+  // - 'current_view': active layer narrowed by current view filter (+ optional viewPredicate)
+  // - 'current' / 'current_layer': active layer (full layer when using default filter)
+  // - 'my_library': explicit cross-layer search filtered by authorized layers
   function searchLayers(indexesByLayerId, options = {}) {
     const {
       currentLayerId = null,
       scope = 'current',
       query = '',
       filter = 'all',
+      viewPredicate = null,
       authorizedLayerIds = null,
     } = options;
     const allowed = authorizedLayerIds ? new Set(authorizedLayerIds) : null;
     const isAllowed = layerId => !allowed || allowed.has(layerId);
     const hits = [];
-    if (scope === 'current') {
+    if (scope === 'current_view') {
       if (!currentLayerId || !isAllowed(currentLayerId)) return hits;
       const idx = indexesByLayerId.get(currentLayerId);
       if (!idx) return hits;
-      for (const row of idx.query(query, filter)) hits.push({ layerId: currentLayerId, row });
+      for (const row of idx.query(query, filter)) {
+        if (typeof viewPredicate === 'function' && !viewPredicate(row)) continue;
+        hits.push({ layerId: currentLayerId, row });
+      }
+      return hits;
+    }
+    if (scope === 'current' || scope === 'current_layer') {
+      if (!currentLayerId || !isAllowed(currentLayerId)) return hits;
+      const idx = indexesByLayerId.get(currentLayerId);
+      if (!idx) return hits;
+      const effectiveFilter = scope === 'current_layer' ? 'all' : filter;
+      for (const row of idx.query(query, effectiveFilter)) hits.push({ layerId: currentLayerId, row });
       return hits;
     }
     if (scope !== 'my_library') throw Error('未知搜索范围');
@@ -696,5 +788,5 @@
     return hits;
   }
 
-  root.StarMapWorkspace = {nativeLayerPages, instantiate, instantiateLayers, optionId, optionLabel, valueLabel, LayerIndex, searchLayers, batchTargets, windowRange, Workspace, fields, layer, entry, display, name, builtin, writeDocument};
+  root.StarMapWorkspace = {nativeLayerPages, instantiate, instantiateLayers, optionId, optionLabel, valueLabel, isFieldVisible, isFieldSearchable, isBuiltinKeySearchable, searchPolicySignature, LayerIndex, searchLayers, batchTargets, windowRange, Workspace, fields, layer, entry, display, name, builtin, writeDocument};
 })(typeof window === 'object' ? window : globalThis);
