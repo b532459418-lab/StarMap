@@ -1358,11 +1358,64 @@
       </div>
 
       <div id="tc-toolbar" class="tc-toolbar">
-        <input id="tc-new-layer-name" class="field-input" type="text" placeholder="新图层名称（留空自动采用模板名）…" style="max-width:280px;height:34px;" />
+        <input id="tc-new-layer-name" class="field-input" type="text" placeholder="新图层名称（留空自动采用模板名）…" style="max-width:240px;height:34px;" />
+        <div class="tc-upgrade-target-wrap">
+          <label class="tc-upgrade-target-lbl" for="tc-upgrade-target-layer" data-i18n="tcUpgradeTargetLbl">升级目标图层</label>
+          <select id="tc-upgrade-target-layer" class="field-select tc-upgrade-target-select" aria-label="升级目标图层"></select>
+        </div>
         <button id="btn-tc-save-current-layer" class="mini-action-btn" type="button" data-i18n="tcSaveCurrent">将当前图层存为模板（剥离私有记录）</button>
       </div>
 
+      <div id="tc-upgrade-error" class="checkin-error-banner" role="alert" hidden></div>
+
+      <div id="tc-upgrade-preview" class="tc-upgrade-preview" role="region" aria-live="polite" aria-label="整层模板升级影响预览" hidden>
+        <div class="tc-upgrade-head">
+          <div>
+            <div id="tc-upgrade-title" class="tc-upgrade-title">确认整层模板升级</div>
+            <div id="tc-upgrade-scope" class="tc-upgrade-scope"></div>
+          </div>
+          <span id="tc-upgrade-version-pill" class="tc-pill"></span>
+        </div>
+        <div id="tc-upgrade-details" class="tc-upgrade-details"></div>
+        <div class="tc-upgrade-actions">
+          <button id="btn-tc-upgrade-cancel" class="btn-ghost" type="button" data-i18n="tcUpgradeCancel">取消变更</button>
+          <button id="btn-tc-upgrade-confirm" class="btn-primary" type="button" data-i18n="tcUpgradeConfirm">确认升级该图层</button>
+        </div>
+      </div>
+
       <div id="tc-grid" class="tc-grid"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Copy Single Content Block to Owned Target Record -->
+  <div id="modal-copy-block" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-copy-block-title">
+    <div class="modal-card copy-block-modal-card glass">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div>
+          <h2 id="modal-copy-block-title" class="modal-title" data-i18n="cbModalTitle">复制单个内容块到自有地点</h2>
+          <p style="margin:3px 0 0;font-size:11.5px;color:var(--ink-muted);" data-i18n="cbModalSub">生成静态独立副本，复制后与原块互相独立，不新增图层。</p>
+        </div>
+        <button class="icon-circle-btn" data-close-modal="modal-copy-block" type="button" aria-label="关闭">×</button>
+      </div>
+
+      <div id="copy-block-source-info" class="copy-block-source-box"></div>
+
+      <div class="field-group">
+        <label class="field-lbl" for="copy-block-target-layer" data-i18n="cbTargetLayerLbl">目标自有图层</label>
+        <select id="copy-block-target-layer" class="field-select"></select>
+      </div>
+      <div class="field-group">
+        <label class="field-lbl" for="copy-block-target-entry" data-i18n="cbTargetEntryLbl">目标自有地点记录</label>
+        <select id="copy-block-target-entry" class="field-select"></select>
+      </div>
+
+      <div id="copy-block-hint" class="copy-block-hint" data-i18n="cbIndepHint">复制后两处内容块完全独立，修改任意一方不会联动另一方，且不会多占图层（0 额外图层）。</div>
+      <div id="copy-block-error" class="checkin-error-banner" role="alert" hidden></div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+        <button id="btn-copy-block-cancel" class="btn-ghost" type="button" data-i18n="cancel">取消</button>
+        <button id="btn-copy-block-confirm" class="btn-primary" type="button" data-i18n="cbConfirmBtn">确认复制内容块</button>
+      </div>
     </div>
   </div>
 

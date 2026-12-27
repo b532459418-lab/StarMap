@@ -747,6 +747,11 @@
       tcTitle: "4 级模板中心", tcSub: "图层模板、地点信息页模板、内容块组合（0 图层占用）与地图标注样式一站复用。",
       tcTabLayer: "图层模板", tcTabPlace: "地点页模板", tcTabBlocks: "内容块组合", tcTabLabel: "标注样式预设",
       tcSaveCurrent: "将当前图层存为模板（剥离私有记录）",
+      tcUpgradeTargetLbl: "升级目标图层", tcUpgradeCancel: "取消变更", tcUpgradeConfirm: "确认升级该图层",
+      cbModalTitle: "复制单个内容块到自有地点", cbModalSub: "生成静态独立副本，复制后与原块互相独立，不新增图层。",
+      cbTargetLayerLbl: "目标自有图层", cbTargetEntryLbl: "目标自有地点记录",
+      cbIndepHint: "复制后两处内容块完全独立，修改任意一方不会联动另一方，且不会多占图层（0 额外图层）。",
+      cbConfirmBtn: "确认复制内容块",
       pdCopyMode: "复刻方式", pdModeIndep: "独立自由图层（完整可编辑）", pdModeOverlay: "个人叠加记录层（仅保留我的私记）",
       pdPinsHeading: "包含坐标与地点预览", pdCompareMine: "与我的当前图层空间对比", pdCloneCta: "复刻到我的世界图谱",
       cmpTitle: "双层 / 双人空间足迹对比", cmpSub: "本机离线计算名称匹配与 250 米空间重合度，找出共同足迹与互补灵感点。",
@@ -828,6 +833,11 @@
       tcTitle: "4-Tier Template Center", tcSub: "Reuse Layer templates, Place Page blueprints, Block Groups (0 extra layers) & Label Style presets.",
       tcTabLayer: "Layer Templates", tcTabPlace: "Place Page", tcTabBlocks: "Block Groups", tcTabLabel: "Label Styles",
       tcSaveCurrent: "Save Active Layer as Template (Strips Private Data)",
+      tcUpgradeTargetLbl: "Target Layer to Upgrade", tcUpgradeCancel: "Cancel Upgrade", tcUpgradeConfirm: "Confirm Layer Upgrade",
+      cbModalTitle: "Copy Content Block to Owned Place", cbModalSub: "Creates an independent static snapshot without adding any layer.",
+      cbTargetLayerLbl: "Owned Target Layer", cbTargetEntryLbl: "Owned Target Place Record",
+      cbIndepHint: "Both blocks stay completely independent after copying—editing one never mutates the other (0 extra layers).",
+      cbConfirmBtn: "Copy Content Block",
       pdCopyMode: "Clone Mode", pdModeIndep: "Independent Editable Layer", pdModeOverlay: "Personal Overlay Layer",
       pdPinsHeading: "Included Places Preview", pdCompareMine: "Compare With My Active Layer", pdCloneCta: "Clone to World Graph",
       cmpTitle: "Dual-Layer / Two-Person Spatial Compare", cmpSub: "Offline title & 250m proximity matching to surface shared footprints and unvisited picks.",
@@ -6471,6 +6481,11 @@
     if (el("modal-share-local")) el("modal-share-local").classList.remove("open");
     if (el("share-preview-box")) el("share-preview-box").innerHTML = "";
     if (el("share-layer-sub")) el("share-layer-sub").textContent = "";
+    if (typeof clearPendingTemplateUpgrade === "function") clearPendingTemplateUpgrade("STARMAP_CONTEXT_CHANGED");
+    if (el("modal-template-center")) el("modal-template-center").classList.remove("open");
+    if (el("tc-grid")) el("tc-grid").innerHTML = "";
+    if (el("tc-upgrade-target-layer")) el("tc-upgrade-target-layer").innerHTML = "";
+    if (typeof closeCopyBlockModal === "function") closeCopyBlockModal("STARMAP_CONTEXT_CHANGED");
     if (el("modal-csv-export-warn")) closeCsvExportWarningModal("reset", { restoreFocus: false });
     if (el("csv-warn-summary")) el("csv-warn-summary").textContent = "";
     if (el("csv-warn-list")) el("csv-warn-list").innerHTML = "";
@@ -7105,25 +7120,224 @@
      Public Beta P1 (N9–N12): Field Blocks, Reusable Block Group Templates & Safe Schema Ops
      ======================================================================== */
   var betaEditApi = window.StarMapBetaEdit || null;
-  var savedBlockTemplates = (function () {
-    try {
-      var raw = localStorage.getItem(STORAGE_BLOCK_TEMPLATES_KEY);
-      var parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch (_) { return []; }
-  })();
+  var savedBlockTemplatesScope = null;
+  var savedBlockTemplates = [];
 
-  function persistBlockTemplates() {
-    try { localStorage.setItem(STORAGE_BLOCK_TEMPLATES_KEY, JSON.stringify(savedBlockTemplates)); } catch (_) {}
+  function getScopedBlockTemplatesKey() {
+    var sc = activeProfileScope || "local";
+    return sc === "local" ? STORAGE_BLOCK_TEMPLATES_KEY : (STORAGE_BLOCK_TEMPLATES_KEY + ":" + sc);
   }
 
-  function buildBetaSnapshotRuntime() {
+  function getSavedBlockTemplates() {
+    var sc = activeProfileScope || "local";
+    if (savedBlockTemplatesScope !== sc) {
+      savedBlockTemplatesScope = sc;
+      try {
+        var raw = localStorage.getItem(getScopedBlockTemplatesKey());
+        var parsed = raw ? JSON.parse(raw) : [];
+        savedBlockTemplates = Array.isArray(parsed) ? parsed : [];
+      } catch (_) {
+        savedBlockTemplates = [];
+      }
+    }
+    return savedBlockTemplates;
+  }
+
+  function persistBlockTemplates() {
+    try { localStorage.setItem(getScopedBlockTemplatesKey(), JSON.stringify(getSavedBlockTemplates())); } catch (_) {}
+  }
+
+  function hasNonOwnerRole(obj) {
+    if (!obj || typeof obj !== "object") return false;
+    var roles = [obj.role, obj.actorRole, obj.accessRole, obj.permission, obj._role, obj._actorRole, obj._accessRole];
+    for (var i = 0; i < roles.length; i++) {
+      if (roles[i] != null && roles[i] !== "" && roles[i] !== "owner") return true;
+    }
+    return false;
+  }
+
+  function isReadOnlyFlagged(obj) {
+    if (!obj || typeof obj !== "object") return false;
+    return obj.readOnly === true || obj._readOnly === true || obj.editable === false || obj._editable === false;
+  }
+
+  function extractExplicitOwnerFromObject(obj, keys) {
+    if (!obj || typeof obj !== "object") return { present: false, ownerId: null };
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (Object.prototype.hasOwnProperty.call(obj, k)) {
+        var raw = obj[k];
+        var cleaned = typeof raw === "string" ? raw.trim() : "";
+        return { present: true, ownerId: cleaned || null };
+      }
+    }
+    return { present: false, ownerId: null };
+  }
+
+  function resolveLayerOwnerId(layer) {
+    if (!layer || typeof layer !== "object") return null;
+    var canonical = (workspace && workspace.rows && workspace.rows.layers && layer.layerId)
+      ? workspace.rows.layers.get(layer.layerId)
+      : null;
+    var sources = canonical && canonical !== layer ? [layer, canonical] : [layer];
+    var explicitOwner = null;
+    var sawExplicitOwner = false;
+    for (var i = 0; i < sources.length; i++) {
+      var s = sources[i];
+      if (isReadOnlyFlagged(s) || hasNonOwnerRole(s)) return null;
+      var exp = extractExplicitOwnerFromObject(s, ["ownerId", "_ownerId"]);
+      if (exp.present) {
+        if (!exp.ownerId) return null;
+        if (sawExplicitOwner && explicitOwner !== exp.ownerId) return null;
+        sawExplicitOwner = true;
+        explicitOwner = exp.ownerId;
+      }
+    }
+    if (sawExplicitOwner) return explicitOwner;
+    for (var j = 0; j < sources.length; j++) {
+      var src = sources[j];
+      if (
+        src.shared === true || src.isShared === true || src.sharedBy || src.sourceOwnerId ||
+        src.collaborative === true || src.isCollaborative === true || src.coCreated === true
+      ) {
+        return null;
+      }
+    }
+    if (/^(?:shared|external|public|remote):/i.test(String(layer.layerId || ""))) {
+      return null;
+    }
+    return activeProfileScope || null;
+  }
+
+  function resolveEntryOwnerId(layer, rec) {
+    if (!layer || !rec || typeof rec !== "object") return null;
+    var canonical = (workspace && workspace.rows && workspace.rows.entries && rec.entryId)
+      ? workspace.rows.entries.get(rec.entryId)
+      : null;
+    var sources = canonical && canonical !== rec ? [rec, canonical] : [rec];
+    var explicitOwner = null;
+    var sawExplicitOwner = false;
+    for (var i = 0; i < sources.length; i++) {
+      var s = sources[i];
+      var v = s && s.values && typeof s.values === "object" ? s.values : null;
+      if (isReadOnlyFlagged(s) || isReadOnlyFlagged(v) || hasNonOwnerRole(s) || hasNonOwnerRole(v)) return null;
+      if (s.shared === true || s.isShared === true || (v && (v._shared === true || v.shared === true))) return null;
+      var expTop = extractExplicitOwnerFromObject(s, ["ownerId", "_ownerId"]);
+      if (expTop.present) {
+        if (!expTop.ownerId) return null;
+        if (sawExplicitOwner && explicitOwner !== expTop.ownerId) return null;
+        sawExplicitOwner = true;
+        explicitOwner = expTop.ownerId;
+      }
+      var expVal = extractExplicitOwnerFromObject(v, ["_ownerId", "ownerId"]);
+      if (expVal.present) {
+        if (!expVal.ownerId) return null;
+        if (sawExplicitOwner && explicitOwner !== expVal.ownerId) return null;
+        sawExplicitOwner = true;
+        explicitOwner = expVal.ownerId;
+      }
+    }
+    var layerOwner = resolveLayerOwnerId(layer);
+    if (!layerOwner) return null;
+    if (sawExplicitOwner) return explicitOwner;
+    return layerOwner;
+  }
+
+  function isLayerOwnedByActor(layer, actorId) {
+    var actor = typeof actorId === "string" && actorId.trim() ? actorId.trim() : null;
+    if (!actor || !layer || !isLayerAccessible(layer.layerId)) return false;
+    var owner = resolveLayerOwnerId(layer);
+    return Boolean(owner && owner === actor);
+  }
+
+  function isEntryOwnedByActor(layer, rec, actorId) {
+    var actor = typeof actorId === "string" && actorId.trim() ? actorId.trim() : null;
+    if (!actor || !layer || !rec || !isLayerAccessible(layer.layerId)) return false;
+    var layerOwner = resolveLayerOwnerId(layer);
+    var entryOwner = resolveEntryOwnerId(layer, rec);
+    return Boolean(layerOwner && entryOwner && layerOwner === actor && entryOwner === actor);
+  }
+
+  function findAccessibleLayer(layerId) {
+    if (!layerId || !isLayerAccessible(layerId)) return null;
+    return (appState.layers || []).find(function (l) { return l && l.layerId === layerId; }) || null;
+  }
+
+  function findAccessibleEntry(layerId, entryId) {
+    if (!layerId || !entryId || !isLayerAccessible(layerId)) return null;
+    var list = recordsFor(layerId);
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].entryId === entryId) return list[i];
+    }
+    return null;
+  }
+
+  function normalizeBlocksForBeta(rec) {
+    var rawBlocks = ensureEntryBlocks(rec);
+    return rawBlocks.map(function (b, idx) {
+      var copyBlk = cloneDeep(b || {});
+      var bid = copyBlk.blockId || copyBlk.id || ("blk_idx_" + idx);
+      copyBlk.blockId = bid;
+      if (!copyBlk.id) copyBlk.id = bid;
+      return copyBlk;
+    });
+  }
+
+  function getAccessibleLayerIdSet() {
+    var set = new Set();
+    for (const l of (appState.layers || [])) {
+      if (l && l.layerId && isLayerAccessible(l.layerId)) set.add(l.layerId);
+    }
+    return set;
+  }
+
+  function resolveLockedActor(providedActorId) {
+    var current = typeof activeProfileScope === "string" && activeProfileScope.trim() ? activeProfileScope.trim() : null;
+    if (!current) return { ok: false, actorId: null };
+    if (providedActorId !== undefined) {
+      var supplied = typeof providedActorId === "string" ? providedActorId.trim() : "";
+      if (!supplied || supplied !== current) return { ok: false, actorId: null };
+    }
+    return { ok: true, actorId: current };
+  }
+
+  function peekAccessibleLayerEntries(layerId) {
+    if (!layerId || !isLayerAccessible(layerId)) return [];
+    if (unopened.has(layerId)) return unopened.get(layerId) || [];
+    return appState.recordsByLayer[layerId] || [];
+  }
+
+  function buildBetaSnapshotRuntime(opts) {
     if (!betaEditApi) return null;
+    const cfg = opts && typeof opts === "object" ? opts : {};
     const rt = betaEditApi.createEditRuntime();
+    const layerFilter = Array.isArray(cfg.layerIds) ? new Set(cfg.layerIds) : null;
+    const entryLayerFilter = Array.isArray(cfg.entryLayerIds) ? new Set(cfg.entryLayerIds) : null;
+    const entryPairsByLayer = Array.isArray(cfg.entryPairs) ? new Map() : null;
+    if (entryPairsByLayer) {
+      for (const pair of cfg.entryPairs) {
+        if (!pair || !pair.layerId || !pair.entryId) continue;
+        let ids = entryPairsByLayer.get(pair.layerId);
+        if (!ids) { ids = new Set(); entryPairsByLayer.set(pair.layerId, ids); }
+        ids.add(pair.entryId);
+      }
+    }
     for (const layer of (appState.layers || [])) {
+      if (!layer || !isLayerAccessible(layer.layerId)) continue;
+      if (layerFilter && !layerFilter.has(layer.layerId)) continue;
+      const layerOwner = resolveLayerOwnerId(layer);
+      const canonical = (workspace && workspace.rows && workspace.rows.layers && layer.layerId)
+        ? workspace.rows.layers.get(layer.layerId)
+        : null;
       betaEditApi.registerLayer(rt, {
         layerId: layer.layerId,
-        ownerId: "local",
+        ownerId: layerOwner,
+        readOnly: isReadOnlyFlagged(layer) || isReadOnlyFlagged(canonical),
+        editable: layer.editable !== false && layer._editable !== false && (!canonical || (canonical.editable !== false && canonical._editable !== false)),
+        role: layer.role || (canonical && canonical.role) || null,
+        actorRole: layer.actorRole || (canonical && canonical.actorRole) || null,
+        accessRole: layer.accessRole || (canonical && canonical.accessRole) || null,
+        permission: layer.permission || (canonical && canonical.permission) || null,
         displayName: layer.displayName || layer.layerId,
         templateKey: layer.templateKey || "blank",
         templateVersion: layer.templateVersion || 1,
@@ -7133,20 +7347,413 @@
         panels: layer.panels || [],
         labelStyle: layer.labelStyle || undefined,
       });
-      for (const rec of recordsFor(layer.layerId)) {
+
+      const upsertEntryIntoRt = rec => {
+        const entryOwner = resolveEntryOwnerId(layer, rec);
+        const canonicalRec = (workspace && workspace.rows && workspace.rows.entries && rec.entryId)
+          ? workspace.rows.entries.get(rec.entryId)
+          : null;
         betaEditApi.upsertEntry(rt, {
           layerId: layer.layerId,
           entryId: rec.entryId,
-          ownerId: "local",
-          values: rec.values || {},
-          blocks: Array.isArray(rec.blocks) ? rec.blocks : [],
+          ownerId: entryOwner,
+          readOnly: isReadOnlyFlagged(rec) || isReadOnlyFlagged(rec.values) || isReadOnlyFlagged(canonicalRec) || isReadOnlyFlagged(canonicalRec && canonicalRec.values),
+          values: cfg.minimalValues ? {} : (rec.values || {}),
+          blocks: normalizeBlocksForBeta(rec),
         });
+      };
+
+      if (entryPairsByLayer) {
+        const wantedIds = entryPairsByLayer.get(layer.layerId);
+        if (!wantedIds || !wantedIds.size) continue;
+        const list = peekAccessibleLayerEntries(layer.layerId);
+        for (let i = 0; i < list.length; i++) {
+          const rec = list[i];
+          if (rec && wantedIds.has(rec.entryId)) upsertEntryIntoRt(rec);
+        }
+        continue;
+      }
+      if (entryLayerFilter && !entryLayerFilter.has(layer.layerId)) continue;
+      const list = peekAccessibleLayerEntries(layer.layerId);
+      for (let i = 0; i < list.length; i++) {
+        if (list[i]) upsertEntryIntoRt(list[i]);
       }
     }
-    for (const tpl of savedBlockTemplates) {
-      rt.blockGroupTemplates.set(tpl.templateId, cloneDeep(tpl));
+    if (cfg.includeTemplates !== false) {
+      for (const tpl of getSavedBlockTemplates()) {
+        rt.blockGroupTemplates.set(tpl.templateId, cloneDeep(tpl));
+      }
     }
     return rt;
+  }
+
+  var copyBlockModalState = {
+    fromLayerId: "",
+    fromEntryId: "",
+    blockId: "",
+    workspaceRef: null,
+    scope: "",
+    accessEpoch: 0,
+    inFlight: false
+  };
+  var lastCopyBlockInvalidationReason = null;
+
+  function formatCopyBlockError(errorCode, fallbackMsg) {
+    var isEn = appState.locale === "en";
+    if (errorCode === "STARMAP_UNAUTHORIZED_LAYER_ACCESS") {
+      return isEn
+        ? "Copy rejected: source or target layer is unauthorized. Existing data was preserved."
+        : "已拒绝复制：来源或目标图层未授权，原有数据已完整保留。";
+    }
+    if (errorCode === "STARMAP_COPY_BLOCK_FORBIDDEN") {
+      return isEn
+        ? "Copy rejected: only your own content blocks can be copied into your own target records. Existing data was preserved."
+        : "已拒绝复制：仅支持从本人自有记录复制内容块到本人自有目标，原有数据已完整保留。";
+    }
+    if (errorCode === "STARMAP_UNAUTHORIZED_BLOCK_ACCESS") {
+      return isEn
+        ? "Copy rejected: current permissions do not allow reading this block or bound field. Existing data was preserved."
+        : "已拒绝复制：当前权限不允许读取该内容块或受限字段，原有数据已完整保留。";
+    }
+    if (errorCode === "STARMAP_TEMPLATE_PREVIEW_STALE") {
+      return isEn
+        ? "Layer version or affected records changed since preview. Impact preview was refreshed—please review and confirm again."
+        : "预览后图层版本或涉及记录已发生变化，已刷新最新影响范围，请重新核对后再确认升级。";
+    }
+    if (errorCode === "STARMAP_CONTEXT_CHANGED") {
+      return isEn
+        ? "Copy cancelled: account or layer access changed. Existing data was preserved."
+        : "已自动取消复制：当前账号或图层权限已变更，原有数据已完整保留。";
+    }
+    if (errorCode === "STARMAP_BLOCK_NOT_FOUND") {
+      return isEn ? "Source content block no longer exists." : "来源内容块不存在，未写入任何变更。";
+    }
+    if (errorCode === "STARMAP_ENTRY_NOT_FOUND" || errorCode === "STARMAP_LAYER_NOT_FOUND") {
+      return isEn ? "Source or target record is unavailable." : "来源或目标记录不可用，未写入任何变更。";
+    }
+    if (errorCode === "STARMAP_PERSIST_FAILED") {
+      return (isEn ? "Local save failed (existing data preserved): " : "本机写入失败，原有数据已保留：") + (fallbackMsg || "");
+    }
+    return fallbackMsg || (isEn ? "Copy content block failed." : "复制内容块失败，原有数据已保留。");
+  }
+
+  function setCopyBlockError(msg) {
+    var node = el("copy-block-error");
+    if (!node) return;
+    if (msg) {
+      node.textContent = msg;
+      node.hidden = false;
+    } else {
+      node.textContent = "";
+      node.hidden = true;
+    }
+  }
+
+  function closeCopyBlockModal(invalidationReason) {
+    lastCopyBlockInvalidationReason = typeof invalidationReason === "string" ? invalidationReason : null;
+    copyBlockModalState.fromLayerId = "";
+    copyBlockModalState.fromEntryId = "";
+    copyBlockModalState.blockId = "";
+    copyBlockModalState.workspaceRef = null;
+    copyBlockModalState.scope = "";
+    copyBlockModalState.accessEpoch = 0;
+    setCopyBlockError("");
+    if (el("copy-block-source-info")) el("copy-block-source-info").textContent = "";
+    if (el("copy-block-target-layer")) el("copy-block-target-layer").innerHTML = "";
+    if (el("copy-block-target-entry")) el("copy-block-target-entry").innerHTML = "";
+    var modal = el("modal-copy-block");
+    if (modal) modal.classList.remove("open");
+  }
+
+  function populateCopyBlockTargetEntries(selectedLayerId) {
+    var entrySel = el("copy-block-target-entry");
+    var confirmBtn = el("btn-copy-block-confirm");
+    if (!entrySel) return;
+    var isEn = appState.locale === "en";
+    var actorId = activeProfileScope;
+    var targetLayer = findAccessibleLayer(selectedLayerId);
+    entrySel.innerHTML = "";
+    if (!targetLayer || !isLayerOwnedByActor(targetLayer, actorId)) {
+      entrySel.add(new Option(isEn ? "No owned writable records in this layer" : "该图层暂无可写入的自有记录", ""));
+      entrySel.disabled = true;
+      if (confirmBtn) confirmBtn.disabled = true;
+      return;
+    }
+    var ownedRecs = recordsFor(targetLayer.layerId).filter(function (r) {
+      return isEntryOwnedByActor(targetLayer, r, actorId);
+    });
+    if (!ownedRecs.length) {
+      entrySel.add(new Option(isEn ? "No owned records in this layer" : "该图层暂无自有地点记录", ""));
+      entrySel.disabled = true;
+      if (confirmBtn) confirmBtn.disabled = true;
+      return;
+    }
+    entrySel.disabled = false;
+    var preferredEntryId = "";
+    ownedRecs.forEach(function (r) {
+      var isSame = r.layerId === copyBlockModalState.fromLayerId && r.entryId === copyBlockModalState.fromEntryId;
+      var label = (r.title || r.entryId) + (isSame ? (isEn ? " (Current Place)" : "（当前地点）") : "");
+      entrySel.add(new Option(label, r.entryId));
+      if (!preferredEntryId && !isSame) preferredEntryId = r.entryId;
+    });
+    entrySel.value = preferredEntryId || ownedRecs[0].entryId;
+    if (confirmBtn) {
+      var srcLayer = findAccessibleLayer(copyBlockModalState.fromLayerId);
+      var srcRec = findAccessibleEntry(copyBlockModalState.fromLayerId, copyBlockModalState.fromEntryId);
+      confirmBtn.disabled = Boolean(failed || copyBlockModalState.inFlight || !isEntryOwnedByActor(srcLayer, srcRec, actorId));
+    }
+  }
+
+  function openCopyBlockModal(fromLayerId, fromEntryId, blockId) {
+    var layerId = fromLayerId || appState.activeLayerId;
+    var entryId = fromEntryId || appState.placeFullEntryId || appState.selectedEntryId;
+    var srcLayer = findAccessibleLayer(layerId);
+    var srcRec = findAccessibleEntry(layerId, entryId);
+    var srcBlocks = srcRec ? ensureEntryBlocks(srcRec) : [];
+    var srcBlock = srcBlocks.find(function (b) { return b && (b.id === blockId || b.blockId === blockId); }) || null;
+    var isEn = appState.locale === "en";
+
+    lastCopyBlockInvalidationReason = null;
+    copyBlockModalState = {
+      fromLayerId: layerId || "",
+      fromEntryId: entryId || "",
+      blockId: blockId || "",
+      workspaceRef: workspace,
+      scope: activeProfileScope,
+      accessEpoch: accessState.epoch,
+      inFlight: false
+    };
+    setCopyBlockError("");
+
+    var infoEl = el("copy-block-source-info");
+    if (infoEl) {
+      var snippet = srcBlock ? String(srcBlock.text || srcBlock.heading || srcBlock.fieldKey || srcBlock.type || "").trim().slice(0, 60) : "";
+      infoEl.textContent = (isEn ? "Source: " : "来源：") +
+        (srcLayer ? (srcLayer.displayName || srcLayer.layerId) : layerId) + " / " +
+        (srcRec ? (srcRec.title || srcRec.entryId) : entryId) +
+        (srcBlock ? (" · [" + srcBlock.type + "]" + (snippet ? (" " + snippet) : "")) : "");
+    }
+
+    var layerSel = el("copy-block-target-layer");
+    var confirmBtn = el("btn-copy-block-confirm");
+    if (layerSel) {
+      layerSel.innerHTML = "";
+      var actorId = activeProfileScope;
+      var ownedLayers = (appState.layers || []).filter(function (l) {
+        return l && isLayerOwnedByActor(l, actorId);
+      });
+      if (!ownedLayers.length) {
+        layerSel.add(new Option(isEn ? "No owned writable layers" : "暂无可写入的自有图层", ""));
+        layerSel.disabled = true;
+      } else {
+        layerSel.disabled = false;
+        ownedLayers.forEach(function (l) {
+          layerSel.add(new Option((l.displayName || l.layerId) + " (" + layerRecordCount(l.layerId) + ")", l.layerId));
+        });
+        layerSel.value = ownedLayers.some(function (l) { return l.layerId === layerId; }) ? layerId : ownedLayers[0].layerId;
+      }
+      populateCopyBlockTargetEntries(layerSel.value);
+    }
+
+    if (!srcLayer || !srcRec || !srcBlock) {
+      setCopyBlockError(formatCopyBlockError(!srcBlock ? "STARMAP_BLOCK_NOT_FOUND" : "STARMAP_ENTRY_NOT_FOUND"));
+      if (confirmBtn) confirmBtn.disabled = true;
+    } else if (!isEntryOwnedByActor(srcLayer, srcRec, activeProfileScope)) {
+      setCopyBlockError(formatCopyBlockError("STARMAP_COPY_BLOCK_FORBIDDEN"));
+      if (confirmBtn) confirmBtn.disabled = true;
+    } else {
+      var srcReadable = getReadableFieldsForLayer(layerId);
+      if (srcReadable && (!srcReadable.has("_blocks") || (srcBlock.type === "field_block" && srcBlock.fieldKey && !srcReadable.has(srcBlock.fieldKey)))) {
+        setCopyBlockError(formatCopyBlockError("STARMAP_UNAUTHORIZED_BLOCK_ACCESS"));
+        if (confirmBtn) confirmBtn.disabled = true;
+      }
+    }
+
+    var modal = el("modal-copy-block");
+    if (modal) modal.classList.add("open");
+    var focusTarget = (confirmBtn && !confirmBtn.disabled)
+      ? (el("copy-block-target-entry") || el("copy-block-target-layer") || confirmBtn)
+      : el("btn-copy-block-cancel");
+    if (focusTarget && typeof focusTarget.focus === "function") focusTarget.focus();
+    return true;
+  }
+
+  async function copyContentBlockToEntry(opts) {
+    var cfg = opts || {};
+    var fromLayerId = String(cfg.fromLayerId || "");
+    var fromEntryId = String(cfg.fromEntryId || "");
+    var blockId = String(cfg.blockId || "");
+    var toLayerId = String(cfg.toLayerId || "");
+    var toEntryId = String(cfg.toEntryId || "");
+    var actorCheck = resolveLockedActor(cfg.actorId);
+    var isEn = appState.locale === "en";
+
+    if (!betaEditApi || typeof betaEditApi.copyBlockToEntry !== "function") {
+      return { ok: false, errorCode: "STARMAP_BETA_EDIT_UNAVAILABLE" };
+    }
+    if (!actorCheck.ok) {
+      return { ok: false, errorCode: "STARMAP_COPY_BLOCK_FORBIDDEN" };
+    }
+    var effectiveActorId = actorCheck.actorId;
+    if (!isLayerAccessible(fromLayerId) || !isLayerAccessible(toLayerId)) {
+      return { ok: false, errorCode: "STARMAP_UNAUTHORIZED_LAYER_ACCESS" };
+    }
+    var srcLayer = findAccessibleLayer(fromLayerId);
+    var dstLayer = findAccessibleLayer(toLayerId);
+    var srcRec = findAccessibleEntry(fromLayerId, fromEntryId);
+    var dstRec = findAccessibleEntry(toLayerId, toEntryId);
+    if (!srcLayer || !dstLayer) {
+      return { ok: false, errorCode: "STARMAP_LAYER_NOT_FOUND" };
+    }
+    if (!srcRec || !dstRec) {
+      return { ok: false, errorCode: "STARMAP_ENTRY_NOT_FOUND" };
+    }
+    if (!isEntryOwnedByActor(srcLayer, srcRec, effectiveActorId) || !isEntryOwnedByActor(dstLayer, dstRec, effectiveActorId)) {
+      return { ok: false, errorCode: "STARMAP_COPY_BLOCK_FORBIDDEN" };
+    }
+
+    var targetWorkspace = workspace;
+    var targetScope = activeProfileScope;
+    var startEpoch = accessState.epoch;
+    if (!targetWorkspace) {
+      return { ok: false, errorCode: "STARMAP_WORKSPACE_UNAVAILABLE" };
+    }
+
+    var rt = buildBetaSnapshotRuntime({
+      layerIds: fromLayerId === toLayerId ? [fromLayerId] : [fromLayerId, toLayerId],
+      entryPairs: [
+        { layerId: fromLayerId, entryId: fromEntryId },
+        { layerId: toLayerId, entryId: toEntryId }
+      ],
+      includeTemplates: false,
+      minimalValues: true
+    });
+    var res = betaEditApi.copyBlockToEntry(rt, {
+      fromLayerId: fromLayerId,
+      fromEntryId: fromEntryId,
+      blockId: blockId,
+      toLayerId: toLayerId,
+      toEntryId: toEntryId,
+      actorId: effectiveActorId,
+      authorizedLayerIds: getAccessibleLayerIdSet(),
+      readableFieldsByLayer: accessState.readableFieldsByLayer
+    });
+    if (!res || !res.ok) {
+      return res || { ok: false, errorCode: "STARMAP_COPY_BLOCK_FORBIDDEN" };
+    }
+
+    var existingTargetBlocks = cloneDeep(ensureEntryBlocks(dstRec));
+    var usedIds = new Set();
+    ensureEntryBlocks(srcRec).forEach(function (b) {
+      if (b && b.id) usedIds.add(String(b.id));
+      if (b && b.blockId) usedIds.add(String(b.blockId));
+    });
+    existingTargetBlocks.forEach(function (b) {
+      if (b && b.id) usedIds.add(String(b.id));
+      if (b && b.blockId) usedIds.add(String(b.blockId));
+    });
+    var freshId = "blk_" + generateUuidV4().slice(0, 8);
+    while (usedIds.has(freshId)) freshId = "blk_" + generateUuidV4().slice(0, 8);
+
+    var copiedBlock = cloneDeep(res.copiedBlock);
+    copiedBlock.id = freshId;
+    copiedBlock.blockId = freshId;
+    existingTargetBlocks.push(copiedBlock);
+
+    var nextDstValues = Object.assign({}, cloneDeep(dstRec.values || {}), { _blocks: existingTargetBlocks });
+    var candidateDstRec = Object.assign({}, dstRec, { values: nextDstValues });
+    if (candidateDstRec.status !== undefined && candidateDstRec.status !== (candidateDstRec.values.f_status || "visited")) {
+      candidateDstRec.values.f_status = candidateDstRec.status;
+    }
+
+    try {
+      await targetWorkspace.save([], [candidateDstRec]);
+      if (
+        targetWorkspace !== workspace ||
+        targetScope !== activeProfileScope ||
+        startEpoch !== accessState.epoch ||
+        !isLayerAccessible(toLayerId)
+      ) {
+        return { ok: false, errorCode: "STARMAP_CONTEXT_CHANGED" };
+      }
+
+      var persistedRow = targetWorkspace.rows.entries.get(dstRec.entryId);
+      dstRec.values = persistedRow ? cloneDeep(persistedRow.values) : nextDstValues;
+      if (persistedRow && persistedRow.revision) dstRec.revision = persistedRow.revision;
+      firstScreenRows.delete(dstRec);
+      pinData = null;
+      var cachedLayerIdx = crossLayerIndexes.get(toLayerId);
+      if (cachedLayerIdx && cachedLayerIdx.index && cachedLayerIdx.rows === recordsFor(toLayerId)) {
+        cachedLayerIdx.index.update(dstRec, false);
+      }
+
+      showToast(isEn
+        ? ("Copied block to \"" + (dstRec.title || dstRec.entryId) + "\" (independent · 0 extra layers)")
+        : ("已复制内容块到「" + (dstRec.title || dstRec.entryId) + "」（互相独立 · 0 额外图层）"));
+      window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+      if (appState.view === "place_full") renderPlaceFullPage();
+      else renderAll();
+
+      return {
+        ok: true,
+        copiedBlock: cloneDeep(copiedBlock),
+        independent: true,
+        consumesLayerSlot: false,
+        layerCount: appState.layers.length,
+        fromLayerId: fromLayerId,
+        fromEntryId: fromEntryId,
+        toLayerId: toLayerId,
+        toEntryId: toEntryId
+      };
+    } catch (err) {
+      var errMsg = (err && err.message) ? err.message : String(err || "写入失败");
+      return { ok: false, errorCode: "STARMAP_PERSIST_FAILED", message: errMsg };
+    }
+  }
+
+  async function confirmCopyBlockModal() {
+    if (copyBlockModalState.inFlight) return { ok: false, errorCode: "STARMAP_IN_FLIGHT" };
+    if (!copyBlockModalState.blockId || !copyBlockModalState.fromEntryId) {
+      var noPendingCode = lastCopyBlockInvalidationReason || "STARMAP_NO_PENDING_COPY";
+      var noPendingMsg = formatCopyBlockError(noPendingCode);
+      if (el("modal-copy-block")?.classList.contains("open")) setCopyBlockError(noPendingMsg);
+      return { ok: false, errorCode: noPendingCode };
+    }
+    if (
+      copyBlockModalState.workspaceRef !== workspace ||
+      copyBlockModalState.scope !== activeProfileScope ||
+      copyBlockModalState.accessEpoch !== accessState.epoch
+    ) {
+      var ctxMsg = formatCopyBlockError("STARMAP_CONTEXT_CHANGED");
+      setCopyBlockError(ctxMsg);
+      showToast(ctxMsg);
+      return { ok: false, errorCode: "STARMAP_CONTEXT_CHANGED" };
+    }
+    var toLayerId = el("copy-block-target-layer")?.value || "";
+    var toEntryId = el("copy-block-target-entry")?.value || "";
+    var confirmBtn = el("btn-copy-block-confirm");
+    copyBlockModalState.inFlight = true;
+    if (confirmBtn) confirmBtn.disabled = true;
+    try {
+      var res = await copyContentBlockToEntry({
+        fromLayerId: copyBlockModalState.fromLayerId,
+        fromEntryId: copyBlockModalState.fromEntryId,
+        blockId: copyBlockModalState.blockId,
+        toLayerId: toLayerId,
+        toEntryId: toEntryId
+      });
+      if (!res.ok) {
+        var msg = formatCopyBlockError(res.errorCode, res.message);
+        setCopyBlockError(msg);
+        showToast(msg);
+        return res;
+      }
+      closeCopyBlockModal();
+      return res;
+    } finally {
+      copyBlockModalState.inFlight = false;
+      if (confirmBtn) confirmBtn.disabled = Boolean(failed);
+    }
   }
 
   function removePanelFieldBlock(fieldKey) {
@@ -7256,16 +7863,17 @@
       attachments: ["PRIVATE_STRIPPED"],
     }));
     const name = String(customName || (l.displayName + " 组合块模板")).trim();
+    const list = getSavedBlockTemplates();
     if (betaEditApi) {
       const rt = buildBetaSnapshotRuntime();
       const res = betaEditApi.saveBlockGroupTemplate(rt, {
-        templateId: "bgt-" + Date.now() + "-" + (savedBlockTemplates.length + 1),
+        templateId: "bgt-" + Date.now() + "-" + (list.length + 1),
         name,
         blocks: sourceBlocks,
       });
       if (!res.ok) return res;
       const savedTpl = Object.assign({ consumesLayerSlot: false }, rt.blockGroupTemplates.get(res.templateId));
-      savedBlockTemplates.push(savedTpl);
+      list.push(savedTpl);
       persistBlockTemplates();
       showToast("已保存组合块模板「" + savedTpl.name + "」（0 图层占用）");
       return { ok: true, template: cloneDeep(savedTpl), consumesLayerSlot: false };
@@ -7276,16 +7884,17 @@
       consumesLayerSlot: false,
       blocks: sourceBlocks.map(b => ({ type: b.type, heading: b.heading, fieldKey: b.fieldKey })),
     };
-    savedBlockTemplates.push(tpl);
+    list.push(tpl);
     persistBlockTemplates();
     showToast("已保存组合块模板「" + tpl.name + "」（0 图层占用）");
     return { ok: true, template: cloneDeep(tpl), consumesLayerSlot: false };
   }
 
   function insertBlockGroupTemplate(templateId) {
+    const list = getSavedBlockTemplates();
     const tpl = templateId
-      ? savedBlockTemplates.find(t => t.templateId === templateId)
-      : savedBlockTemplates[savedBlockTemplates.length - 1];
+      ? list.find(t => t.templateId === templateId)
+      : list[list.length - 1];
     if (!tpl) {
       showToast("暂无已保存的组合块模板");
       return { ok: false, errorCode: "STARMAP_TEMPLATE_NOT_FOUND" };
@@ -7723,9 +8332,10 @@
 
     host.replaceChildren();
     blocks.forEach(function (blk, idx) {
+      var blkId = blk.id || blk.blockId || ("blk_idx_" + idx);
       var row = document.createElement("div");
       row.className = "doc-block-row type-" + (blk.type || "paragraph");
-      row.dataset.docBlockId = blk.id;
+      row.dataset.docBlockId = blkId;
 
       var body = document.createElement("div");
       body.className = "doc-block-body";
@@ -7750,28 +8360,43 @@
         allCandidates.forEach(function (cf) {
           fSel.add(new Option(fieldLabel(cf), cf.key));
         });
+        var missingFieldKey = Boolean(blk.fieldKey && !allCandidates.some(function (cf) { return cf.key === blk.fieldKey; }));
+        if (missingFieldKey) {
+          fSel.add(new Option((isEn ? "Unmapped: " : "未声明字段：") + blk.fieldKey, blk.fieldKey));
+        }
         fSel.value = blk.fieldKey || allCandidates[0].key;
         fSel.onchange = function () {
           mutateEntryBlocks(rec, function (arr) { if (arr[idx]) arr[idx].fieldKey = fSel.value; }, isEn ? "Bound field updated" : "已切换绑定字段");
           renderPlaceBlocks(rec);
         };
-        var activeF = allCandidates.find(function (cf) { return cf.key === fSel.value; }) || allCandidates[0];
-        var valInput = activeF.key === "f_note"
-          ? Object.assign(document.createElement("input"), { className: "field-input", value: getRawRecordNote(rec) })
-          : fieldInput(activeF, rec.values?.[activeF.key]);
-        valInput.style.flex = "1";
-        valInput.onchange = function () {
-          rememberRow(rec);
-          if (activeF.key === "f_note") rec.note = valInput.value;
-          else {
-            rec.values = Object.assign({}, rec.values || {});
-            rec.values[activeF.key] = readValue(activeF.type, valInput.value);
-          }
-          saveRow(rec, isEn ? "Field block synced" : "嵌入字段已同步");
-        };
-        pickerRow.appendChild(fSel);
-        pickerRow.appendChild(valInput);
-        body.appendChild(pickerRow);
+        var activeF = allCandidates.find(function (cf) { return cf.key === fSel.value; }) || null;
+        if (activeF) {
+          var valInput = activeF.key === "f_note"
+            ? Object.assign(document.createElement("input"), { className: "field-input", value: getRawRecordNote(rec) })
+            : fieldInput(activeF, rec.values?.[activeF.key]);
+          valInput.style.flex = "1";
+          valInput.onchange = function () {
+            rememberRow(rec);
+            if (activeF.key === "f_note") rec.note = valInput.value;
+            else {
+              rec.values = Object.assign({}, rec.values || {});
+              rec.values[activeF.key] = readValue(activeF.type, valInput.value);
+            }
+            saveRow(rec, isEn ? "Field block synced" : "嵌入字段已同步");
+          };
+          pickerRow.appendChild(fSel);
+          pickerRow.appendChild(valInput);
+          body.appendChild(pickerRow);
+        } else {
+          pickerRow.appendChild(fSel);
+          body.appendChild(pickerRow);
+          var missNote = document.createElement("div");
+          missNote.className = "field-missing-note";
+          missNote.textContent = isEn
+            ? ("Field \"" + blk.fieldKey + "\" is not declared on this layer; binding preserved.")
+            : ("当前图层未声明字段「" + blk.fieldKey + "」，原块绑定已保留。");
+          body.appendChild(missNote);
+        }
       } else if (blk.type === "checklist") {
         var chkWrap = document.createElement("div");
         chkWrap.className = "doc-block-checklist-wrap" + (blk.checked ? " is-done" : "");
@@ -7796,7 +8421,7 @@
       } else {
         var editor = blk.type === "heading" ? document.createElement("input") : document.createElement("textarea");
         editor.className = "doc-block-input";
-        if (blk.type !== "heading") editor.rows = blk.type === "paragraph" ? 2 : 2;
+        if (blk.type !== "heading") editor.setAttribute("rows", "2");
         editor.value = blk.text || "";
         editor.placeholder = blk.type === "heading"
           ? (isEn ? "Section heading…" : "输入小标题…")
@@ -7816,6 +8441,16 @@
 
       var actions = document.createElement("div");
       actions.className = "doc-block-actions";
+      var copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "doc-mini-btn";
+      copyBtn.dataset.copyBlock = blkId;
+      copyBtn.title = isEn ? "Copy this block independently to another owned place" : "将此单个内容块独立复制到本人自有目标记录";
+      copyBtn.textContent = isEn ? "Copy" : "复制块";
+      copyBtn.onclick = function () {
+        openCopyBlockModal(rec.layerId, rec.entryId, blkId);
+      };
+      actions.appendChild(copyBtn);
       if ((blk.type === "paragraph" || blk.type === "callout" || blk.type === "quote") && (blk.text || "").trim()) {
         var toFieldBtn = document.createElement("button");
         toFieldBtn.type = "button";
@@ -11615,8 +12250,31 @@
      3) Offline Dual-Layer / Two-Person Spatial Compare
      4) Privacy-Clamped Local Share & Export Studio
      ======================================================================== */
-  var customLayerTemplates = loadJsonStorage(STORAGE_CUSTOM_LAYER_TPLS_KEY, []);
-  if (!Array.isArray(customLayerTemplates)) customLayerTemplates = [];
+  var customLayerTemplatesScope = null;
+  var customLayerTemplates = [];
+
+  function getScopedCustomLayerTemplatesKey() {
+    var sc = activeProfileScope || "local";
+    return sc === "local" ? STORAGE_CUSTOM_LAYER_TPLS_KEY : (STORAGE_CUSTOM_LAYER_TPLS_KEY + ":" + sc);
+  }
+
+  function getCustomLayerTemplates() {
+    var sc = activeProfileScope || "local";
+    if (customLayerTemplatesScope !== sc) {
+      customLayerTemplatesScope = sc;
+      var loaded = loadJsonStorage(getScopedCustomLayerTemplatesKey(), []);
+      customLayerTemplates = Array.isArray(loaded) ? loaded : [];
+    }
+    return customLayerTemplates;
+  }
+
+  function saveCustomLayerTemplates() {
+    saveJsonStorage(getScopedCustomLayerTemplatesKey(), getCustomLayerTemplates());
+  }
+
+  var tcUpgradeTargetLayerId = "";
+  var pendingTemplateUpgrade = null; // { layerId, nextTemplate, preview, workspaceRef, scope, accessEpoch, inFlight }
+  var lastTemplateUpgradeCancelReason = null;
 
   var PLACE_PANEL_BLUEPRINTS = [
     {
@@ -11694,25 +12352,490 @@
     { id: "lsp-minimal-text", name: "星图纯地名", desc: "零边框轻盈地名标注，最大程度保留底图画面", form: "minimal_text", size: "sm", color: "#e2e8f0", prevCls: "ls-prev-text" }
   ];
 
+  function formatTemplateUpgradeError(errorCode, fallbackMsg) {
+    var isEn = appState.locale === "en";
+    if (errorCode === "STARMAP_UNAUTHORIZED_LAYER_ACCESS") {
+      return isEn
+        ? "Upgrade rejected: target layer is unauthorized. No changes were written."
+        : "已拒绝模板升级：目标图层未授权，未写入任何变更。";
+    }
+    if (errorCode === "STARMAP_TEMPLATE_UPGRADE_FORBIDDEN") {
+      return isEn
+        ? "Upgrade rejected: only the owner of a writable layer can upgrade its template. Existing schema and records are preserved."
+        : "已拒绝模板升级：仅图层所有者可对可写图层执行整层升级，非本人或只读图层已保留原数据。";
+    }
+    if (errorCode === "STARMAP_TEMPLATE_PREVIEW_STALE") {
+      return isEn
+        ? "Layer version or affected records changed since preview. Impact preview was refreshed—please review and confirm again."
+        : "预览后图层版本或涉及记录已发生变化，已刷新最新影响范围，请重新核对后再确认升级。";
+    }
+    if (errorCode === "STARMAP_CONTEXT_CHANGED") {
+      return isEn
+        ? "Upgrade cancelled: account or layer access changed. No changes were written."
+        : "已自动取消模板升级：当前账号或图层访问权限已变更，未写入任何变更。";
+    }
+    if (errorCode === "STARMAP_INVALID_TEMPLATE") {
+      return isEn ? "Invalid template definition." : "无效的图层模板定义。";
+    }
+    if (errorCode === "STARMAP_LAYER_NOT_FOUND") {
+      return isEn ? "Target layer not found." : "未找到目标图层。";
+    }
+    if (errorCode === "STARMAP_PERSIST_FAILED") {
+      return (isEn ? "Local save failed (existing layer preserved): " : "本机写入失败，原图层已保留：") + (fallbackMsg || "");
+    }
+    return fallbackMsg || (isEn ? "Template upgrade rejected." : "模板升级未执行，原图层已保留。");
+  }
+
+  function setTemplateUpgradeError(msg) {
+    var errEl = el("tc-upgrade-error");
+    if (!errEl) return;
+    if (msg) {
+      errEl.textContent = msg;
+      errEl.hidden = false;
+    } else {
+      errEl.textContent = "";
+      errEl.hidden = true;
+    }
+  }
+
+  function clearPendingTemplateUpgrade(invalidationReason) {
+    lastTemplateUpgradeCancelReason = typeof invalidationReason === "string" ? invalidationReason : null;
+    pendingTemplateUpgrade = null;
+    var box = el("tc-upgrade-preview");
+    if (box) box.hidden = true;
+    if (el("tc-upgrade-scope")) el("tc-upgrade-scope").textContent = "";
+    if (el("tc-upgrade-details")) el("tc-upgrade-details").innerHTML = "";
+    if (el("tc-upgrade-version-pill")) el("tc-upgrade-version-pill").textContent = "";
+    setTemplateUpgradeError("");
+  }
+
+  function resolveUpgradeTemplateSpec(opts) {
+    var cfg = opts || {};
+    if (cfg.nextTemplate && typeof cfg.nextTemplate === "object") {
+      return cloneDeep(cfg.nextTemplate);
+    }
+    if (cfg.templateId) {
+      var ct = getCustomLayerTemplates().find(function (x) { return x && x.id === cfg.templateId; });
+      if (!ct) return null;
+      return {
+        templateId: ct.id,
+        templateKey: ct.baseTemplateKey || ct.templateKey || null,
+        templateVersion: ct.templateVersion || undefined,
+        name: ct.title || ct.id,
+        fields: cloneDeep(ct.fields || [])
+      };
+    }
+    if (cfg.templateKey) {
+      var meta = LAYER_TEMPLATES.find(function (x) { return x.key === cfg.templateKey; });
+      try {
+        var inst = model.instantiate({ layerId: "tpl_upgrade_spec", displayName: meta ? meta.title : cfg.templateKey }, cfg.templateKey);
+        return {
+          templateKey: cfg.templateKey,
+          templateVersion: inst.templateVersion || 1,
+          name: meta ? meta.title : cfg.templateKey,
+          fields: cloneDeep(inst.fields || [])
+        };
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  function renderTemplateUpgradePreview(opts) {
+    var box = el("tc-upgrade-preview");
+    if (!box) return;
+    if (!pendingTemplateUpgrade || !pendingTemplateUpgrade.preview) {
+      box.hidden = true;
+      return;
+    }
+    var p = pendingTemplateUpgrade.preview;
+    var isEn = appState.locale === "en";
+    var targetLayer = findAccessibleLayer(p.layerId);
+    var fieldMap = new Map();
+    (targetLayer && targetLayer.fields ? targetLayer.fields : []).forEach(function (f) { fieldMap.set(f.key, fieldLabel(f)); });
+    (p.addedFieldDefs || []).forEach(function (f) { fieldMap.set(f.key, fieldLabel(f)); });
+
+    var titleEl = el("tc-upgrade-title");
+    if (titleEl) {
+      titleEl.textContent = isEn
+        ? ("Preview Layer Template Upgrade · " + (p.templateName || "Template"))
+        : ("整层模板升级预览 · " + (p.templateName || "图层模板"));
+    }
+    var verEl = el("tc-upgrade-version-pill");
+    if (verEl) verEl.textContent = "v" + p.fromVersion + " → v" + p.toVersion;
+
+    var scopeEl = el("tc-upgrade-scope");
+    if (scopeEl) {
+      scopeEl.textContent = isEn
+        ? ("Scope: only layer \"" + p.layerName + "\" (" + p.affectedEntryCount + " records affected). " + p.unaffectedLayerCount + " other layers will NOT be modified.")
+        : ("影响范围：仅限图层「" + p.layerName + "」（涉及该层 " + p.affectedEntryCount + " 条记录），其他 " + p.unaffectedLayerCount + " 个图层不联动变更。");
+    }
+
+    var detailsEl = el("tc-upgrade-details");
+    if (detailsEl) {
+      var addedLabels = (p.addedFields || []).map(function (k) { return fieldMap.get(k) || k; });
+      var preservedLabels = (p.preservedInstanceFields || []).map(function (k) { return fieldMap.get(k) || k; });
+      var rows = [];
+      rows.push(
+        '<div class="tc-upgrade-detail-row"><span class="tc-upgrade-detail-lbl">' +
+          escapeHtml(isEn ? "New fields to add:" : "将新增字段：") + '</span><span>' +
+          escapeHtml(addedLabels.length ? addedLabels.join("、") : (isEn ? "None (schema already includes these keys)" : "无新增字段（当前层已包含对应键）")) +
+        '</span></div>'
+      );
+      rows.push(
+        '<div class="tc-upgrade-detail-row"><span class="tc-upgrade-detail-lbl">' +
+          escapeHtml(isEn ? "Preserved old fields:" : "保留已有旧字段：") + '</span><span>' +
+          escapeHtml(preservedLabels.length
+            ? (preservedLabels.length + (isEn ? " preserved (" : " 项完整保留（") + preservedLabels.join("、") + (isEn ? ")" : "）"))
+            : (isEn ? "All existing fields and values preserved" : "全部既有字段与记录值完整保留")) +
+        '</span></div>'
+      );
+      rows.push(
+        '<div class="tc-upgrade-detail-row"><span class="tc-upgrade-detail-lbl">' +
+          escapeHtml(isEn ? "Preserved content blocks:" : "保留内容块：") + '</span><span>' +
+          escapeHtml(isEn
+            ? (p.totalPreservedBlocks + " content blocks across " + p.entriesWithBlocksCount + " records stay intact")
+            : ("完整保留 " + p.entriesWithBlocksCount + " 条记录中的 " + p.totalPreservedBlocks + " 个现有内容块")) +
+        '</span></div>'
+      );
+      if (Array.isArray(p.conflicts) && p.conflicts.length) {
+        var conflictSummary = p.conflicts.map(function (c) {
+          return (fieldMap.get(c.fieldKey) || c.fieldKey) + " (" + c.currentType + " vs " + c.incomingType + ")";
+        }).join("、");
+        rows.push(
+          '<div class="tc-upgrade-detail-row tc-upgrade-conflict"><span class="tc-upgrade-detail-lbl">' +
+            escapeHtml(isEn ? "Type conflicts (kept as-is):" : "类型冲突（保留原类型不覆盖）：") + '</span><span>' +
+            escapeHtml(conflictSummary) +
+          '</span></div>'
+        );
+      }
+      detailsEl.innerHTML = rows.join("");
+    }
+
+    var confirmBtn = el("btn-tc-upgrade-confirm");
+    if (confirmBtn) confirmBtn.disabled = Boolean(failed || pendingTemplateUpgrade.inFlight);
+    box.hidden = false;
+    if (opts && opts.focusPreview) {
+      var focusNode = el("btn-tc-upgrade-cancel") || confirmBtn;
+      if (focusNode && typeof focusNode.focus === "function") focusNode.focus();
+    }
+  }
+
+  function computeUpgradePreviewFingerprint(layer, preview) {
+    return {
+      definitionRevision: Number(layer && layer.definitionRevision) || 1,
+      templateVersion: Number(layer && layer.templateVersion) || 1,
+      affectedEntryCount: Number(preview && preview.affectedEntryCount) || 0,
+      affectedEntryIdsSig: Array.isArray(preview && preview.affectedEntryIds)
+        ? preview.affectedEntryIds.slice().sort().join("\0")
+        : "",
+      addedFieldsSig: Array.isArray(preview && preview.addedFields) ? preview.addedFields.join("\0") : "",
+      conflictsSig: JSON.stringify((preview && preview.conflicts) || []),
+      totalPreservedBlocks: Number(preview && preview.totalPreservedBlocks) || 0
+    };
+  }
+
+  function isUpgradeFingerprintEqual(a, b) {
+    if (!a || !b) return false;
+    return (
+      a.definitionRevision === b.definitionRevision &&
+      a.templateVersion === b.templateVersion &&
+      a.affectedEntryCount === b.affectedEntryCount &&
+      a.affectedEntryIdsSig === b.affectedEntryIdsSig &&
+      a.addedFieldsSig === b.addedFieldsSig &&
+      a.conflictsSig === b.conflictsSig &&
+      a.totalPreservedBlocks === b.totalPreservedBlocks
+    );
+  }
+
+  function previewLayerTemplateUpgrade(opts) {
+    var cfg = opts || {};
+    var layerId = String(cfg.layerId || tcUpgradeTargetLayerId || appState.activeLayerId || "");
+    var actorCheck = resolveLockedActor(cfg.actorId);
+    setTemplateUpgradeError("");
+
+    if (!betaEditApi || typeof betaEditApi.previewTemplateUpgrade !== "function") {
+      return { ok: false, errorCode: "STARMAP_BETA_EDIT_UNAVAILABLE" };
+    }
+    if (!actorCheck.ok) {
+      pendingTemplateUpgrade = null;
+      renderTemplateUpgradePreview();
+      setTemplateUpgradeError(formatTemplateUpgradeError("STARMAP_TEMPLATE_UPGRADE_FORBIDDEN"));
+      return { ok: false, errorCode: "STARMAP_TEMPLATE_UPGRADE_FORBIDDEN" };
+    }
+    var effectiveActorId = actorCheck.actorId;
+    var nextTemplate = resolveUpgradeTemplateSpec(cfg);
+    if (!nextTemplate) {
+      var badTpl = { ok: false, errorCode: "STARMAP_INVALID_TEMPLATE" };
+      setTemplateUpgradeError(formatTemplateUpgradeError(badTpl.errorCode));
+      return badTpl;
+    }
+    if (!isLayerAccessible(layerId)) {
+      var unauth = { ok: false, errorCode: "STARMAP_UNAUTHORIZED_LAYER_ACCESS" };
+      pendingTemplateUpgrade = null;
+      renderTemplateUpgradePreview();
+      setTemplateUpgradeError(formatTemplateUpgradeError(unauth.errorCode));
+      return unauth;
+    }
+
+    var targetLayer = findAccessibleLayer(layerId);
+    var rt = buildBetaSnapshotRuntime({
+      entryLayerIds: [layerId],
+      includeTemplates: false,
+      minimalValues: true
+    });
+    var preview = betaEditApi.previewTemplateUpgrade(rt, {
+      layerId: layerId,
+      nextTemplate: nextTemplate,
+      actorId: effectiveActorId,
+      authorizedLayerIds: getAccessibleLayerIdSet()
+    });
+    if (!preview || !preview.ok) {
+      pendingTemplateUpgrade = null;
+      renderTemplateUpgradePreview();
+      var errCode = preview ? preview.errorCode : "STARMAP_TEMPLATE_UPGRADE_FORBIDDEN";
+      setTemplateUpgradeError(formatTemplateUpgradeError(errCode));
+      return preview || { ok: false, errorCode: errCode };
+    }
+
+    tcUpgradeTargetLayerId = layerId;
+    lastTemplateUpgradeCancelReason = null;
+    pendingTemplateUpgrade = {
+      layerId: layerId,
+      nextTemplate: nextTemplate,
+      preview: preview,
+      fingerprint: computeUpgradePreviewFingerprint(targetLayer, preview),
+      actorId: effectiveActorId,
+      workspaceRef: workspace,
+      scope: activeProfileScope,
+      accessEpoch: accessState.epoch,
+      inFlight: false
+    };
+    renderTemplateUpgradePreview({ focusPreview: true });
+    return cloneDeep(preview);
+  }
+
+  function cancelLayerTemplateUpgrade() {
+    var active = pendingTemplateUpgrade;
+    var res = { ok: false, cancelled: true, errorCode: "STARMAP_TEMPLATE_UPGRADE_CANCELLED", preview: active ? cloneDeep(active.preview) : null };
+    if (active && betaEditApi && typeof betaEditApi.applyTemplateUpgrade === "function" && isLayerAccessible(active.layerId)) {
+      var rt = buildBetaSnapshotRuntime({
+        layerIds: [active.layerId],
+        entryLayerIds: [],
+        includeTemplates: false,
+        minimalValues: true
+      });
+      res = betaEditApi.applyTemplateUpgrade(rt, {
+        layerId: active.layerId,
+        nextTemplate: active.nextTemplate,
+        confirmed: false,
+        actorId: active.actorId,
+        authorizedLayerIds: getAccessibleLayerIdSet()
+      });
+    }
+    clearPendingTemplateUpgrade();
+    if (el("modal-template-center")?.classList.contains("open")) {
+      var returnFocus = el("tc-upgrade-target-layer") || el("tc-new-layer-name");
+      if (returnFocus && typeof returnFocus.focus === "function") returnFocus.focus();
+    }
+    showToast(appState.locale === "en" ? "Template upgrade cancelled (no changes written)" : "已取消整层模板升级，未写入任何变更");
+    return res;
+  }
+
+  async function applyLayerTemplateUpgrade(opts) {
+    var cfg = opts || {};
+    var isEn = appState.locale === "en";
+    var actorCheck = resolveLockedActor(cfg.actorId);
+    if (!actorCheck.ok) {
+      var spoofMsg = formatTemplateUpgradeError("STARMAP_TEMPLATE_UPGRADE_FORBIDDEN");
+      setTemplateUpgradeError(spoofMsg);
+      showToast(spoofMsg);
+      return { ok: false, errorCode: "STARMAP_TEMPLATE_UPGRADE_FORBIDDEN" };
+    }
+    var effectiveActorId = actorCheck.actorId;
+    var hasExplicitOpts = Boolean(cfg.layerId || cfg.templateKey || cfg.templateId || cfg.nextTemplate);
+    var draft = hasExplicitOpts ? null : pendingTemplateUpgrade;
+
+    if (!draft) {
+      if (!hasExplicitOpts) {
+        var missingCode = lastTemplateUpgradeCancelReason || "STARMAP_NO_PENDING_UPGRADE";
+        var missingMsg = formatTemplateUpgradeError(missingCode);
+        if (el("modal-template-center")?.classList.contains("open")) setTemplateUpgradeError(missingMsg);
+        return { ok: false, errorCode: missingCode };
+      }
+      var previewRes = previewLayerTemplateUpgrade(cfg);
+      if (!previewRes || !previewRes.ok) return previewRes;
+      draft = pendingTemplateUpgrade;
+    }
+
+    if (cfg.confirmed !== true) {
+      return cancelLayerTemplateUpgrade();
+    }
+    if (!draft) return { ok: false, errorCode: "STARMAP_INVALID_TEMPLATE" };
+    if (draft.inFlight) return { ok: false, errorCode: "STARMAP_IN_FLIGHT" };
+
+    if (
+      draft.workspaceRef !== workspace ||
+      draft.scope !== activeProfileScope ||
+      draft.accessEpoch !== accessState.epoch ||
+      !isLayerAccessible(draft.layerId)
+    ) {
+      clearPendingTemplateUpgrade();
+      var ctxMsg = formatTemplateUpgradeError("STARMAP_CONTEXT_CHANGED");
+      setTemplateUpgradeError(ctxMsg);
+      showToast(ctxMsg);
+      return { ok: false, errorCode: "STARMAP_CONTEXT_CHANGED" };
+    }
+
+    var targetLayer = findAccessibleLayer(draft.layerId);
+    if (!targetLayer || !isLayerOwnedByActor(targetLayer, effectiveActorId)) {
+      var forbMsg = formatTemplateUpgradeError("STARMAP_TEMPLATE_UPGRADE_FORBIDDEN");
+      setTemplateUpgradeError(forbMsg);
+      showToast(forbMsg);
+      return { ok: false, errorCode: "STARMAP_TEMPLATE_UPGRADE_FORBIDDEN" };
+    }
+
+    var rt = buildBetaSnapshotRuntime({
+      entryLayerIds: [draft.layerId],
+      includeTemplates: false,
+      minimalValues: true
+    });
+    var authorizedSet = getAccessibleLayerIdSet();
+    var livePreview = betaEditApi.previewTemplateUpgrade(rt, {
+      layerId: draft.layerId,
+      nextTemplate: draft.nextTemplate,
+      actorId: effectiveActorId,
+      authorizedLayerIds: authorizedSet
+    });
+    if (!livePreview || !livePreview.ok) {
+      var liveErrCode = livePreview ? livePreview.errorCode : "STARMAP_TEMPLATE_UPGRADE_FORBIDDEN";
+      var liveErrText = formatTemplateUpgradeError(liveErrCode);
+      setTemplateUpgradeError(liveErrText);
+      showToast(liveErrText);
+      return livePreview || { ok: false, errorCode: liveErrCode };
+    }
+
+    var liveFingerprint = computeUpgradePreviewFingerprint(targetLayer, livePreview);
+    if (!hasExplicitOpts && draft.fingerprint && !isUpgradeFingerprintEqual(draft.fingerprint, liveFingerprint)) {
+      draft.preview = livePreview;
+      draft.fingerprint = liveFingerprint;
+      renderTemplateUpgradePreview({ focusPreview: true });
+      var staleMsg = formatTemplateUpgradeError("STARMAP_TEMPLATE_PREVIEW_STALE");
+      setTemplateUpgradeError(staleMsg);
+      showToast(staleMsg);
+      return { ok: false, stale: true, errorCode: "STARMAP_TEMPLATE_PREVIEW_STALE", preview: cloneDeep(livePreview) };
+    }
+
+    var applied = betaEditApi.applyTemplateUpgrade(rt, {
+      layerId: draft.layerId,
+      nextTemplate: draft.nextTemplate,
+      confirmed: true,
+      actorId: effectiveActorId,
+      authorizedLayerIds: authorizedSet
+    });
+    if (!applied || !applied.ok) {
+      var errCode = applied ? applied.errorCode : "STARMAP_TEMPLATE_UPGRADE_FORBIDDEN";
+      var errText = formatTemplateUpgradeError(errCode);
+      setTemplateUpgradeError(errText);
+      showToast(errText);
+      return applied || { ok: false, errorCode: errCode };
+    }
+
+    var upgradedBetaLayer = rt.layers.get(draft.layerId);
+    var rawNextLayer = cloneDeep(targetLayer);
+    rawNextLayer.fields = cloneDeep(upgradedBetaLayer.fields);
+    if (Array.isArray(targetLayer.panels)) {
+      rawNextLayer.panels = cloneDeep(upgradedBetaLayer.panels);
+    }
+    if (Array.isArray(targetLayer.views)) {
+      rawNextLayer.views = cloneDeep(upgradedBetaLayer.views);
+    }
+    if (upgradedBetaLayer.templateKey) rawNextLayer.templateKey = upgradedBetaLayer.templateKey;
+    rawNextLayer.templateVersion = upgradedBetaLayer.templateVersion;
+    rawNextLayer.definitionRevision = upgradedBetaLayer.definitionRevision;
+    var nextLayerDef = model.layer(rawNextLayer);
+
+    var targetWorkspace = workspace;
+    var targetScope = activeProfileScope;
+    var startEpoch = accessState.epoch;
+    var confirmBtn = el("btn-tc-upgrade-confirm");
+    draft.inFlight = true;
+    if (confirmBtn) confirmBtn.disabled = true;
+
+    try {
+      await targetWorkspace.save([nextLayerDef], []);
+      if (
+        targetWorkspace !== workspace ||
+        targetScope !== activeProfileScope ||
+        startEpoch !== accessState.epoch ||
+        !isLayerAccessible(draft.layerId)
+      ) {
+        clearPendingTemplateUpgrade();
+        return { ok: false, errorCode: "STARMAP_CONTEXT_CHANGED" };
+      }
+
+      var persistedLayer = targetWorkspace.rows.layers.get(draft.layerId);
+      Object.assign(targetLayer, persistedLayer ? cloneDeep(persistedLayer) : nextLayerDef);
+      clearAllIndexes();
+      firstScreenRows.clear();
+      pinData = null;
+      clearPendingTemplateUpgrade();
+
+      showToast(isEn
+        ? ("Upgraded \"" + targetLayer.displayName + "\" to v" + targetLayer.templateVersion + " (" + applied.affectedEntryCount + " records kept intact)")
+        : ("已升级图层「" + targetLayer.displayName + "」至 v" + targetLayer.templateVersion + "（" + applied.affectedEntryCount + " 条记录旧字段与块完整保留）"));
+      window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+      renderAll();
+      if (el("modal-template-center")?.classList.contains("open")) {
+        renderTemplateCenter();
+      }
+      return applied;
+    } catch (err) {
+      var errMsg = (err && err.message) ? err.message : String(err || "写入失败");
+      var failText = formatTemplateUpgradeError("STARMAP_PERSIST_FAILED", errMsg);
+      setTemplateUpgradeError(failText);
+      showToast(failText);
+      return { ok: false, errorCode: "STARMAP_PERSIST_FAILED", message: errMsg };
+    } finally {
+      if (draft) draft.inFlight = false;
+      if (confirmBtn) confirmBtn.disabled = Boolean(failed);
+    }
+  }
+
+  function confirmLayerTemplateUpgrade() {
+    return applyLayerTemplateUpgrade({ confirmed: true });
+  }
+
   function openTemplateCenter(tab) {
     appState.templateCenterTab = ["layer", "place_panel", "content_block", "label_style"].includes(tab) ? tab : "layer";
+    tcUpgradeTargetLayerId = isLayerAccessible(appState.activeLayerId)
+      ? appState.activeLayerId
+      : (appState.layers[0]?.layerId || "");
+    clearPendingTemplateUpgrade();
     renderTemplateCenter();
     el("modal-template-center").classList.add("open");
+    var initialTcFocus = appState.templateCenterTab === "layer"
+      ? (el("tc-upgrade-target-layer") || el("tc-new-layer-name"))
+      : document.querySelector("#tc-tabs .place-tab-btn.active");
+    if (initialTcFocus && typeof initialTcFocus.focus === "function") initialTcFocus.focus();
   }
 
   function saveCurrentLayerAsTemplate() {
     var l = getActiveLayer();
-    if (!l || !l.layerId) return null;
+    if (!l || !l.layerId || !isLayerAccessible(l.layerId)) return null;
     var tpl = {
       id: "ctpl-" + generateUuidV4().slice(0, 8),
       title: (l.displayName || "自定义图层") + " 模板",
       desc: "由当前图层结构提取（已剥离全部私有记录与照片）",
       baseTemplateKey: l.templateKey || "blank",
+      templateVersion: (Number(l.templateVersion) || 1) + 1,
       fields: cloneDeep(l.fields || []),
       labelStyle: l.labelStyle ? cloneDeep(l.labelStyle) : null
     };
-    customLayerTemplates.unshift(tpl);
-    saveJsonStorage(STORAGE_CUSTOM_LAYER_TPLS_KEY, customLayerTemplates);
+    var list = getCustomLayerTemplates();
+    list.unshift(tpl);
+    saveCustomLayerTemplates();
     showToast(appState.locale === "en" ? ("Saved layer template \"" + tpl.title + "\" (0 private entries)") : ("已将当前图层存为模板「" + tpl.title + "」（已剥离私有记录）"));
     renderTemplateCenter();
     return tpl;
@@ -11728,8 +12851,27 @@
       b.classList.toggle("active", b.getAttribute("data-tc-tab") === tab);
     });
     if (toolbar) toolbar.style.display = tab === "layer" ? "flex" : "none";
+    if (tab !== "layer") clearPendingTemplateUpgrade();
 
     if (tab === "layer") {
+      var targetSel = el("tc-upgrade-target-layer");
+      if (targetSel) {
+        var accessibleLayers = (appState.layers || []).filter(function (l) { return l && isLayerAccessible(l.layerId); });
+        targetSel.innerHTML = "";
+        accessibleLayers.forEach(function (l) {
+          var owned = isLayerOwnedByActor(l, activeProfileScope);
+          var count = layerRecordCount(l.layerId);
+          var label = (l.displayName || l.layerId) + " (" + count + (isEn ? " rec" : " 条") + ")" + (owned ? "" : (isEn ? " [Read-Only]" : "（非本人/只读）"));
+          targetSel.add(new Option(label, l.layerId));
+        });
+        if (!accessibleLayers.some(function (l) { return l.layerId === tcUpgradeTargetLayerId; })) {
+          tcUpgradeTargetLayerId = isLayerAccessible(appState.activeLayerId)
+            ? appState.activeLayerId
+            : (accessibleLayers[0]?.layerId || "");
+        }
+        targetSel.value = tcUpgradeTargetLayerId;
+      }
+
       var builtIns = LAYER_TEMPLATES.map(function (t, idx) {
         var preview = model.instantiateLayers({ layerId: "p", displayName: "p" }, t.key);
         return {
@@ -11741,7 +12883,7 @@
           tags: preview[0].fields.filter(function (f) { return !f.key.startsWith("f_") || f.key === "f_material" || f.key === "f_year"; }).slice(0, 4).map(fieldLabel)
         };
       });
-      var customs = customLayerTemplates.map(function (ct) {
+      var customs = getCustomLayerTemplates().map(function (ct) {
         return {
           kind: "custom",
           id: ct.id,
@@ -11754,6 +12896,7 @@
       var all = customs.concat(builtIns);
       grid.innerHTML = all.map(function (item) {
         var attr = item.kind === "custom" ? ('data-tc-use-custom="' + escapeHtml(item.id) + '"') : ('data-tc-use-layer="' + escapeHtml(item.key) + '"');
+        var upgradeAttr = item.kind === "custom" ? ('data-tc-upgrade-custom="' + escapeHtml(item.id) + '"') : ('data-tc-upgrade-layer="' + escapeHtml(item.key) + '"');
         return (
           '<div class="tc-card">' +
             '<div>' +
@@ -11763,11 +12906,29 @@
             '<div class="tc-meta-pills">' + (item.tags.length ? item.tags.map(function (tg) { return '<span class="tc-pill">' + escapeHtml(tg) + '</span>'; }).join("") : '<span class="tc-pill">自由自定义</span>') + '</div>' +
             '<div class="tc-card-foot">' +
               '<span style="font-size:11px;color:var(--ink-muted);">' + escapeHtml(item.kind === "custom" ? "我的模板" : "官方内置") + '</span>' +
-              '<button type="button" class="btn-primary" style="padding:5px 11px;font-size:11.5px;" ' + attr + '>' + escapeHtml(isEn ? "Use Template" : "创建图层") + '</button>' +
+              '<div class="tc-card-actions">' +
+                '<button type="button" class="btn-ghost" style="padding:5px 10px;font-size:11.5px;" ' + upgradeAttr + '>' + escapeHtml(isEn ? "Upgrade Layer" : "升级目标图层") + '</button>' +
+                '<button type="button" class="btn-primary" style="padding:5px 11px;font-size:11.5px;" ' + attr + '>' + escapeHtml(isEn ? "Use Template" : "创建图层") + '</button>' +
+              '</div>' +
             '</div>' +
           '</div>'
         );
       }).join("");
+
+      grid.querySelectorAll("[data-tc-upgrade-layer]").forEach(function (btn) {
+        btn.onclick = function () {
+          var key = btn.getAttribute("data-tc-upgrade-layer");
+          var targetId = el("tc-upgrade-target-layer")?.value || tcUpgradeTargetLayerId || appState.activeLayerId;
+          previewLayerTemplateUpgrade({ layerId: targetId, templateKey: key });
+        };
+      });
+      grid.querySelectorAll("[data-tc-upgrade-custom]").forEach(function (btn) {
+        btn.onclick = function () {
+          var cid = btn.getAttribute("data-tc-upgrade-custom");
+          var targetId = el("tc-upgrade-target-layer")?.value || tcUpgradeTargetLayerId || appState.activeLayerId;
+          previewLayerTemplateUpgrade({ layerId: targetId, templateId: cid });
+        };
+      });
 
       grid.querySelectorAll("[data-tc-use-layer]").forEach(function (btn) {
         btn.onclick = function () {
@@ -11784,6 +12945,7 @@
           appState.selectedEntryId = null;
           appState.detailOpen = false;
           if (el("tc-new-layer-name")) el("tc-new-layer-name").value = "";
+          clearPendingTemplateUpgrade();
           el("modal-template-center").classList.remove("open");
           persist(created, [], created.length > 1 ? "已从模板创建观测层与物种层" : "已从模板创建图层「" + customName + "」");
           setView("map");
@@ -11792,7 +12954,7 @@
       grid.querySelectorAll("[data-tc-use-custom]").forEach(function (btn) {
         btn.onclick = function () {
           var cid = btn.getAttribute("data-tc-use-custom");
-          var ct = customLayerTemplates.find(function (x) { return x.id === cid; });
+          var ct = getCustomLayerTemplates().find(function (x) { return x.id === cid; });
           if (!ct) return;
           var customName = (el("tc-new-layer-name")?.value || "").trim() || ct.title.replace(/\s*模板$/, "");
           var layerId = "custom:" + generateUuidV4();
@@ -11808,11 +12970,13 @@
           appState.recordsByLayer[layerId] = [];
           resetScope(true);
           appState.activeLayerId = layerId;
+          clearPendingTemplateUpgrade();
           el("modal-template-center").classList.remove("open");
           persist([def], [], "已从自定义模板创建图层「" + customName + "」");
           setView("map");
         };
       });
+      renderTemplateUpgradePreview();
       return;
     }
 
@@ -11851,7 +13015,7 @@
     }
 
     if (tab === "content_block") {
-      var userKits = savedBlockTemplates.map(function (t) {
+      var userKits = getSavedBlockTemplates().map(function (t) {
         return {
           templateId: t.templateId,
           name: t.name || "自定义组合块",
@@ -12207,6 +13371,24 @@
       });
     });
     if (el("btn-tc-save-current-layer")) el("btn-tc-save-current-layer").onclick = saveCurrentLayerAsTemplate;
+    if (el("tc-upgrade-target-layer")) el("tc-upgrade-target-layer").onchange = function () {
+      tcUpgradeTargetLayerId = el("tc-upgrade-target-layer").value || "";
+      clearPendingTemplateUpgrade();
+    };
+    if (el("btn-tc-upgrade-cancel")) el("btn-tc-upgrade-cancel").onclick = function () {
+      cancelLayerTemplateUpgrade();
+    };
+    if (el("btn-tc-upgrade-confirm")) el("btn-tc-upgrade-confirm").onclick = function () {
+      confirmLayerTemplateUpgrade();
+    };
+    if (el("copy-block-target-layer")) el("copy-block-target-layer").onchange = function () {
+      setCopyBlockError("");
+      populateCopyBlockTargetEntries(el("copy-block-target-layer").value);
+    };
+    if (el("btn-copy-block-cancel")) el("btn-copy-block-cancel").onclick = closeCopyBlockModal;
+    if (el("btn-copy-block-confirm")) el("btn-copy-block-confirm").onclick = function () {
+      confirmCopyBlockModal();
+    };
 
     var plazaSearchEl = el("plaza-search-input");
     if (plazaSearchEl) plazaSearchEl.addEventListener("input", function () {
@@ -13010,6 +14192,8 @@
         if (id === "modal-import") { closeImportModal("close"); return; }
         if (id === "modal-checkin") { closeAndResetCheckinModal(false); return; }
         if (id === "modal-csv-export-warn") { closeCsvExportWarningModal("close"); return; }
+        if (id === "modal-template-center") clearPendingTemplateUpgrade();
+        if (id === "modal-copy-block") { closeCopyBlockModal(); return; }
         if (id === "modal-cmd") cancelPendingCommandSearch();
         var modal = document.getElementById(id);
         if (modal) modal.classList.remove("open");
@@ -13022,7 +14206,9 @@
           if (backdrop.id === "modal-import") closeImportModal("backdrop");
           else if (backdrop.id === "modal-checkin") closeAndResetCheckinModal(false);
           else if (backdrop.id === "modal-csv-export-warn") closeCsvExportWarningModal("backdrop");
+          else if (backdrop.id === "modal-copy-block") closeCopyBlockModal();
           else {
+            if (backdrop.id === "modal-template-center") clearPendingTemplateUpgrade();
             if (backdrop.id === "modal-cmd") cancelPendingCommandSearch();
             backdrop.classList.remove("open");
           }
@@ -13064,7 +14250,9 @@
           if (topModal.id === "modal-import") closeImportModal("escape");
           else if (topModal.id === "modal-csv-export-warn") closeCsvExportWarningModal("escape");
           else if (topModal.id === "modal-checkin") closeAndResetCheckinModal(false);
+          else if (topModal.id === "modal-copy-block") closeCopyBlockModal();
           else {
+            if (topModal.id === "modal-template-center") clearPendingTemplateUpgrade();
             if (topModal.id === "modal-cmd") cancelPendingCommandSearch();
             topModal.classList.remove("open");
           }
@@ -13180,8 +14368,10 @@
     fitAll: function () { fitGlobeToPlaced(true); },
     showToast: showToast,
     saveBlockGroupTemplate: saveBlockGroupTemplate,
-    listBlockGroupTemplates: function () { return cloneDeep(savedBlockTemplates); },
+    listBlockGroupTemplates: function () { return cloneDeep(getSavedBlockTemplates()); },
     insertBlockGroupTemplate: insertBlockGroupTemplate,
+    copyContentBlockToEntry: copyContentBlockToEntry,
+    openCopyBlockModal: openCopyBlockModal,
     removePanelFieldBlock: removePanelFieldBlock,
     previewFieldDelete: previewFieldDelete,
     updateLabelStyle: updateActiveLayerLabelStyle,
@@ -13259,6 +14449,11 @@
     },
     openTemplateCenter: openTemplateCenter,
     saveCurrentLayerAsTemplate: saveCurrentLayerAsTemplate,
+    listCustomLayerTemplates: function () { return cloneDeep(getCustomLayerTemplates()); },
+    previewLayerTemplateUpgrade: previewLayerTemplateUpgrade,
+    applyLayerTemplateUpgrade: applyLayerTemplateUpgrade,
+    cancelLayerTemplateUpgrade: cancelLayerTemplateUpgrade,
+    confirmLayerTemplateUpgrade: confirmLayerTemplateUpgrade,
     openPlazaDetailModal: openPlazaDetailModal,
     openCompareModal: openCompareModal,
     mergeMissingFromCompare: mergeMissingFromCompare,
