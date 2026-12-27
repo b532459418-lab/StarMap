@@ -2586,6 +2586,12 @@ body.theme-light #modal-cmd .cmd-modal-card {
   body #modal-cmd.android-search {
     background: var(--bg-space);
     contain: strict;
+    transform: translateZ(0);
+  }
+  /* Keep the input caret on a separate surface from changing matches. */
+  #modal-cmd.android-search .cmd-head-row {
+    contain: layout paint;
+    transform: translateZ(0);
   }
   body #modal-cmd.android-search .cmd-modal-card {
     background: var(--surface-rail);

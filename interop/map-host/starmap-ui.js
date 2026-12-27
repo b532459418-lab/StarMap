@@ -40,6 +40,11 @@
   var COLD_VISIBLE_TICK_BUDGET_MS = 10;
   var COLD_TICK_BUDGET_MS = 28;
   var COLD_CHUNK_ROWS = 4096;
+  // A WebView also has to lay out the keyboard and composite the map. Give
+  // the first matching row a chance to paint before collecting the rest.
+  var ANDROID_SEARCH_CHUNK = 1024;
+  var ANDROID_FIRST_HIT_MS = 4;
+  var ANDROID_EMPTY_SLICE_MS = 18;
   var cmdSearchSeq = 0;
   var cmdSearchTimer = null;
   var cmdSearchRaf = null;
@@ -1129,8 +1134,10 @@
     m.classList.toggle("android-search", Boolean(window.StarMapAndroidBridge));
     m.classList.add("open");
     renderCommandPalette(inp.value || "");
+    var openedQuery = inp.value;
     setTimeout(function () {
-      if (!m.classList.contains("open")) return;
+      // Do not steal the caret or select a word typed during a slow open.
+      if (!m.classList.contains("open") || inp.value !== openedQuery) return;
       if (typeof inp.focus === "function") inp.focus();
       if (typeof inp.select === "function") inp.select();
     }, 25);
@@ -1222,7 +1229,7 @@
       var activeScanner = session.currentScanner;
       while (activeScanner && !activeScanner.done) {
         var beforeLen = session.currentLayerGroup.rows.length;
-        var chunk = activeScanner.scanChunk(COLD_CHUNK_ROWS, session.currentLayerGroup.rows);
+        var chunk = activeScanner.scanChunk(session.chunkRows || COLD_CHUNK_ROWS, session.currentLayerGroup.rows);
         var added = session.currentLayerGroup.rows.length - beforeLen;
         if (added > 0) session.totalHits += added;
         session.scannedRows += chunk.processed;
@@ -1295,7 +1302,13 @@
       // Avoid an extra paint of the empty preview for rare/absent terms.
       // Once a result is visible, yield in small slices for typing and paging.
       var budget = session.totalHits === 0 ? COLD_FIRST_MAX_BUDGET_MS : COLD_VISIBLE_TICK_BUDGET_MS;
-      stepProgressiveLibrarySearch(session, budget, budget, Infinity);
+      if (session.androidProgressive && !prevTotal) {
+        // The input handler already yielded once. On a miss, let background
+        // slices scan up to the usual limit, still yielding on the first hit.
+        stepProgressiveLibrarySearch(session, ANDROID_FIRST_HIT_MS, budget, 1);
+      } else {
+        stepProgressiveLibrarySearch(session, budget, budget, Infinity);
+      }
       if (session.token !== cmdSearchSeq || session.epoch !== accessState.epoch || !isCmdModalOpen()) {
         resolveSessionWaiters(session);
         return;
@@ -1331,9 +1344,20 @@
         }
         finishCommandSearchPhase1(session);
       } else {
-        if (hadFullPreview || (prevTotal === 0 && session.totalHits === 0)) {
-          // Avoid tearing down DOM on intermediate scanning ticks when the visible
-          // rows have not changed (either preview is already full or still 0 hits).
+        if (session.androidProgressive && !session.totalHits) {
+          // Repainting a changing count on every empty slice can hold up
+          // the next scan on a software renderer. Never delay actual hits or
+          // the final empty state.
+          var now = performance.now();
+          if (now - session.progressAt < 100) {
+            scheduleCommandSearchTick(session);
+            return;
+          }
+          session.progressAt = now;
+        }
+        if (hadFullPreview || prevTotal === session.totalHits) {
+          // Scans only append hits. Keep existing buttons (and keyboard focus)
+          // intact when this slice only advances the progress indicator.
           var host = getCmdResultsEl();
           if (host) {
             host.dataset.cmdTotal = String(session.totalHits);
@@ -1680,6 +1704,14 @@
       session.scannedRows = totalRows;
       session.layerCursor = accessibleLayers.length;
       session.done = true;
+    } else if (window.StarMapAndroidBridge && unindexedRows > ANDROID_SEARCH_CHUNK && isCmdModalOpen()) {
+      session.androidProgressive = true;
+      // The desktop sync cutoff also excludes mid-sized libraries from
+      // post-paint indexing. Warm these too, or every new term scans again.
+      session.needsWarmHydration = true;
+      session.chunkRows = ANDROID_SEARCH_CHUNK;
+      session.progressAt = performance.now();
+      stepProgressiveLibrarySearch(session, ANDROID_FIRST_HIT_MS, ANDROID_EMPTY_SLICE_MS, 1);
     } else if (unindexedRows <= COLD_SYNC_THRESHOLD) {
       stepProgressiveLibrarySearch(session, Infinity, Infinity, Infinity);
     } else {
@@ -2948,20 +2980,33 @@
     document.body.classList.add("map-unavailable");
   }
 
+  function emptyMapCamera() {
+    return { center: [118, 31], zoom: isMobileViewport() ? 1.8 : 2.45 };
+  }
+
   function initMap() {
     ensurePmtilesProtocol();
+    const initial = isNativeHost
+      ? { center: [122, 31], zoom: isMobileViewport() ? 1.85 : 2.55 }
+      : emptyMapCamera();
     map = new maplibregl.Map({
       container: "map",
       // Resize on visible map changes only. A keyboard can resize the table every frame.
       trackResize: false,
       style: buildMapStyle(appState.basemap, appState.projection, appState.theme === "light"),
-      center: [122, 31],
-      zoom: isMobileViewport() ? 1.85 : 2.55,
+      center: initial.center,
+      zoom: initial.zoom,
       pitch: 14,
       attributionControl: false,
       antialias: true
     });
     map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
+
+    // A first drag can start after the canvas appears but before the last
+    // source loads. Do not interrupt it with the initial camera fit.
+    if (!isNativeHost) map.once?.("dragstart", function () {
+      if (!appState.mapReady && appState.view === "map") appState.hasAutoFitted = true;
+    });
 
     map.on("load", function () {
       appState.mapReady = true;
@@ -3832,7 +3877,12 @@
     pendingCameraRestoreLayerId = null;
     var placed = getActiveRecords().filter(isPlaced);
     if (placed.length === 0) {
-      map.easeTo({ center: [118, 31], zoom: isMobileViewport() ? 1.8 : 2.45, duration: animate ? 800 : 0 });
+      const target = emptyMapCamera();
+      // A zero-duration ease still invalidates tiles and triggers moveend.
+      const atTarget = !animate && !isNativeHost && map.getZoom?.() === target.zoom &&
+        Math.abs(map.getCenter().lng - target.center[0]) < 1e-7 &&
+        Math.abs(map.getCenter().lat - target.center[1]) < 1e-7;
+      if (!atTarget) map.easeTo({ ...target, duration: animate ? 800 : 0 });
       if (!animate) syncActiveLayerCameraSnapshot();
       return;
     }

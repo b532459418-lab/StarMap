@@ -437,6 +437,69 @@ test('unopened text batches can only rule out misses, including during partial p
   assert.equal(WS.createTextSummary({ ...def, fields: [{ key: 'f_note', searchable: false }] }, rows), null)
 })
 
+test('Android cold search can paint a sparse hit, cancel a query and finish an empty result', async () => {
+  const { window: win, app, workspace, document } = await bootMapHost()
+  const layerId = 'films'
+  workspace.rows.layers.set(layerId, { layerId, displayName: 'Films',
+    fields: [{ key: 'f_title', type: 'text' }, { key: 'alias', type: 'text' }] })
+  for (let i = 0; i < 10000; ++i) {
+    const entryId = 'film-' + i
+    workspace.rows.entries.set(entryId, { entryId, layerId, values: {
+      f_title: i === 9999 ? 'Last cinema' : 'Cinema', alias: i % 9999 === 0 ? 'Old port' : ''
+    } })
+  }
+  app.applyWorkspace()
+  win.StarMapAndroidBridge = {}
+  let elapsed = 0
+  win.performance.now = () => (elapsed += 6)
+  app.openCommandPalette('Old port')
+  const preview = app.getCommandPaletteState()
+  assert.equal(preview.scanning, true)
+  assert.equal(preview.totalHits, 1)
+  assert.ok(preview.scannedRows < 10000)
+  const cancelled = app.whenCommandSearchIdle()
+  app.openCommandPalette('Unavailable cinema')
+  const pendingMiss = app.getCommandPaletteState()
+  assert.equal(pendingMiss.scanning, true)
+  assert.equal(pendingMiss.totalHits, 0)
+  assert.equal(document.querySelectorAll('#cmd-results button[data-cmd-jump-entry]').length, 0)
+  const superseded = app.whenCommandSearchIdle()
+  app.openCommandPalette('Last cinema')
+  await cancelled
+  await superseded
+  const last = await app.whenCommandSearchIdle()
+  assert.equal(last.totalHits, 1)
+  assert.equal(last.scanning, false)
+  assert.equal(last.query, 'Last cinema')
+  // This query is unrelated to the previous prefix and needs the whole
+  // layer. Once idle, a 10k library should not pay for another cold scan.
+  app.openCommandPalette('Old port')
+  const repeat = app.getCommandPaletteState()
+  assert.equal(repeat.scanning, false)
+  assert.equal(repeat.totalHits, 2)
+  const input = document.getElementById('cmd-input')
+  let selected = 0
+  input.select = () => { selected++ }
+  app.openCommandPalette('')
+  input.value = 'Not present'
+  input.dispatchEvent({ type: 'input', target: input })
+  const empty = await app.whenCommandSearchIdle()
+  assert.equal(empty.totalHits, 0)
+  assert.equal(empty.query, 'Not present')
+  assert.equal(empty.scannedRows, empty.totalRows)
+  await new Promise(resolve => setTimeout(resolve, 35))
+  assert.equal(selected, 0)
+  app.openCommandPalette('Old port')
+  assert.equal((await app.whenCommandSearchIdle()).totalHits, 2)
+  app.setReadableFields(layerId, ['f_title'])
+  app.openCommandPalette('Old port')
+  const revoked = await app.whenCommandSearchIdle()
+  assert.equal(revoked.totalHits, 0)
+  assert.equal(revoked.scanning, false)
+  assert.equal(revoked.scannedRows, revoked.totalRows)
+  assert.equal(document.getElementById('cmd-results').dataset.cmdScanning, '0')
+})
+
 test('a stale idle callback cannot restore a prior field grant or hide a reloaded edit', async () => {
   const { window: win, app, workspace } = await bootMapHost()
   const callbacks = new Map()
