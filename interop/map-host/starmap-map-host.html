@@ -193,27 +193,34 @@
     <div class="onb-head">
       <div>
         <h2 class="onb-title" data-i18n="onbTitle">从这里开始建立你的世界图谱</h2>
-        <p class="onb-sub" data-i18n="onbSub">资料默认保存在本机离线资料库，无需登录即可完整使用，也不会自动写入示例数据。</p>
+        <p class="onb-sub" data-i18n="onbSub">资料默认保存在本机离线资料库，无需登录、无需定位即可记录，也不会自动写入示例数据。</p>
       </div>
       <button id="btn-dismiss-onboarding" class="icon-circle-btn" type="button" aria-label="收起引导">×</button>
     </div>
-    <div class="onb-grid">
-      <button id="onb-new-layer" class="onb-card" type="button">
-        <strong data-i18n="onbC1T">从模板新建图层</strong>
-        <span data-i18n="onbC1D">建筑观察、湿地观鸟、影视取景、城市漫游或空白图</span>
+    <div class="onb-grid onb-primary-grid" role="group" aria-label="主要开始方式">
+      <button id="onb-new-record" class="onb-card onb-card-primary" data-onb-priority="primary" type="button">
+        <span class="onb-kicker" data-i18n="onbPrimaryBadge">推荐起点</span>
+        <strong data-i18n="onbC2T">记一个地点</strong>
+        <span data-i18n="onbC2D">只填名称和一句话也能先保存，坐标可稍后补齐</span>
       </button>
-      <button id="onb-new-record" class="onb-card" type="button">
-        <strong data-i18n="onbC2T">添加第一条地点记录</strong>
-        <span data-i18n="onbC2D">支持实拍封面、坐标点选、自定义字段与手记</span>
+      <button id="onb-open-settings" class="onb-card onb-card-primary" data-onb-priority="primary" type="button">
+        <span class="onb-kicker" data-i18n="onbImportBadge">已有积累</span>
+        <strong data-i18n="onbC4T">整理已有资料</strong>
+        <span data-i18n="onbC4D">本机离线导入照片 EXIF、GPX / KML / CSV / GeoJSON 或 PDF</span>
       </button>
-      <button id="onb-open-plaza" class="onb-card" type="button">
-        <strong data-i18n="onbC3T">逛逛发现广场</strong>
-        <span data-i18n="onbC3D">浏览精选主题地图包，一键复刻为你的独立图层</span>
-      </button>
-      <button id="onb-open-settings" class="onb-card" type="button">
-        <strong data-i18n="onbC4T">本地批量导入资料</strong>
-        <span data-i18n="onbC4D">本机解析照片 EXIF GPS、CSV 或 GeoJSON，0 字节上传</span>
-      </button>
+    </div>
+    <div class="onb-secondary-wrap">
+      <div class="onb-section-lbl" data-i18n="onbMoreLabel">更多开始方式</div>
+      <div class="onb-grid onb-secondary-grid">
+        <button id="onb-new-layer" class="onb-card onb-card-secondary" data-onb-priority="secondary" type="button">
+          <strong data-i18n="onbC1T">从模板新建图层</strong>
+          <span data-i18n="onbC1D">建筑观察、湿地观鸟、影视取景、城市漫游或空白图</span>
+        </button>
+        <button id="onb-open-plaza" class="onb-card onb-card-secondary" data-onb-priority="secondary" type="button">
+          <strong data-i18n="onbC3T">逛逛发现广场</strong>
+          <span data-i18n="onbC3D">浏览精选主题地图包，一键复刻为你的独立图层</span>
+        </button>
+      </div>
     </div>
   </section>
 
@@ -365,11 +372,14 @@
       </div>
 
       <div class="coord-box">
-        <div>
+        <div style="min-width:0;flex:1;">
           <div style="font-size:11px;color:var(--ink-muted);" data-i18n="coordLabel">空间坐标</div>
           <div id="detail-coord-text" class="mono" style="margin-top:2px;">待定位</div>
         </div>
-        <button id="btn-detail-fly" class="mini-action-btn" type="button" data-i18n="btnFly">飞向地点</button>
+        <div class="coord-box-actions">
+          <button id="btn-detail-use-center" class="mini-action-btn" type="button" style="display:none;" data-i18n="btnUseCenter">填入当前中心</button>
+          <button id="btn-detail-fly" class="mini-action-btn" type="button" data-i18n="btnFly">飞向地点</button>
+        </div>
       </div>
 
       <!-- Inline Edit Drawer -->
@@ -401,7 +411,10 @@
           </div>
           <div class="field-group">
             <label class="field-lbl" for="edit-coord" data-i18n="lblCoord">经纬度（可留空）</label>
-            <input id="edit-coord" class="field-input mono" type="text" placeholder="35.6812, 139.7671" />
+            <div class="coord-input-row">
+              <input id="edit-coord" class="field-input mono" type="text" placeholder="可稍后定位" data-i18n-ph="coordLaterPh" />
+              <button id="btn-edit-use-center" class="mini-action-btn" type="button" data-i18n="btnUseCenter">填入当前中心</button>
+            </div>
           </div>
         </div>
         <div id="edit-fields"></div>
@@ -409,6 +422,7 @@
           <label class="field-lbl" for="edit-note" data-i18n="lblNote">记录手记</label>
           <textarea id="edit-note" class="field-textarea" rows="3" placeholder="写下观察、背景笔记或相关线索…"></textarea>
         </div>
+        <div id="edit-error-banner" class="checkin-error-banner" role="alert" hidden></div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
           <button id="btn-edit-delete" class="btn-danger-ghost" type="button" data-i18n="btnDeleteRec">移除地点</button>
           <div style="display:flex;gap:8px;">
@@ -451,6 +465,7 @@
               <option value="draft">草稿</option>
             </select>
             <span id="place-full-coord-pill" class="place-meta-chip mono">尚未定位</span>
+            <button id="btn-pf-use-center" class="mini-action-btn" type="button" data-i18n="btnUseCenter">填入当前中心</button>
             <button id="btn-place-full-relocate" class="mini-action-btn" type="button" data-i18n="actRelocate">调整落点</button>
           </div>
         </div>
@@ -504,7 +519,7 @@
               </div>
               <div class="notion-prop-row">
                 <label class="notion-prop-lbl" for="pf-coord" data-i18n="lblCoord">空间坐标</label>
-                <input id="pf-coord" class="notion-prop-input mono" type="text" placeholder="35.6812, 139.7671" />
+                <input id="pf-coord" class="notion-prop-input mono" type="text" placeholder="可稍后定位" data-i18n-ph="coordLaterPh" />
               </div>
             </div>
             <div class="pf-notes-section">
@@ -884,6 +899,20 @@
         <h2 id="modal-checkin-title" class="modal-title" data-i18n="checkinTitle">新建地点记录</h2>
         <button class="icon-circle-btn" data-close-modal="modal-checkin" type="button">×</button>
       </div>
+      <div id="checkin-context-bar" class="checkin-context-bar" aria-label="录入目标与状态">
+        <div class="checkin-ctx-item">
+          <span class="checkin-ctx-lbl" data-i18n="checkinTargetLayerLbl">目标图层</span>
+          <strong id="checkin-target-layer-val" class="checkin-ctx-val">我的地图</strong>
+        </div>
+        <div class="checkin-ctx-item">
+          <span class="checkin-ctx-lbl" data-i18n="checkinStorageLbl">存储位置</span>
+          <strong id="checkin-storage-loc-val" class="checkin-ctx-val">本机离线资料库</strong>
+        </div>
+        <div class="checkin-ctx-item checkin-ctx-item-wide">
+          <span class="checkin-ctx-lbl" data-i18n="checkinLocStateLbl">位置状态</span>
+          <strong id="checkin-location-status-val" class="checkin-ctx-val checkin-ctx-loc" data-loc-state="unplaced">待定位（留空保存，可稍后定位）</strong>
+        </div>
+      </div>
       <div class="photo-drop-row">
         <div id="new-rec-photo-preview" class="photo-preview-thumb">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
@@ -919,7 +948,7 @@
         </div>
         <div class="field-group">
           <label class="field-lbl" for="new-rec-coord" data-i18n="lblCoordOpt">坐标（留空则存入待定位）</label>
-          <input id="new-rec-coord" class="field-input mono" type="text" placeholder="自动使用当前地图中心" />
+          <input id="new-rec-coord" class="field-input mono" type="text" placeholder="可稍后定位" data-i18n-ph="coordLaterPh" />
         </div>
       </div>
       <div id="new-fields"></div>
@@ -927,11 +956,12 @@
         <label class="field-lbl" for="new-rec-note" data-i18n="lblShortNote">一句话手记</label>
         <textarea id="new-rec-note" class="field-textarea" rows="2" placeholder="记录当时的光线、感受或私藏线索…"></textarea>
       </div>
+      <div id="checkin-error-banner" class="checkin-error-banner" role="alert" hidden></div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;">
         <button id="btn-use-map-center" class="btn-ghost" type="button" data-i18n="btnUseCenter">填入当前中心</button>
         <div style="display:flex;gap:8px;">
           <button class="btn-ghost" data-close-modal="modal-checkin" type="button" data-i18n="cancel">取消</button>
-          <button class="btn-primary" type="submit" data-i18n="btnSaveRecord">保存记录</button>
+          <button id="btn-checkin-submit" class="btn-primary" type="submit" data-i18n="btnSaveRecord">保存记录</button>
         </div>
       </div>
     </form>
