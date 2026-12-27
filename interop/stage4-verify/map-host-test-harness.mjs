@@ -1080,6 +1080,7 @@ export async function bootMapHost(opts = {}) {
     'starmap-local-doc-parsers.js',
     'starmap-ui.js',
   ]
+  opts.beforeScripts?.(document)
   for (const name of scripts) {
     const code = readFileSync(path.join(MAP_HOST_DIR, name), 'utf8')
     vm.runInContext(code, ctx, { filename: name })

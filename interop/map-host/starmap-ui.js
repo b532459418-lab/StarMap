@@ -181,7 +181,9 @@
       pendingBasemapStyleSync = false;
       rebuildMapStylePreserveCamera();
     } else {
-      pendingBasemapStyleSync = true;
+      // A future constructor reads this config directly. Only an existing
+      // map can have started loading an older style.
+      pendingBasemapStyleSync = Boolean(map);
     }
     updateReadout();
     if (typeof refreshOfflineReadinessPanel === "function" &&
@@ -692,6 +694,7 @@
       navSearch: "全局搜索 (Ctrl+K)", navNewLayer: "新建图层与模板", navSettings: "外观、布局与偏好设置",
       searchPlaceholder: "搜索记录或字段值…", scopeLayer: "当前层", scopeView: "当前视图", scopeAll: "全部资料",
       viewMap: "地图", viewTable: "表格", viewGallery: "画廊", viewKanban: "看板", viewCalendar: "日历", viewTimeline: "时间线",
+      mapLoading: "地图加载中，表格已可用。",
       mapUnavailable: "地图未能加载。你仍可在表格中查看和编辑地点。", openTableFallback: "打开表格",
       proj3d: "3D 地球", proj2d: "2D 平面", baseLight: "浅色", baseDark: "深色", baseSat: "卫星", memberBadge: "会员", baseOffline: "离线",
       btnNewShort: "新建", btnNewRecord: "+ 新建记录", btnNewLayer: "+ 新建",
@@ -784,6 +787,7 @@
       navSearch: "Global Search (Ctrl+K)", navNewLayer: "New Layer & Templates", navSettings: "Appearance, Layout & Settings",
       searchPlaceholder: "Search places or fields…", scopeLayer: "This Layer", scopeView: "This View", scopeAll: "All Library",
       viewMap: "Map", viewTable: "Table", viewGallery: "Gallery", viewKanban: "Kanban", viewCalendar: "Calendar", viewTimeline: "Timeline",
+      mapLoading: "Loading map. The table is ready.",
       mapUnavailable: "The map couldn't load. You can still view and edit places in the table.", openTableFallback: "Open table",
       proj3d: "3D Globe", proj2d: "2D Map", baseLight: "Light", baseDark: "Dark", baseSat: "Satellite", memberBadge: "Member", baseOffline: "Offline",
       btnNewShort: "New", btnNewRecord: "+ New Record", btnNewLayer: "+ New",
@@ -1120,6 +1124,7 @@
     var inp = getCmdInputEl();
     if (!m || !inp) return;
     if (typeof prefill === "string") inp.value = prefill;
+    m.classList.toggle("android-search", Boolean(window.StarMapAndroidBridge));
     m.classList.add("open");
     renderCommandPalette(inp.value || "");
     setTimeout(function () {
@@ -1449,6 +1454,22 @@
     }
   }
 
+  const renderedShortcuts = new WeakMap();
+  function replaceCommandRows(host, html, viewAll, isEn) {
+    // The shortcuts include live layer, layout and theme badges. Reuse only
+    // identical markup, never hits, snippets or their access decisions.
+    const shortcuts = viewAll ? "" : buildCmdQuickActionsHtml(isEn);
+    let hits = host.querySelector(".cmd-matches");
+    if (!hits || renderedShortcuts.get(hits) !== shortcuts) {
+      hits = document.createElement("div");
+      hits.className = "cmd-matches";
+      renderedShortcuts.set(hits, shortcuts);
+      host.replaceChildren(hits);
+      if (shortcuts) host.insertAdjacentHTML("beforeend", shortcuts);
+    }
+    hits.innerHTML = html;
+  }
+
   function paintCommandPaletteSession(session, skipPolicyRecheck) {
     var host = getCmdResultsEl();
     if (!host || !session) return;
@@ -1559,10 +1580,7 @@
       rowsHtml += '<div class="cmd-section-lbl">' + escapeHtml(isEn ? "No matching records across your library" : "全部图层中暂未命中匹配记录") + '</div>';
     }
 
-    if (!viewAll) {
-      rowsHtml += buildCmdQuickActionsHtml(isEn);
-    }
-    host.innerHTML = rowsHtml;
+    replaceCommandRows(host, rowsHtml, viewAll, isEn);
   }
 
   function renderCommandPalette(query, options) {
@@ -1581,13 +1599,12 @@
       host.dataset.cmdPage = "1";
       host.dataset.cmdTotalPages = "1";
       host.dataset.cmdScanning = "0";
-      host.innerHTML =
+      replaceCommandRows(host,
         '<div class="cmd-empty-hint" data-cmd-empty-query="1">' +
           escapeHtml(isEn
             ? "Type keywords to search titles, custom fields, aliases, or notes across authorized layers."
             : "输入关键词，跨全部已授权图层搜索地点名称、自定义字段、别名或手记。") +
-        '</div>' +
-        buildCmdQuickActionsHtml(isEn);
+        '</div>', false, isEn);
       return;
     }
 
@@ -1818,6 +1835,8 @@
       appState.layers.forEach(function (l) { totalEntries += layerRecordCount(l.layerId); });
       var nextOnbVisible = isMap && totalEntries === 0 && !appState.onboardingDismissed && !isShareLandingRoute();
       onb.classList.toggle("visible", nextOnbVisible);
+      var pending = document.getElementById("map-engine-pending");
+      if (pending) pending.hidden = !mapEnginePending || !isMap || nextOnbVisible || isShareLandingRoute();
       var fallback = document.getElementById("map-unavailable");
       if (fallback) fallback.hidden = !isMap || nextOnbVisible || isShareLandingRoute() ||
         !document.body.classList.contains("map-unavailable");
@@ -2886,6 +2905,30 @@
     }
 
     return style;
+  }
+
+  var mapEnginePending = false;
+
+  function startBrowserMap() {
+    // A web bundle may put just the engine scripts in an inert template.
+    // The local host keeps its normal deferred scripts and startup order.
+    const assets = document.getElementById("map-engine-scripts")?.content;
+    if (!assets) return startMap();
+    mapEnginePending = true;
+    const downloads = Array.from(assets.querySelectorAll("script[src]"), source =>
+      new Promise(done => {
+        const script = document.createElement("script");
+        script.async = false;
+        script.onload = script.onerror = done;
+        script.src = source.getAttribute("src");
+        document.head.appendChild(script);
+      })
+    );
+    Promise.all(downloads).then(() => {
+      mapEnginePending = false;
+      startMap();
+      syncWorkspaceChrome();
+    });
   }
 
   function startMap() {
@@ -16271,7 +16314,7 @@
     postToHost({type:"ready", viewport: getCurrentViewport()});
     ready = openWorkspace();
     ready.catch(e=>{ failedWrite(e); document.body.inert=true; });
-    if (!window.StarMapAndroidBridge) startMap();
+    if (!window.StarMapAndroidBridge) startBrowserMap();
   }
 
   // This script follows all the host markup. On Android start the first

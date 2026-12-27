@@ -11,6 +11,7 @@
 <body class="layout-hybrid">
   <div id="starfield" aria-hidden="true"></div>
   <div id="map" role="application" aria-label="StarMap 交互地图画布"></div>
+  <div id="map-engine-pending" class="toast visible" role="status" hidden data-i18n="mapLoading">地图加载中，表格已可用。</div>
   <section id="map-unavailable" class="glass" hidden aria-labelledby="map-unavailable-text">
     <p id="map-unavailable-text" role="status" data-i18n="mapUnavailable">地图未能加载。你仍可在表格中查看和编辑地点。</p>
     <button id="btn-fallback-table" type="button" class="btn-primary" data-i18n="openTableFallback">打开表格</button>
@@ -1561,9 +1562,11 @@
   <div id="workspace-progress" class="toast visible" role="status" hidden>正在读取本机资料库…</div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+  <!-- map-engine:start -->
   <script defer src="vendor/world-countries-110m.js"></script>
   <script defer src="vendor/maplibre-gl.js"></script>
   <script defer src="vendor/pmtiles.js"></script>
+  <!-- map-engine:end -->
   <script src="starmap-workspace.js"></script>
   <script src="starmap-beta-edit.js"></script>
   <script src="starmap-local-io.js"></script>
