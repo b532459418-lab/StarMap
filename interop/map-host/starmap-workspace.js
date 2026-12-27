@@ -1216,6 +1216,58 @@
     return hits;
   }
 
+  // The low five bits are identical for ASCII upper/lower case. A missing bit
+  // can exclude a batch, but collisions still go through the exact matcher.
+  const SUMMARY_ROWS = 64;
+  const UNKNOWN_BATCH = -1;
+  function includeText(mask, text) {
+    if (text == null) return mask;
+    if (typeof text !== 'string' || text.length > 256) return UNKNOWN_BATCH;
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      // Compatibility forms, combining marks and other scripts need full folding.
+      if (code > 127 && (code < 0x4e00 || code > 0x9fff)) return UNKNOWN_BATCH;
+      mask |= 1 << (code & 31);
+    }
+    return mask;
+  }
+
+  function createTextSummary(def, rows, readableFields) {
+    if (rows.length < 4096 || readableFields) return null;
+    const cols = fields(def).filter(f => isFieldSearchable(f));
+    if (cols.length > 12 || cols.some(f => f.type !== 'text')) return null;
+    const keys = cols.map(f => f.key);
+    const builtins = ['f_title', 'f_status', 'f_material', 'f_note', 'f_city', 'f_year', 'f_date'];
+    if (builtins.some(k => !isBuiltinKeySearchable(def, k))) return null;
+
+    const bits = new Int32Array(Math.ceil(rows.length / SUMMARY_ROWS)).fill(UNKNOWN_BATCH);
+    let cursor = 0;
+    return {
+      bits,
+      append() {
+        const stop = Math.min(rows.length, cursor + 2048);
+        for (; cursor < stop; cursor += SUMMARY_ROWS) {
+          const end = Math.min(rows.length, cursor + SUMMARY_ROWS);
+          let mask = 0;
+          for (let i = cursor; i < end && mask !== UNKNOWN_BATCH; i++) {
+            const v = rows[i].values;
+            if (!v || v._preservedRaw) { mask = UNKNOWN_BATCH; break; }
+            mask = includeText(mask, v.f_title);
+            if (v.f_status != null) mask = includeText(mask, v.f_status);
+            if (v.f_note != null) mask = includeText(mask, v.f_note);
+            if (v.f_material != null) mask = includeText(mask, v.f_material);
+            if (v.f_city != null) mask = includeText(mask, v.f_city);
+            if (v.f_year != null) mask = includeText(mask, v.f_year);
+            if (v.f_date != null) mask = includeText(mask, v.f_date);
+            for (let k = 0; k < keys.length; k++) mask = includeText(mask, v[keys[k]]);
+          }
+          bits[cursor / SUMMARY_ROWS] = mask;
+        }
+        return cursor >= rows.length;
+      }
+    };
+  }
+
   // Zero-allocation, permission-filtered direct cold scanner.
   // Evaluates cold layers directly over raw or display entries without allocating
   // display objects, concatenated per-row haystacks, or full block strings.
@@ -1461,6 +1513,10 @@
       boolLen === 0 && relLen === 0
     );
 
+    // Derived labels (including translated material tags) may not occur in raw text.
+    const hints = useFastRawPath && !matchingTagKeys && options.summary;
+    const queryMask = hints ? includeText(0, foldedTerm) : UNKNOWN_BATCH;
+
     let cursor = 0;
     return {
       total,
@@ -1503,6 +1559,11 @@
           const sc0MatchIds = sc0 ? sc0.matchIds : null;
           const sc0AllIds = sc0 ? sc0.allIds : null;
           for (let i = begin; i < end; i++) {
+            if (queryMask !== UNKNOWN_BATCH && (i === begin || i % SUMMARY_ROWS === 0) &&
+                (hints[Math.floor(i / SUMMARY_ROWS)] & queryMask) !== queryMask) {
+              i += SUMMARY_ROWS - 1 - (i % SUMMARY_ROWS);
+              continue;
+            }
             const row = list[i];
             const v = row.values;
             if (!v) continue;
@@ -1723,5 +1784,5 @@
     };
   }
 
-  root.StarMapWorkspace = {nativeLayerPages, instantiate, instantiateLayers, optionId, optionLabel, valueLabel, foldSearchText: fold, createTermMatcher, createColdScanner, isFieldVisible, isFieldSearchable, isBuiltinKeyVisible, isBuiltinKeySearchable, searchPolicySignature, LayerIndex, searchLayers, batchTargets, windowRange, Workspace, fields, layer, entry, display, name, builtin, writeDocument};
+  root.StarMapWorkspace = {nativeLayerPages, instantiate, instantiateLayers, optionId, optionLabel, valueLabel, foldSearchText: fold, createTermMatcher, createColdScanner, createTextSummary, isFieldVisible, isFieldSearchable, isBuiltinKeyVisible, isBuiltinKeySearchable, searchPolicySignature, LayerIndex, searchLayers, batchTargets, windowRange, Workspace, fields, layer, entry, display, name, builtin, writeDocument};
 })(typeof window === 'object' ? window : globalThis);

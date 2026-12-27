@@ -380,3 +380,97 @@ test('cold raw scanner and hydrated raw index enforce field visibility, searchab
   assert.equal((await app.whenCommandSearchIdle()).totalHits, 0)
   assert.equal(document.querySelectorAll('#cmd-results button[data-cmd-jump-entry]').length, 0)
 })
+
+test('unopened text batches can only rule out misses, including during partial preparation', async () => {
+  const { window: { StarMapWorkspace: WS } } = await bootMapHost()
+  const def = { layerId: 'library', fields: [
+    { key: 'f_title', type: 'text' }, { key: 'alias', type: 'text' },
+    { key: 'private', type: 'text', hidden: true },
+  ] }
+  const rows = Array.from({ length: 4161 }, (_, i) => ({
+    entryId: String(i), layerId: 'library', values: { f_title: '公园', alias: 'A', private: 'secret' },
+  }))
+  const set = (i, patch) => Object.assign(rows[i].values, patch)
+  set(63, { alias: 'MapRoom' })
+  set(64, { alias: 'MapRoom' })
+  set(129, { alias: 'ＭａｐＲｏｏｍ' })
+  set(213, { alias: 'cafe\u0301' })
+  set(278, { alias: ['西门', '南门'] })
+  set(334, { f_note: 'n'.repeat(280) + '手记' })
+  set(410, { _preservedRaw: { legacy: '旧字段' } })
+  set(531, { f_material: 'clay' })
+  set(666, { f_city: '海岛', f_year: 1992 })
+  set(769, { f_status: 'reading' })
+  set(891, { f_date: '2028-01-01' })
+  set(965, { f_title: '游记' })
+  set(2047, { alias: '边界' })
+  set(2048, { alias: '边界' })
+  set(4160, { alias: '边界' })
+
+  const hint = WS.createTextSummary(def, rows)
+  const options = {
+    isRaw: true,
+    storiesByTitle: new Map([['游记', { city: '福州' }]]),
+    tagMap: { clay: '黏土' },
+  }
+  const result = (term, summary) => {
+    const scanner = WS.createColdScanner(def, rows, term, { ...options, summary })
+    const hits = []
+    while (!scanner.done) scanner.scanChunk(77, hits)
+    return hits.map(row => row.entryId)
+  }
+  const queries = ['maproom', 'Café', '西门, 南门', '手记', '旧字段', 'clay', '黏土', '海岛',
+    '1992', 'reading', '2028', '福州', '边界', 'secret', 'visited', '未出现', 'A', 'A公园']
+  const expected = queries.map(term => result(term))
+  assert.deepEqual(expected[0], ['63', '64', '129'])
+  assert.deepEqual(result('边界'), ['2047', '2048', '4160'])
+  assert.deepEqual(result('secret'), [])
+  const check = () => queries.forEach((term, i) => assert.deepEqual(result(term, hint.bits), expected[i], term))
+  check()
+  assert.equal(hint.append(), false)
+  check()
+  assert.equal(hint.append(), false)
+  assert.equal(hint.append(), true)
+  check()
+  assert.equal(WS.createTextSummary(def, rows, new Set(['f_title'])), null)
+  assert.equal(WS.createTextSummary({ ...def, fields: [{ key: 'alias', type: 'select' }] }, rows), null)
+  assert.equal(WS.createTextSummary({ ...def, fields: [{ key: 'f_note', searchable: false }] }, rows), null)
+})
+
+test('a stale idle callback cannot restore a prior field grant or hide a reloaded edit', async () => {
+  const { window: win, app, workspace } = await bootMapHost()
+  const callbacks = new Map()
+  let next = 0
+  win.requestIdleCallback = fn => { callbacks.set(++next, fn); return next }
+  win.cancelIdleCallback = id => callbacks.delete(id)
+  const layerId = 'idle-check'
+  workspace.rows.layers.set(layerId, { layerId, displayName: 'Archive',
+    fields: [{ key: 'f_title', type: 'text' }, { key: 'alias', type: 'text' }] })
+  for (let i = 0; i < 6000; i++) {
+    const entryId = 'row-' + i
+    workspace.rows.entries.set(entryId, { entryId, layerId, values: { f_title: 'Archive', alias: 'old name' } })
+  }
+  app.applyWorkspace()
+  const stale = Array.from(callbacks.values()).at(-1)
+  assert.equal(typeof stale, 'function')
+  const idle = { timeRemaining: () => 30 }
+  app.setReadableFields(layerId, ['f_title'])
+  assert.equal(callbacks.size, 0)
+  stale(idle)
+  assert.equal(app.searchScopedRecords('old name', 'my_library').hits.length, 0)
+  app.setReadableFields(layerId, null)
+  app.applyWorkspace()
+  for (let i = 0; callbacks.size && i < 10; i++) {
+    const [id, fn] = callbacks.entries().next().value
+    callbacks.delete(id)
+    fn(idle)
+  }
+  assert.equal(callbacks.size, 0)
+  const row = workspace.rows.entries.get('row-0')
+  workspace.rows.entries.set(row.entryId, { ...row, values: { ...row.values, alias: 'edited title' } })
+  app.applyWorkspace()
+  app.openCommandPalette('edited title')
+  assert.equal((await app.whenCommandSearchIdle()).totalHits, 1)
+  app.revokeLayerAccess(layerId)
+  assert.equal(app.searchScopedRecords('edited title', 'my_library').hits.length, 0)
+})

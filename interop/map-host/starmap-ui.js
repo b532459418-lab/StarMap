@@ -1906,6 +1906,7 @@
   }
 
   function clearAllIndexes() {
+    resetTextSummaries();
     cmdLastCompleted = null;
     cancelPendingCommandSearch();
     cancelPendingRailSearch();
@@ -1922,6 +1923,48 @@
   // Delay presentation objects for unopened layers. Only this layer pays
   // for display defaults and labels. The durable map stays canonical.
   let unopened = new Map();
+  let textSummaries = new WeakMap();
+  let summaryIdle = null;
+  function resetTextSummaries() {
+    textSummaries = new WeakMap();
+    if (summaryIdle !== null && typeof cancelIdleCallback === "function") cancelIdleCallback(summaryIdle);
+    summaryIdle = null;
+  }
+
+  // Only unopened raw buckets are eligible. Never wait for a summary to search.
+  function prepareTextSummaries() {
+    if (typeof requestIdleCallback !== "function" || !unopened.size) return;
+    const current = textSummaries;
+    let layer = 0, writer = null, rows = null;
+    function run(deadline) {
+      if (current !== textSummaries) return;
+      summaryIdle = null;
+      if (cmdSearchSession || railCrossSession) return;
+      const stop = performance.now() + (deadline ? 8 : 12);
+      while (layer < appState.layers.length && performance.now() < stop) {
+        if (deadline && deadline.timeRemaining() < 2) break;
+        const def = appState.layers[layer];
+        if (!writer) {
+          rows = unopened.get(def.layerId);
+          if (!rows || rows.length < 4096 || !isLayerAccessible(def.layerId)) { layer++; continue; }
+          writer = model.createTextSummary(def, rows, getReadableFieldsForLayer(def.layerId));
+          if (!writer) { layer++; continue; }
+          current.set(rows, { bits: writer.bits, signature: getLayerSearchSignature(def) });
+        }
+        if (rows !== unopened.get(def.layerId) || writer.append()) {
+          writer = null;
+          layer++;
+        }
+      }
+      if (layer < appState.layers.length) summaryIdle = requestIdleCallback(run);
+    }
+    // Bound initial work on large, text-only loads. Smaller or media-heavy
+    // libraries leave the whole task for idle time.
+    if (workspace.rows.entries.size >= 65536 && !photoExpectedOriginals.length &&
+        !photoMediaRecoveryItems.length && !activeSessionPhotoFiles.size && !Object.keys(localPhotos).length) run();
+    else summaryIdle = requestIdleCallback(run);
+  }
+
   function layerRecordCount(layerId) {
     if (!isLayerAccessible(layerId)) return 0;
     const raw = unopened.get(layerId);
@@ -1976,7 +2019,9 @@
   }
   function createLayerColdScanner(layerDef, rows, query, filter, isRaw) {
     const readable = getReadableFieldsForLayer(layerDef && layerDef.layerId);
+    const hint = isRaw && textSummaries.get(rows);
     return model.createColdScanner(layerDef, rows, query, {
+      summary: hint && hint.signature === getLayerSearchSignature(layerDef) ? hint.bits : null,
       isRaw: Boolean(isRaw),
       filter: filter || "all",
       readableFields: readable,
@@ -6922,13 +6967,17 @@
   }
 
   function purgeInaccessibleEntriesFromMemory() {
-    var visibleEntryIds = new Set();
+    // Materialize the ID set only when local media references need pruning.
+    const photoKeys = Object.keys(localPhotos);
+    const trackMedia = photoKeys.length || photoMediaRecoveryItems.length ||
+      photoExpectedOriginals.length || activeSessionPhotoFiles.size;
+    const visibleEntryIds = trackMedia ? new Set() : null;
     appState.layers = appState.layers.filter(function (l) { return l && isLayerAccessible(l.layerId); });
     var allowedLayerSet = new Set(appState.layers.map(function (l) { return l.layerId; }));
     Object.keys(appState.recordsByLayer).forEach(function (lid) {
       if (!allowedLayerSet.has(lid)) {
         delete appState.recordsByLayer[lid];
-      } else {
+      } else if (trackMedia) {
         (appState.recordsByLayer[lid] || []).forEach(function (r) {
           if (r && r.entryId) visibleEntryIds.add(r.entryId);
         });
@@ -6937,13 +6986,13 @@
     for (const lid of Array.from(unopened.keys())) {
       if (!allowedLayerSet.has(lid)) {
         unopened.delete(lid);
-      } else {
+      } else if (trackMedia) {
         (unopened.get(lid) || []).forEach(function (r) {
           if (r && r.entryId) visibleEntryIds.add(r.entryId);
         });
       }
     }
-    Object.keys(localPhotos).forEach(function (eid) {
+    photoKeys.forEach(function (eid) {
       if (!visibleEntryIds.has(eid)) delete localPhotos[eid];
     });
     appState.undoStack = appState.undoStack.filter(function (step) {
@@ -6982,11 +7031,13 @@
         if (accessibleLayerSet.has(lid)) unopened.set(lid, list);
       }
     } else {
-      const accessibleEntries = [];
-      for (const entry of workspace.rows.entries.values()) {
-        if (accessibleLayerSet.has(entry.layerId)) accessibleEntries.push(entry);
-      }
-      groupEntries(unopened, accessibleEntries);
+      // Group directly into authorized buckets without an intermediate library-sized array.
+      for (const id of accessibleLayerSet) unopened.set(id, []);
+      workspace.rows.entries.forEach(function (entry) {
+        const bucket = unopened.get(entry.layerId);
+        if (bucket) bucket.push(entry);
+      });
+      for (const [id, rows] of unopened) if (!rows.length) unopened.delete(id);
     }
     preparedIndex = (prepared?.index && accessibleLayerSet.has(prepared.layerId)) ? prepared.index : null;
     if (preparedIndex) {
@@ -7015,6 +7066,7 @@
     if (typeof onWorkspaceAppliedForImport === "function") onWorkspaceAppliedForImport();
     clearAllStaleDomSurfaces();
     renderAll();
+    prepareTextSummaries();
   }
   // A committed cover can be displayed without scanning every other photo.
   function applySavedPhotos(source, rows) {
@@ -7287,6 +7339,7 @@
     if (preparedIndex && (layers.length || entries.some(r=>r.layerId===preparedIndex.rows[0]?.layerId))) preparedIndex=null;
     if (!layers.length) {
       cmdLastCompleted = null;
+      resetTextSummaries();
       const touchedLayerIds = new Set();
       for (const row of entries) {
         if (row && row.layerId) touchedLayerIds.add(row.layerId);
