@@ -802,8 +802,10 @@
     const targets = new Set(), indexedTargets = new Set();
     for (const f of columns.filter(isLink)) {
       const target = snapshot.layers.get(f.targetLayerId);
-      if (!target) continue;
-      const title = (target.fields || []).find(c => c.key === 'f_title') || {key:'f_title'};
+      // Legacy, local-only callers may supply just the current schema.
+      // An access-controlled view requires the target schema as well.
+      if (!f.targetLayerId || (!target && policy.canUseTitle)) continue;
+      const title = (target?.fields || []).find(c => c.key === 'f_title') || {key:'f_title'};
       if (!isFieldVisible(title) || policy.canUseTitle?.(f,false) === false) continue;
       targets.add(f.targetLayerId);
       if (isFieldSearchable(title) && policy.canUseTitle?.(f,true) !== false) indexedTargets.add(f.targetLayerId);
