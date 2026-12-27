@@ -785,7 +785,7 @@
   // Android already supplied this workspace through the trusted page port.
   // Return only the open layer, in bounded, pull-driven messages. UTF-16
   // lengths work on both sides, including newlines and supplementary text.
-  function nativeLayerPages(source, def, rows, tags) {
+  function nativeLayerPages(source, def, rows, tags, policy = {}) {
     if (source.scope!=='local' || !source.rows.layers.has(def.layerId)) throw Error('非本地图层');
     const version=source.version, count=rows.length, snapshot=source.rows;
     const columns=def.fields.filter(f=>isFieldVisible(f));
@@ -798,20 +798,21 @@
     });
     const nonSearchableKeys=new Set((def.fields || []).filter(f=>!isFieldSearchable(f)).map(f=>f.key));
     const statusSearchable=isBuiltinKeySearchable(def,'f_status');
-    const targets=new Set(columns.filter(f=>f.type==='relation' || f.type==='bidirectional_relation').map(f=>f.targetLayerId));
-    function related(field,key,forSearch=false) {
-      const targetDef=snapshot.layers.get(field.targetLayerId);
-      if (targetDef) {
-        if (forSearch && !isBuiltinKeySearchable(targetDef,'f_title')) return '';
-        if (!forSearch && !isBuiltinKeyVisible(targetDef,'f_title')) return '关联记录不可用';
-      }
-      const resolveOne=id=>{
-        const item=snapshot.entries.get(id);
-        if (item?.layerId!==field.targetLayerId) return forSearch ? '' : '关联记录不可用';
-        return item.values.f_title || (forSearch ? '' : '未命名记录');
-      };
-      if (Array.isArray(key)) return key.map(resolveOne).filter(Boolean).join(', ');
-      return resolveOne(key);
+    const isLink = f => f.type==='relation' || f.type==='bidirectional_relation';
+    const targets = new Set(), indexedTargets = new Set();
+    for (const f of columns.filter(isLink)) {
+      const target = snapshot.layers.get(f.targetLayerId);
+      if (!target) continue;
+      const title = (target.fields || []).find(c => c.key === 'f_title') || {key:'f_title'};
+      if (!isFieldVisible(title) || policy.canUseTitle?.(f,false) === false) continue;
+      targets.add(f.targetLayerId);
+      if (isFieldSearchable(title) && policy.canUseTitle?.(f,true) !== false) indexedTargets.add(f.targetLayerId);
+    }
+    function related(field,key) {
+      if (!indexedTargets.has(field.targetLayerId)) return '';
+      if (Array.isArray(key)) return key.map(id=>related(field,id)).join(', ');
+      const item=snapshot.entries.get(key);
+      return item?.layerId===field.targetLayerId ? item.values.f_title || '' : '';
     }
     function describe(values, state, raw) {
       let text=statusSearchable
@@ -821,7 +822,7 @@
         const v=values[f.key];
         if (v==null) continue;
         let part;
-        if (f.type==='relation' || f.type==='bidirectional_relation') part=related(f,v,true);
+        if (isLink(f)) part=related(f,v);
         else if (f.key==='f_point') part=v.lat+', '+v.lon;
         else if (f.labels.size) part=f.labels.get(String(v)) ?? valueLabel(f,v);
         else part=valueLabel(f,v);
@@ -851,14 +852,12 @@
       }
       if (targets.size) for (const item of snapshot.entries.values()) {
         if (!targets.has(item.layerId)) continue;
-        const tDef=snapshot.layers.get(item.layerId);
-        const visibleTitle=!tDef || isBuiltinKeyVisible(tDef,'f_title');
-        yield ['l',item.layerId,item.entryId,visibleTitle ? (item.values.f_title||'未命名记录') : '关联记录不可用'];
+        yield ['l',item.layerId,item.entryId,item.values.f_title||'未命名记录'];
       }
     }
     const it=project();
     let sequence=0, done=false;
-    const valid=()=>source.scope==='local' && source.version===version && source.rows===snapshot && rows.length===count;
+    const valid=()=>source.scope==='local' && source.version===version && source.rows===snapshot && rows.length===count && policy.valid?.() !== false;
     return {
       header:{definition:def,count,version,state:{dirty:source.dirty,revision:source.revision}},
       next(page) {

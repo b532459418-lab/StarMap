@@ -1823,17 +1823,19 @@
     return createLayerDescriber(l, readableFields)(row);
   }
 
+  function mayUseLinkedTitle(field, forSearch) {
+    const id = field.targetLayerId;
+    if (!id || !isLayerAccessible(id)) return false;
+    const layer = appState.layers.find(l => l.layerId === id);
+    if (!layer) return false;
+    const readable = getReadableFieldsForLayer(id);
+    return forSearch ? model.isBuiltinKeySearchable(layer, "f_title", readable)
+                     : model.isBuiltinKeyVisible(layer, "f_title", readable);
+  }
+
   function resolveRelationTargetTitle(targetLayerId, entryId, forSearch) {
-    if (!targetLayerId || !entryId || !isLayerAccessible(targetLayerId)) {
+    if (!entryId || !mayUseLinkedTitle({ targetLayerId }, forSearch)) {
       return forSearch ? "" : "关联记录不可用";
-    }
-    var targetDef = appState.layers.find(function (l) { return l.layerId === targetLayerId; });
-    if (!targetDef) return forSearch ? "" : "关联记录不可用";
-    var targetReadable = getReadableFieldsForLayer(targetLayerId);
-    if (forSearch) {
-      if (!model.isBuiltinKeySearchable(targetDef, "f_title", targetReadable)) return "";
-    } else {
-      if (!model.isBuiltinKeyVisible(targetDef, "f_title", targetReadable)) return "关联记录不可用";
     }
     var linked = null;
     var cachedTarget = crossLayerIndexes.get(targetLayerId);
@@ -5319,7 +5321,11 @@
       clearTimeout(viewportTimer);
       clearTimeout(declutterTimer);
       map?.stop();
-      const pages=model.nativeLayerPages(source,source.rows.layers.get(layer.layerId),getActiveRecords(),TAG_LABEL_MAP);
+      const epoch = accessState.epoch;
+      const pages=model.nativeLayerPages(source,source.rows.layers.get(layer.layerId),getActiveRecords(),TAG_LABEL_MAP,{
+        canUseTitle: mayUseLinkedTitle,
+        valid: () => epoch === accessState.epoch && source === workspace
+      });
       const result=await nativeRequest({type:"native_table",scope:"local",layerId:layer.layerId,projection:pages.header,
         version,search:appState.search,filter:appState.filter,name:layer.displayName,
         light:appState.theme==="light",tags:TAG_LABEL_MAP},pages);
@@ -6426,6 +6432,14 @@
     }
   }
 
+  function refreshCommandMatches() {
+    if (el("modal-cmd")?.classList.contains("open")) {
+      renderCommandPalette(el("cmd-input")?.value || "");
+    } else if (el("cmd-results")) {
+      el("cmd-results").innerHTML = "";
+    }
+  }
+
   function clearAllStaleDomSurfaces(opts) {
     var options = opts && typeof opts === "object" ? opts : {};
     var fullReset = Boolean(options.fullAccountReset);
@@ -6469,12 +6483,7 @@
       if (el("modal-cmd")) el("modal-cmd").classList.remove("open");
       if (el("cmd-results")) el("cmd-results").innerHTML = "";
     } else {
-      var cmdModal = el("modal-cmd");
-      if (cmdModal && cmdModal.classList.contains("open")) {
-        renderCommandPalette((el("cmd-input") && el("cmd-input").value) || "");
-      } else if (el("cmd-results")) {
-        el("cmd-results").innerHTML = "";
-      }
+      refreshCommandMatches();
     }
     if (!appState.placeFullEntryId || !getRecordById(appState.placeFullEntryId)) {
       clearPlaceFullPageDom();
@@ -6838,6 +6847,7 @@
     def.definitionRevision = (def.definitionRevision || 1) + 1;
     Object.assign(l, def);
     clearAllIndexes();
+    refreshCommandMatches();
     await persist([l], [], searchable ? "字段已开启搜索" : "字段已关闭搜索");
     renderAll();
     return true;
@@ -6949,7 +6959,7 @@
     input.dataset.fieldKey=f.key;
     input.dataset.initial=val || "";
     input.required=!!f.required;
-    const rows=recordsFor(f.targetLayerId);
+    const rows=mayUseLinkedTitle(f, false) ? recordsFor(f.targetLayerId) : [];
     let page=0, chosen=val || "";
     function paint() {
       const start=page*80;
