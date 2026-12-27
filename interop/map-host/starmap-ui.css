@@ -2565,14 +2565,23 @@ body.theme-light #modal-cmd .cmd-modal-card {
 /* Keep the mobile Android search surface opaque so the WebView does not
    composite map tiles and glass panels behind each keystroke. */
 @media (max-width: 720px) {
-  #modal-cmd.android-search {
+  body #modal-cmd.android-search {
     background: var(--bg-space);
     contain: strict;
   }
-  #modal-cmd.android-search .cmd-modal-card {
+  body #modal-cmd.android-search .cmd-modal-card {
     background: var(--surface-rail);
     --ink-muted: var(--ink-secondary);
     box-shadow: none;
+  }
+  /* Skip painting the covered workspace without resizing the map, losing
+     the page position or hiding notifications and other dialogs. */
+  body:has(> #modal-cmd.android-search.open) > :is(
+    #starfield, #map, .top-floating, .bottom-dock, .dock-bottom-fade,
+    #map-tools, #left-rail, #map-display-bar, #map-readout, #global-app-rail,
+    #empty-onboarding, #detail-card, .page-overlay
+  ) {
+    visibility: hidden;
   }
   #modal-cmd.android-search .cmd-results {
     height: min(420px, 100dvh - 112px);
