@@ -126,6 +126,8 @@
   function createTermMatcher(foldedTerm) {
     if (!foldedTerm || foldedTerm.indexOf('\0')!==-1) return null;
     if (foldedTerm===lastMatcherTerm && lastMatcherFn) return lastMatcherFn;
+    // Large pasted literals can exceed the engine's compiled regexp limit.
+    if (foldedTerm.length > 256) return s => s != null && fold(s).includes(foldedTerm);
     const asciiCase=HAS_ASCII_ALPHA_RE.test(foldedTerm);
     const escaped=foldedTerm.replace(ESCAPE_RE_CHARS,'\\$&');
     const combinedRe=new RegExp(escaped+'|[^'+SIMPLE_CHARS_CLASS+']',asciiCase ? 'i' : '');
@@ -208,6 +210,18 @@
       const isRelation=f.type==='relation' || f.type==='bidirectional_relation';
       return {field:f,key:f.key,isBoolean:f.type==='boolean',isRelation,optionLabels};
     });
+  }
+  // Cold queries and the retained index must agree on separators and display
+  // labels, including when a user pastes the entire value of a multi-select.
+  function formatIndexedArray(value, labels) {
+    let out = '';
+    for (const v of value) {
+      if (v == null) continue;
+      const s = labels ? (labels.get(String(v)) ?? String(v)) :
+        (typeof v === 'object' ? JSON.stringify(v) : String(v));
+      if (s) out = out ? out + ', ' + s : s;
+    }
+    return out;
   }
   class LayerIndex {
     constructor(def,rows,describe,label=valueLabel,options=null) {
@@ -337,17 +351,7 @@
           return s;
         }
         if (t==='boolean') return value ? '是' : '否';
-        if (Array.isArray(value)) {
-          const optMap=spec.optionLabels;
-          let out='';
-          for (let i=0;i<value.length;i++) {
-            const v=value[i];
-            if (v==null) continue;
-            const s=optMap ? (optMap.get(String(v)) ?? String(v)) : (typeof v==='object' ? JSON.stringify(v) : String(v));
-            if (s) out=out ? (out+', '+s) : s;
-          }
-          return out;
-        }
+        if (Array.isArray(value)) return formatIndexedArray(value, spec.optionLabels);
         return JSON.stringify(value);
       }
       return this.label(spec.field,value,spec.optionLabels);
@@ -1332,13 +1336,7 @@
       if (t === 'string') return matchStr(val);
       if (t === 'number') return (mayMatchNumeric || !Number.isFinite(val)) && matchStr(String(val));
       if (t === 'boolean') return val ? matchBoolTrue : matchBoolFalse;
-      if (Array.isArray(val)) {
-        for (let i = 0; i < val.length; i++) {
-          const item = val[i];
-          if (item != null && matchDynamicVal(item)) return true;
-        }
-        return false;
-      }
+      if (Array.isArray(val)) return matchStr(formatIndexedArray(val));
       return matchStr(JSON.stringify(val));
     }
 
@@ -1352,16 +1350,7 @@
         if (sc.matchIds && sc.matchIds.has(s)) return true;
         return !sc.allIds.has(s) && matchStr(s);
       }
-      if (Array.isArray(val)) {
-        for (let i = 0; i < val.length; i++) {
-          const item = val[i];
-          if (item == null) continue;
-          const s = String(item);
-          if (sc.matchIds && sc.matchIds.has(s)) return true;
-          if (!sc.allIds.has(s) && matchStr(s)) return true;
-        }
-        return false;
-      }
+      if (Array.isArray(val)) return matchStr(formatIndexedArray(val, sc.optMap));
       return matchDynamicVal(val);
     }
 
@@ -1440,12 +1429,14 @@
         const f = searchableCols[i], val = v[f.key];
         if (val == null) continue;
         if (f.type === 'relation' || f.type === 'bidirectional_relation') {
-          if (resolveRelation) {
+          if (resolveRelation && (!canSearchRelation || canSearchRelation(f))) {
             const rel = resolveRelation(f, val);
             if (rel) parts.push(rel);
           }
         } else {
-          const formatted = Array.isArray(val) ? val.map(x => valueLabel(f, x)).filter(Boolean).join(', ') : valueLabel(f, val);
+          const labels = selectCols.find(sc => sc.key === f.key)?.optMap;
+          const formatted = Array.isArray(val) ? formatIndexedArray(val, labels) :
+            (labels?.get(String(val)) ?? valueLabel(f, val));
           if (formatted) parts.push(formatted);
           if (typeof val === 'boolean') parts.push(String(val));
         }
@@ -1465,7 +1456,7 @@
     const boolLen = boolKeys.length;
     const relLen = relCols.length;
     const useFastRawPath = Boolean(
-      isRaw && matchStr && filterCode === -1 && !anyStatusConstMatch &&
+      isRaw && matchStr && matchStr.combinedRe && filterCode === -1 && !anyStatusConstMatch &&
       !matchUnplacedCity && !mayMatchCoord && !matchingStoryTitles &&
       boolLen === 0 && relLen === 0
     );

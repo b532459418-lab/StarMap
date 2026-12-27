@@ -158,6 +158,39 @@ test('createColdScanner matches LayerIndex across NFKC, types, filters, relation
   }
 })
 
+test('cold and indexed search agree for pasted lists and very long literal terms', async () => {
+  const { window: { StarMapWorkspace: WS } } = await bootMapHost()
+  const def = {
+    layerId: 'local:labels',
+    fields: [
+      { key: 'alias', type: 'text' },
+      { key: 'tags', type: 'multi_select', options: [{ id: 'id_a', label: '文艺' }, { id: 'id_b', label: '探店' }] },
+      { key: 'hiddenTags', type: 'multi_select', hidden: true },
+      { key: 'description', type: 'text' },
+    ],
+  }
+  const literal = 'a[.*]?'.repeat(7000)
+  const values = { alias: ['SilentWood', '', null, '清溪旧称'], tags: ['id_a', 'id_b'],
+    hiddenTags: ['private', 'hidden'], description: literal }
+  const row = { entryId: 'first', layerId: def.layerId, values }
+  const rows = [row, { ...row, entryId: 'other', values: { alias: ['探店', '文艺'] } }]
+  const index = new WS.LayerIndex(def, rows, () => ({ text: '', state: 'unplaced' }))
+  for (const [query, expected] of [
+    ['SilentWood, 清溪旧称', ['first']], ['文艺, 探店', ['first']], ['探店, 文艺', ['other']],
+    ['清溪旧称\n文艺, 探店', ['first']], ['id_a', []], ['private, hidden', []],
+    [literal, ['first']], [literal + 'z', []],
+  ]) {
+    assert.deepEqual(Array.from(index.query(query), r => r.entryId), expected)
+    for (const isRaw of [true, false]) {
+      const source = isRaw ? rows : rows.map(WS.display)
+      const scanner = WS.createColdScanner(def, source, query, { isRaw })
+      const out = []
+      while (!scanner.done) scanner.scanChunk(1, out)
+      assert.deepEqual(out.map(r => r.entryId), expected)
+    }
+  }
+})
+
 test('cold unopened multi-layer search avoids whole-library display allocation, completes post-paint raw hydration without errors, serves repeated queries, and rebinds on layer open', async () => {
   const host = await bootMapHost()
   const { app, workspace, document, window: win } = host
