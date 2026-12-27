@@ -140,6 +140,7 @@ function createFakeMapLibre(initialCamera = {}) {
     stop() { this.calls.stop++ }
 
     jumpTo(opts = {}) {
+      this.lastJump = opts
       this._applyCamera(opts)
       this.calls.jumpTo.push({
         center: [this._center.lng, this._center.lat],
@@ -726,6 +727,15 @@ test('DOM and WebGL pins open details immediately without changing other camera 
   document.getElementById('btn-close-detail').click()
   resize(1366)
   assert.equal(railButton.getAttribute('aria-expanded'), 'false')
+
+  resize(768)
+  const flights = map.calls.flyTo.length
+  host.window.matchMedia = query => ({ matches: query === '(prefers-reduced-motion: reduce)' })
+  map.lastMarker.dispatchEvent({ type: 'click', stopPropagation() {} })
+  assert.equal(map.calls.flyTo.length, flights)
+  assert.equal(map.lastJump.padding.left, 24)
+  assert.equal(map.lastJump.padding.right, 378)
+  assert.deepEqual(Array.from(map.lastJump.center), [139, 35])
 })
 
 test('Per-layer revisit restores filter, selected record, and camera (zoom + bearing + pitch) across A->B->A and Table->Map without auto-fit override', async t => {

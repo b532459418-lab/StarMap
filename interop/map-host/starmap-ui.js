@@ -3879,7 +3879,14 @@
       curve: 1.3
     };
     // A tapped pin is already in view. Leave long-distance navigation unchanged.
-    if (fromPin) flight.duration = 240;
+    if (fromPin) {
+      // MapLibre's reduced-motion flyTo fallback omits the new panel padding.
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        map.jumpTo(flight);
+        return;
+      }
+      flight.duration = 240;
+    }
     map.flyTo(flight);
   }
 
