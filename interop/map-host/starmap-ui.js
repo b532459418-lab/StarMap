@@ -3548,7 +3548,16 @@
 
   function getCameraPadding() {
     if (isMobileViewport()) {
-      return { top: 64, left: 18, right: 18, bottom: appState.detailOpen ? 360 : 84 };
+      var bottom = 84;
+      if (appState.detailOpen) {
+        // offsetTop ignores the slide-in transform. Leave at least one pin's
+        // height above the sheet even when the keyboard shortens the viewport.
+        var sheet = document.getElementById("detail-card");
+        var height = window.innerHeight;
+        var covered = sheet && sheet.offsetTop > 0 ? height - sheet.offsetTop : 360;
+        bottom = height ? Math.max(0, Math.min(covered, height - 64 - 44)) : 360;
+      }
+      return { top: 64, left: 18, right: 18, bottom: bottom };
     }
     return {
       left: isRailVisible() ? 296 : 24,
@@ -16046,6 +16055,7 @@
     });
 
     function handleViewportResize() {
+      var wasMobileDetail = detailLayout === "mobile";
       handleViewportWidthChange();
       syncRailVisibility();
       syncWorkspaceChrome();
@@ -16055,6 +16065,10 @@
           el("pro-table-body").closest("table").titleWidth!==tableColumns()[0].size) renderTable();
       if (map && appState.view==="map") {
         map.resize();
+        if (wasMobileDetail && detailLayout === "mobile" && map.getPadding && map.setPadding) {
+          var padding = getCameraPadding();
+          if (map.getPadding().bottom !== padding.bottom) map.setPadding(padding);
+        }
         renderMapMarkers();
       }
     }

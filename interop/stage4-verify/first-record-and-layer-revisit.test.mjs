@@ -105,6 +105,7 @@ function createFakeMapLibre(initialCamera = {}) {
     addControl() {}
     resize() {}
     setPadding(padding) { this.lastPadding = padding }
+    getPadding() { return this.lastPadding || {} }
     setProjection() {}
     setStyle() { queueMicrotask(() => this._emit('style.load', {})) }
     getCanvas() { return { style: {} } }
@@ -711,6 +712,18 @@ test('DOM and WebGL pins open details immediately without changing other camera 
   assert.equal(map.lastPadding.left, 24)
   resize(390)
   assert.equal(map.lastPadding.bottom, 360)
+  const sheet = document.getElementById('detail-card')
+  Object.defineProperty(sheet, 'offsetTop', { configurable: true, value: 239 })
+  host.window.innerHeight = 842
+  resize(412)
+  assert.equal(map.lastPadding.bottom, 603)
+  host.window.innerHeight = 530
+  resize(412)
+  assert.equal(map.lastPadding.bottom, 291)
+  Object.defineProperty(sheet, 'offsetTop', { value: 70 })
+  resize(412)
+  assert.equal(map.lastPadding.bottom, 422)
+  host.window.innerHeight = 842
   resize(1366)
   assert.equal(railButton.getAttribute('aria-expanded'), 'true')
   assert.equal(map.lastPadding.left, 296)
