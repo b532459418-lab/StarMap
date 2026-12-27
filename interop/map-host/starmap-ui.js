@@ -35,16 +35,22 @@
   var CMD_PREVIEW_LIMIT = 10;
   var CMD_PAGE_SIZE = 20;
   var COLD_SYNC_THRESHOLD = 12000;
-  var COLD_FIRST_BATCH_BUDGET_MS = 16;
-  var COLD_FIRST_MAX_BUDGET_MS = 40;
-  var COLD_TICK_BUDGET_MS = 32;
-  var COLD_CHUNK_ROWS = 1024;
+  var COLD_FIRST_BATCH_BUDGET_MS = 10;
+  var COLD_FIRST_MAX_BUDGET_MS = 36;
+  var COLD_VISIBLE_TICK_BUDGET_MS = 10;
+  var COLD_TICK_BUDGET_MS = 28;
+  var COLD_CHUNK_ROWS = 4096;
   var cmdSearchSeq = 0;
   var cmdSearchTimer = null;
+  var cmdSearchRaf = null;
   var cmdSearchSession = null;
+  var cmdLastCompleted = null;
   var cmdModalCache = null;
   var cmdInputCache = null;
   var cmdResultsCache = null;
+  function formatIntCount(n) {
+    return String(Math.floor(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
   var railSearchSeq = 0;
   var railSearchTimer = null;
   var railCrossSession = null;
@@ -1050,8 +1056,13 @@
       clearTimeout(cmdSearchTimer);
       cmdSearchTimer = null;
     }
+    if (cmdSearchRaf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(cmdSearchRaf);
+      cmdSearchRaf = null;
+    }
     if (cmdFastChannel) cmdFastChannel.port1.onmessage = null;
     if (cmdSearchSession) {
+      cmdSearchSession.warming = false;
       resolveSessionWaiters(cmdSearchSession);
       cmdSearchSession = null;
     }
@@ -1149,7 +1160,7 @@
       skip = 0;
       var take = Math.min(len - start, remaining);
       for (var i = 0; i < take; i++) {
-        out.push({ layer: grp.layer, row: rows[start + i], index: globalIdx + start + i });
+        out.push({ layer: grp.layer, row: rows[start + i], isRaw: Boolean(grp.isRaw), index: globalIdx + start + i });
       }
       globalIdx += len;
       remaining -= take;
@@ -1166,28 +1177,24 @@
         session.layerCursor++;
         session.currentLayerStarted = false;
         session.currentLayerGroup = null;
+        session.currentScanner = null;
         continue;
       }
       var preSig = session.layerSigs ? session.layerSigs[session.layerCursor] : undefined;
-      var idx = getIndexForLayer(layer.layerId, { lazy: true, sig: preSig });
-      if (!idx) {
-        session.layerCursor++;
-        session.currentLayerStarted = false;
-        session.currentLayerGroup = null;
-        continue;
-      }
       if (!session.currentLayerStarted) {
         session.currentLayerStarted = true;
-        if (idx.isFullyIndexed()) {
-          var warmRows = idx.query(session.trimmed, "all");
+        var warmEntry = getWarmIndexIfReady(layer.layerId, preSig);
+        if (warmEntry) {
+          var warmRows = warmEntry.index.query(session.trimmed, "all");
           if (warmRows.length) {
-            session.groups.push({ layer: layer, rows: warmRows });
+            session.groups.push({ layer: layer, rows: warmRows, isRaw: warmEntry.isRaw });
             session.totalHits += warmRows.length;
           }
-          session.scannedRows += idx.rows.length;
+          session.scannedRows += warmEntry.index.rows.length;
           session.layerCursor++;
           session.currentLayerStarted = false;
           session.currentLayerGroup = null;
+          session.currentScanner = null;
           if (!infinite) {
             var warmElapsed = performance.now() - tStart;
             if ((warmElapsed >= softBudgetMs && session.totalHits >= minFirstHits) || warmElapsed >= hardBudgetMs) {
@@ -1196,26 +1203,19 @@
           }
           continue;
         }
-        var bucketRows = [];
-        if (idx.indexedCount > 0) {
-          var already = idx.queryBuiltBlocks(session.trimmed, "all");
-          if (already.rows.length) {
-            for (var p = 0; p < already.rows.length; p++) bucketRows.push(already.rows[p]);
-            session.totalHits += already.rows.length;
-          }
-          session.scannedRows += already.scanned;
-        }
-        session.currentLayerGroup = { layer: layer, rows: bucketRows };
+        var src = getSearchSourceForLayer(layer.layerId);
+        var scanner = createLayerColdScanner(layer, src.rows, session.trimmed, "all", src.isRaw);
+        session.currentScanner = scanner;
+        session.currentLayerGroup = { layer: layer, rows: [], isRaw: src.isRaw };
         session.groups.push(session.currentLayerGroup);
       }
 
-      while (!idx.isFullyIndexed()) {
-        var chunk = idx.indexAndQueryChunk(session.trimmed, "all", COLD_CHUNK_ROWS);
-        if (chunk.rows.length) {
-          var dst = session.currentLayerGroup.rows;
-          for (var c = 0; c < chunk.rows.length; c++) dst.push(chunk.rows[c]);
-          session.totalHits += chunk.rows.length;
-        }
+      var activeScanner = session.currentScanner;
+      while (activeScanner && !activeScanner.done) {
+        var beforeLen = session.currentLayerGroup.rows.length;
+        var chunk = activeScanner.scanChunk(COLD_CHUNK_ROWS, session.currentLayerGroup.rows);
+        var added = session.currentLayerGroup.rows.length - beforeLen;
+        if (added > 0) session.totalHits += added;
         session.scannedRows += chunk.processed;
         if (chunk.done || chunk.processed === 0) break;
         if (!infinite) {
@@ -1226,13 +1226,14 @@
         }
       }
 
-      if (idx.isFullyIndexed()) {
+      if (!activeScanner || activeScanner.done) {
         if (session.currentLayerGroup && session.currentLayerGroup.rows.length === 0) {
           session.groups.pop();
         }
         session.layerCursor++;
         session.currentLayerStarted = false;
         session.currentLayerGroup = null;
+        session.currentScanner = null;
       }
       if (!infinite) {
         var afterLayerElapsed = performance.now() - tStart;
@@ -1264,6 +1265,10 @@
       clearTimeout(cmdSearchTimer);
       cmdSearchTimer = null;
     }
+    if (cmdSearchRaf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(cmdSearchRaf);
+      cmdSearchRaf = null;
+    }
     var runTick = function () {
       cmdSearchTimer = null;
       if (!cmdSearchSession || cmdSearchSession !== session) return;
@@ -1279,16 +1284,43 @@
       var prevScanned = session.scannedRows;
       var hadFullPreview = !session.viewAll && prevTotal > CMD_PREVIEW_LIMIT;
       // Avoid an extra paint of the empty preview for rare/absent terms.
-      // Once a result is visible, yield more often for typing and paging.
-      const budget = session.totalHits === 0 ? COLD_FIRST_MAX_BUDGET_MS : COLD_FIRST_BATCH_BUDGET_MS;
+      // Once a result is visible, yield in small slices for typing and paging.
+      var budget = session.totalHits === 0 ? COLD_FIRST_MAX_BUDGET_MS : COLD_VISIBLE_TICK_BUDGET_MS;
       stepProgressiveLibrarySearch(session, budget, budget, Infinity);
       if (session.token !== cmdSearchSeq || session.epoch !== accessState.epoch || !isCmdModalOpen()) {
         resolveSessionWaiters(session);
         return;
       }
       if (session.done) {
-        paintCommandPaletteSession(session, true);
-        resolveSessionWaiters(session);
+        if (hadFullPreview) {
+          var doneHost = getCmdResultsEl();
+          if (doneHost) {
+            var doneIsEn = appState.locale === "en";
+            var donePages = Math.max(1, Math.ceil(session.totalHits / (session.pageSize || CMD_PAGE_SIZE)));
+            doneHost.dataset.cmdTotal = String(session.totalHits);
+            doneHost.dataset.cmdTotalPages = String(donePages);
+            doneHost.dataset.cmdScanning = "0";
+            var doneLbl = doneHost.querySelector(".cmd-section-lbl");
+            if (doneLbl) {
+              doneLbl.textContent = doneIsEn
+                ? ("Cross-Layer Matches (" + session.totalHits + ")")
+                : ("跨全部图层命中记录（" + session.totalHits + " 条）");
+            }
+            var doneHeadBtn = doneHost.querySelector(".cmd-view-all-btn[data-cmd-view-all]");
+            if (doneHeadBtn) {
+              doneHeadBtn.textContent = doneIsEn ? ("View all (" + session.totalHits + ")") : ("查看全部（" + session.totalHits + " 条）");
+            }
+            var doneFootBtn = doneHost.querySelector(".cmd-view-all-footer[data-cmd-view-all]");
+            if (doneFootBtn) {
+              doneFootBtn.textContent = doneIsEn ? ("View all " + session.totalHits + " matching records →") : ("查看全部 " + session.totalHits + " 条命中结果 →");
+            }
+          } else {
+            paintCommandPaletteSession(session, true);
+          }
+        } else {
+          paintCommandPaletteSession(session, true);
+        }
+        finishCommandSearchPhase1(session);
       } else {
         if (hadFullPreview || (prevTotal === 0 && session.totalHits === 0)) {
           // Avoid tearing down DOM on intermediate scanning ticks when the visible
@@ -1300,8 +1332,8 @@
             var lbl = host.querySelector(".cmd-section-lbl");
             if (lbl) {
               lbl.textContent = isEn
-                ? ("Cross-Layer Matches (" + session.totalHits + " so far · indexing " + session.scannedRows.toLocaleString() + " / " + session.totalRows.toLocaleString() + "…)")
-                : ("跨全部图层命中记录（已命中 " + session.totalHits + " 条 · 索引中 " + session.scannedRows.toLocaleString() + " / " + session.totalRows.toLocaleString() + "…）");
+                ? ("Cross-Layer Matches (" + session.totalHits + " so far · indexing " + formatIntCount(session.scannedRows) + " / " + formatIntCount(session.totalRows) + "…)")
+                : ("跨全部图层命中记录（已命中 " + session.totalHits + " 条 · 索引中 " + formatIntCount(session.scannedRows) + " / " + formatIntCount(session.totalRows) + "…）");
             }
             if (hadFullPreview) {
               var headViewBtn = host.querySelector(".cmd-view-all-btn[data-cmd-view-all]");
@@ -1321,10 +1353,98 @@
       }
     };
     // When no hits are visible yet, yield via MessageChannel (0ms clamp) to locate
-    // first results immediately while staying interruptible; once hits are painted,
-    // use setTimeout(0) so the browser commits the visible frame cleanly.
-    var preferFast = session.totalHits === 0;
-    cmdSearchTimer = scheduleMacrotask(runTick, preferFast);
+    // first results promptly while staying interruptible. Once hits are in the DOM,
+    // wait until the current frame paints before running background chunks so the
+    // visible results commit without main-thread contention.
+    if (session.totalHits === 0) {
+      cmdSearchTimer = scheduleMacrotask(runTick, true);
+    } else if (typeof requestAnimationFrame === "function") {
+      cmdSearchRaf = requestAnimationFrame(function () {
+        cmdSearchRaf = null;
+        if (!cmdSearchSession || cmdSearchSession !== session || session.token !== cmdSearchSeq) return;
+        cmdSearchTimer = setTimeout(runTick, 0);
+      });
+    } else {
+      cmdSearchTimer = setTimeout(runTick, 0);
+    }
+  }
+
+  function finishCommandSearchPhase1(session) {
+    cmdLastCompleted = session;
+    if (session.needsWarmHydration && isCmdModalOpen()) {
+      session.warming = true;
+      session.warmCursor = 0;
+      scheduleCommandWarmTick(session, true);
+    } else {
+      resolveSessionWaiters(session);
+    }
+  }
+
+  function scheduleCommandWarmTick(session, isFirst) {
+    if (cmdSearchTimer !== null) {
+      clearTimeout(cmdSearchTimer);
+      cmdSearchTimer = null;
+    }
+    if (cmdSearchRaf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(cmdSearchRaf);
+      cmdSearchRaf = null;
+    }
+    var runWarm = function () {
+      cmdSearchTimer = null;
+      if (!cmdSearchSession || cmdSearchSession !== session ||
+          session.token !== cmdSearchSeq || session.epoch !== accessState.epoch || !isCmdModalOpen()) {
+        session.warming = false;
+        resolveSessionWaiters(session);
+        return;
+      }
+      if (computeAuthorizedLibrarySig(session.layers) !== session.policySig) {
+        session.warming = false;
+        resolveSessionWaiters(session);
+        return;
+      }
+      var t0 = performance.now();
+      while (session.warmCursor < session.layers.length) {
+        var layer = session.layers[session.warmCursor];
+        var preSig = session.layerSigs ? session.layerSigs[session.warmCursor] : undefined;
+        if (!layer || !isLayerAccessible(layer.layerId)) {
+          session.warmCursor++;
+          continue;
+        }
+        var entry = getOrCreateLazySearchIndex(layer, preSig);
+        if (!entry || !entry.index || entry.index.isFullyIndexed()) {
+          session.warmCursor++;
+          continue;
+        }
+        while (!entry.index.isFullyIndexed()) {
+          var step = entry.index.appendRange(entry.index.indexedCount, 2048);
+          if (step.done || step.processed === 0) break;
+          if (performance.now() - t0 >= COLD_VISIBLE_TICK_BUDGET_MS) {
+            scheduleCommandWarmTick(session, false);
+            return;
+          }
+        }
+        if (entry.index.isFullyIndexed()) session.warmCursor++;
+        if (performance.now() - t0 >= COLD_VISIBLE_TICK_BUDGET_MS) {
+          scheduleCommandWarmTick(session, false);
+          return;
+        }
+      }
+      session.warming = false;
+      resolveSessionWaiters(session);
+    };
+    if (isFirst && typeof requestAnimationFrame === "function") {
+      // Wait for two animation frames so the visible result frame finishes committing
+      // and presenting without main-thread contention before raw-row index hydration.
+      cmdSearchRaf = requestAnimationFrame(function () {
+        cmdSearchRaf = requestAnimationFrame(function () {
+          cmdSearchRaf = null;
+          if (!cmdSearchSession || cmdSearchSession !== session || session.token !== cmdSearchSeq) return;
+          cmdSearchTimer = setTimeout(runWarm, 0);
+        });
+      });
+    } else {
+      cmdSearchTimer = setTimeout(runWarm, 0);
+    }
   }
 
   function paintCommandPaletteSession(session, skipPolicyRecheck) {
@@ -1364,8 +1484,8 @@
           : ("跨全部图层命中记录（" + totalHits + " 条）");
       } else {
         headText = isEn
-          ? ("Cross-Layer Matches (" + totalHits + " so far · indexing " + session.scannedRows.toLocaleString() + " / " + session.totalRows.toLocaleString() + "…)")
-          : ("跨全部图层命中记录（已命中 " + totalHits + " 条 · 索引中 " + session.scannedRows.toLocaleString() + " / " + session.totalRows.toLocaleString() + "…）");
+          ? ("Cross-Layer Matches (" + totalHits + " so far · indexing " + formatIntCount(session.scannedRows) + " / " + formatIntCount(session.totalRows) + "…)")
+          : ("跨全部图层命中记录（已命中 " + totalHits + " 条 · 索引中 " + formatIntCount(session.scannedRows) + " / " + formatIntCount(session.totalRows) + "…）");
       }
       var headAction = "";
       if (totalHits > CMD_PREVIEW_LIMIT) {
@@ -1378,7 +1498,7 @@
       for (var i = 0; i < visibleItems.length; i++) {
         var item = visibleItems[i];
         var layer = item.layer;
-        var rec = item.row;
+        var rec = toDisplayRecord(item.row, item.isRaw);
         var readable = getReadableFieldsForLayer(layer.layerId);
         var visibleTitle = getVisibleTitleForLayer(layer, rec, readable);
         var titleText = visibleTitle || (isEn ? "Untitled Place" : "未命名地点");
@@ -1503,15 +1623,43 @@
       layerCursor: 0,
       currentLayerStarted: false,
       currentLayerGroup: null,
+      currentScanner: null,
       viewAll: Boolean(options && options.viewAll),
       page: Math.max(1, Number(options && options.page) || 1),
       pageSize: CMD_PAGE_SIZE,
       done: false,
+      needsWarmHydration: unindexedRows > COLD_SYNC_THRESHOLD,
+      warming: false,
+      warmCursor: 0,
       waitResolvers: []
     };
     cmdSearchSession = session;
 
-    if (unindexedRows <= COLD_SYNC_THRESHOLD) {
+    // Strictly same-epoch, same-policy prefix narrowing within an active session
+    var prevDone = cmdLastCompleted;
+    if (prevDone && prevDone.done && prevDone.epoch === session.epoch &&
+        prevDone.policySig === session.policySig && prevDone.totalRows === session.totalRows &&
+        prevDone.foldedQuery && session.foldedQuery.indexOf(prevDone.foldedQuery) !== -1 &&
+        prevDone.totalHits <= 4096) {
+      if (session.foldedQuery === prevDone.foldedQuery) {
+        session.groups = prevDone.groups;
+        session.totalHits = prevDone.totalHits;
+      } else {
+        for (var pg = 0; pg < prevDone.groups.length; pg++) {
+          var prevGrp = prevDone.groups[pg];
+          var narrowed = [];
+          var narrowScanner = createLayerColdScanner(prevGrp.layer, prevGrp.rows, session.trimmed, "all", prevGrp.isRaw);
+          narrowScanner.scanChunk(Infinity, narrowed);
+          if (narrowed.length) {
+            session.groups.push({ layer: prevGrp.layer, rows: narrowed, isRaw: prevGrp.isRaw });
+            session.totalHits += narrowed.length;
+          }
+        }
+      }
+      session.scannedRows = totalRows;
+      session.layerCursor = accessibleLayers.length;
+      session.done = true;
+    } else if (unindexedRows <= COLD_SYNC_THRESHOLD) {
       stepProgressiveLibrarySearch(session, Infinity, Infinity, Infinity);
     } else {
       stepProgressiveLibrarySearch(session, COLD_FIRST_BATCH_BUDGET_MS, COLD_FIRST_MAX_BUDGET_MS, CMD_PREVIEW_LIMIT);
@@ -1521,6 +1669,8 @@
     if (!session.done && isCmdModalOpen()) {
       scheduleCommandSearchTick(session);
     } else if (session.done) {
+      finishCommandSearchPhase1(session);
+    } else {
       resolveSessionWaiters(session);
     }
   }
@@ -1576,7 +1726,9 @@
   }
 
   function whenCommandSearchIdle() {
-    if (!cmdSearchSession || cmdSearchSession.done) return Promise.resolve(getCommandPaletteState());
+    if (!cmdSearchSession || (cmdSearchSession.done && !cmdSearchSession.warming)) {
+      return Promise.resolve(getCommandPaletteState());
+    }
     var session = cmdSearchSession;
     return new Promise(function (resolve) {
       session.waitResolvers.push(function () { resolve(getCommandPaletteState()); });
@@ -1661,7 +1813,7 @@
     if (onb) {
       var wasOnbVisible = onb.classList.contains("visible");
       var totalEntries = 0;
-      appState.layers.forEach(function (l) { totalEntries += recordsFor(l.layerId).length; });
+      appState.layers.forEach(function (l) { totalEntries += layerRecordCount(l.layerId); });
       var nextOnbVisible = isMap && totalEntries === 0 && !appState.onboardingDismissed && !isShareLandingRoute();
       onb.classList.toggle("visible", nextOnbVisible);
       if (wasOnbVisible && !nextOnbVisible && isNodeInside(onb, document.activeElement) && !getTopmostImportDialog()) {
@@ -1754,6 +1906,7 @@
   }
 
   function clearAllIndexes() {
+    cmdLastCompleted = null;
     cancelPendingCommandSearch();
     cancelPendingRailSearch();
     if (index && typeof index.clear === "function") index.clear();
@@ -1776,12 +1929,90 @@
     const list = appState.recordsByLayer[layerId];
     return list ? list.length : 0;
   }
+  function getSearchSourceForLayer(layerId) {
+    if (!isLayerAccessible(layerId)) return { rows: [], isRaw: false };
+    const raw = unopened.get(layerId);
+    if (raw) return { rows: raw, isRaw: true };
+    return { rows: appState.recordsByLayer[layerId] || [], isRaw: false };
+  }
+  function toDisplayRecord(row, isRaw) {
+    if (!row) return row;
+    return isRaw ? model.display(row) : row;
+  }
+  function getWarmIndexIfReady(layerId, preSig) {
+    if (!isLayerAccessible(layerId)) return null;
+    const cached = crossLayerIndexes.get(layerId);
+    if (!cached || !cached.index || !cached.index.isFullyIndexed()) return null;
+    const src = getSearchSourceForLayer(layerId);
+    if (cached.rows !== src.rows) return null;
+    const layerDef = appState.layers.find(l => l.layerId === layerId);
+    if (!layerDef) return null;
+    const sig = typeof preSig === "string" ? preSig : getLayerSearchSignature(layerDef);
+    if (cached.sig !== sig) return null;
+    return { index: cached.index, isRaw: Boolean(cached.isRaw) };
+  }
+  function getOrCreateLazySearchIndex(layerDef, preSig) {
+    if (!layerDef || !isLayerAccessible(layerDef.layerId)) return null;
+    const src = getSearchSourceForLayer(layerDef.layerId);
+    const sig = typeof preSig === "string" ? preSig : getLayerSearchSignature(layerDef);
+    const cached = crossLayerIndexes.get(layerDef.layerId);
+    if (cached && cached.rows === src.rows && cached.sig === sig && cached.index) {
+      return cached;
+    }
+    if (cached && cached.index && typeof cached.index.clear === "function") {
+      cached.index.clear();
+    }
+    const readable = getReadableFieldsForLayer(layerDef.layerId);
+    const describer = createLayerDescriber(layerDef, readable, src.isRaw);
+    const nextIdx = new model.LayerIndex(layerDef, src.rows, describer, displayedSearchValue, {
+      readableFields: readable,
+      lazy: true,
+      fastNonRelation: true
+    });
+    const entry = { index: nextIdx, rows: src.rows, sig: sig, isRaw: src.isRaw };
+    crossLayerIndexes.set(layerDef.layerId, entry);
+    if (layerDef.layerId === appState.activeLayerId) index = nextIdx;
+    return entry;
+  }
+  function createLayerColdScanner(layerDef, rows, query, filter, isRaw) {
+    const readable = getReadableFieldsForLayer(layerDef && layerDef.layerId);
+    return model.createColdScanner(layerDef, rows, query, {
+      isRaw: Boolean(isRaw),
+      filter: filter || "all",
+      readableFields: readable,
+      statusLabels: {
+        unplaced: tr("stUnplaced", "待定位"),
+        visited: tr("stDocumented", "已记录"),
+        revisit: tr("stPriority", "重点关注"),
+        wishlist: tr("stFollowup", "待跟进")
+      },
+      tagMap: TAG_LABEL_MAP,
+      resolveRelation: displayedSearchValue,
+      canSearchRelation: function (f) { return mayUseLinkedTitle(f, true); },
+      storiesByTitle: storiesByTitle,
+      coordinateText: coordinateText
+    });
+  }
   function recordsFor(layerId) {
     if (!isLayerAccessible(layerId)) return [];
     const raw=unopened.get(layerId);
     if (raw) {
-      appState.recordsByLayer[layerId]=raw.map(model.display);
+      const disp = raw.map(model.display);
+      appState.recordsByLayer[layerId]=disp;
       unopened.delete(layerId);
+      const cached = crossLayerIndexes.get(layerId);
+      if (cached && cached.rows === raw && cached.index) {
+        const layerDef = appState.layers.find(l => l.layerId === layerId);
+        const nextDescriber = layerDef ? createLayerDescriber(layerDef, getReadableFieldsForLayer(layerId), false) : null;
+        if (typeof cached.index.rebindRows === "function" && cached.index.rebindRows(disp, nextDescriber)) {
+          cached.rows = disp;
+          cached.isRaw = false;
+        } else {
+          if (typeof cached.index.clear === "function") cached.index.clear();
+          crossLayerIndexes.delete(layerId);
+          if (layerId === appState.activeLayerId) index = null;
+        }
+      }
     }
     return appState.recordsByLayer[layerId] || [];
   }
@@ -1820,7 +2051,7 @@
     if (model && typeof model.foldSearchText === "function") return model.foldSearchText(str);
     return String(str == null ? "" : str).normalize("NFKC").toLowerCase();
   }
-  function createLayerDescriber(layerDef, readableFields) {
+  function createLayerDescriber(layerDef, readableFields, isRaw) {
     const l = layerDef || { fields: [] };
     const readable = readableFields !== undefined ? readableFields : getReadableFieldsForLayer(l.layerId);
     const canSearch = key => model && typeof model.isBuiltinKeySearchable === "function"
@@ -1838,16 +2069,20 @@
     const lblPriority = tr("stPriority", "重点关注");
     const lblFollowup = tr("stFollowup", "待跟进");
     const hasStories = storiesByTitle.size > 0;
+    const rawMode = Boolean(isRaw);
     const out = { state: "unplaced", text: "" };
     return function describeForLayer(row) {
-      const placed = row && typeof row.lat === "number" && typeof row.lon === "number" &&
-        !isNaN(row.lat) && !isNaN(row.lon);
+      const v = rawMode ? ((row && row.values) || {}) : null;
+      const p = rawMode ? v.f_point : null;
+      const lat = rawMode ? (p ? p.lat : null) : (row && row.lat);
+      const lon = rawMode ? (p ? p.lon : null) : (row && row.lon);
+      const placed = typeof lat === "number" && typeof lon === "number" && !isNaN(lat) && !isNaN(lon);
+      const stRaw = rawMode ? (v.f_status || "visited") : (row && row.status);
       let state, stLabel;
       if (!placed) {
         state = "unplaced";
         stLabel = lblUnplaced;
       } else {
-        const stRaw = row.status;
         if (stRaw === "visited" || stRaw === "reviewed") {
           state = "visited";
           stLabel = lblDoc;
@@ -1865,33 +2100,45 @@
           stLabel = lblFollowup;
         }
       }
+      const titleVal = rawMode ? (v.f_title ?? "") : (row && row.title);
       let text = "";
-      if (sTitle && row.title) text = row.title;
-      if (sMaterial && row.material) {
-        const rawMat = row.material;
-        const tag = TAG_LABEL_MAP[rawMat] || formatTagLabel(rawMat);
-        text = text ? (text + "\n" + rawMat) : rawMat;
-        if (tag && tag !== rawMat) text += "\n" + tag;
+      if (sTitle && titleVal) text = titleVal;
+      if (sMaterial) {
+        const rawMat = rawMode ? (v.f_material ?? "") : (row && row.material);
+        if (rawMat) {
+          const tag = TAG_LABEL_MAP[rawMat] || formatTagLabel(rawMat);
+          text = text ? (text + "\n" + rawMat) : rawMat;
+          if (tag && tag !== rawMat) text += "\n" + tag;
+        }
       }
       if (sStatus) {
-        const stVal = row.status || "";
+        const stVal = stRaw || "";
         text = text ? (text + "\n" + stVal + "\n" + stLabel) : (stVal + "\n" + stLabel);
       }
       if (sCity) {
-        let cityText = row.city || "";
-        if (!cityText && hasStories) cityText = storiesByTitle.get(row.title)?.city || "";
-        if (!cityText) cityText = placed ? (coordinateText(row.lat) + "°N, " + coordinateText(row.lon) + "°E") : "尚未定位";
+        let cityText = rawMode ? (v.f_city ?? "") : ((row && row.city) || "");
+        if (!cityText && hasStories) cityText = storiesByTitle.get(titleVal)?.city || "";
+        if (!cityText) cityText = placed ? (coordinateText(lat) + "°N, " + coordinateText(lon) + "°E") : "尚未定位";
         if (cityText) text = text ? (text + "\n" + cityText) : cityText;
       }
-      if (sNote && row.note != null && row.note !== "") {
-        const noteText = typeof row.note === "string" ? row.note : String(row.note);
-        text = text ? (text + "\n" + noteText) : noteText;
+      if (sNote) {
+        const noteVal = rawMode ? v.f_note : (row && row.note);
+        if (noteVal != null && noteVal !== "") {
+          const noteText = typeof noteVal === "string" ? noteVal : String(noteVal);
+          text = text ? (text + "\n" + noteText) : noteText;
+        }
       }
-      if (sYear && row.year != null && row.year !== "") {
-        text = text ? (text + "\n" + row.year) : String(row.year);
+      if (sYear) {
+        const yearVal = rawMode ? v.f_year : (row && row.year);
+        if (yearVal != null && yearVal !== "") {
+          text = text ? (text + "\n" + yearVal) : String(yearVal);
+        }
       }
-      if (sDate && row.values && row.values.f_date) {
-        text = text ? (text + "\n" + row.values.f_date) : String(row.values.f_date);
+      if (sDate) {
+        const dateVal = rawMode ? v.f_date : (row && row.values && row.values.f_date);
+        if (dateVal) {
+          text = text ? (text + "\n" + dateVal) : String(dateVal);
+        }
       }
       out.state = state;
       out.text = text;
@@ -3638,7 +3885,7 @@
         var layer = entry.layer;
         var color = layer.color || LAYER_COLORS[entry.idx % LAYER_COLORS.length];
         var active = layer.layerId === appState.activeLayerId ? " active" : "";
-        var count = recordsFor(layer.layerId).length;
+        var count = layerRecordCount(layer.layerId);
         return (
           '<div class="layer-tree-row">' +
             '<button type="button" class="layer-chip' + active + '" data-layer-id="' + escapeHtml(layer.layerId) + '">' +
@@ -3762,7 +4009,7 @@
     var visible = sliceGroupHits(session.groups, win.start, win.end - win.start);
     listEl.innerHTML = visible.map(function (item) {
       var layer = item.layer;
-      var rec = item.row;
+      var rec = toDisplayRecord(item.row, item.isRaw);
       var readable = getReadableFieldsForLayer(layer.layerId);
       var st = statusMeta(rec);
       var active = (rec.entryId === appState.selectedEntryId && layer.layerId === appState.activeLayerId) ? " active" : "";
@@ -4422,21 +4669,29 @@
     });
   }
 
-  function ScopedSearchHit(layer, row, title, foldedQuery, readableFields) {
+  function ScopedSearchHit(layer, row, title, foldedQuery, readableFields, isRaw) {
     this.layerId = layer.layerId;
     this.layerName = layer.displayName;
     this.entryId = row.entryId;
     this.title = title;
     this._layer = layer;
     this._row = row;
+    this._isRaw = Boolean(isRaw);
+    this._dispRow = null;
     this._foldedQuery = foldedQuery;
     this._readable = readableFields;
     this._resolved = null;
   }
+  ScopedSearchHit.prototype._ensureDisplay = function () {
+    if (this._dispRow === null) {
+      this._dispRow = toDisplayRecord(this._row, this._isRaw);
+    }
+    return this._dispRow;
+  };
   ScopedSearchHit.prototype._ensureMatched = function () {
     if (this._resolved === null) {
       this._resolved = this._foldedQuery
-        ? resolveMatchedFields(this._layer, this._row, this._foldedQuery, this._readable)
+        ? resolveMatchedFields(this._layer, this._ensureDisplay(), this._foldedQuery, this._readable)
         : [];
     }
     return this._resolved;
@@ -4444,7 +4699,7 @@
   Object.defineProperties(ScopedSearchHit.prototype, {
     locationLabel: {
       enumerable: true,
-      get: function () { return getVisibleLocationForLayer(this._layer, this._row, this._readable); }
+      get: function () { return getVisibleLocationForLayer(this._layer, this._ensureDisplay(), this._readable); }
     },
     matchedFields: {
       enumerable: true,
@@ -4504,23 +4759,39 @@
         ? model.isBuiltinKeyVisible(activeLayer, "f_title", readableView)
         : (!(activeLayer.fields || []).some(function (f) { return f && f.key === "f_title" && f.hidden === true; }) && (!readableView || readableView.has("f_title")));
       var matched;
+      var viewIsRaw = false;
       if (!trimmed) {
-        var cachedView = crossLayerIndexes.get(activeLayer.layerId);
-        if (cachedView && cachedView.index && cachedView.sig === getLayerSearchSignature(activeLayer) && cachedView.index.isFullyIndexed()) {
+        var cachedView = getWarmIndexIfReady(activeLayer.layerId);
+        if (cachedView) {
           matched = cachedView.index.query("", viewFilter);
+          viewIsRaw = cachedView.isRaw;
         } else {
-          var rawRows = recordsFor(activeLayer.layerId);
-          matched = viewFilter === "all" ? rawRows : rawRows.filter(function (r) { return statusMeta(r).key === viewFilter; });
+          var srcView = getSearchSourceForLayer(activeLayer.layerId);
+          viewIsRaw = srcView.isRaw;
+          if (viewFilter === "all") {
+            matched = srcView.rows;
+          } else {
+            matched = [];
+            createLayerColdScanner(activeLayer, srcView.rows, "", viewFilter, viewIsRaw).scanChunk(Infinity, matched);
+          }
         }
       } else {
-        var viewIdx = getIndexForLayer(activeLayer.layerId);
-        if (!viewIdx) return { scope: activeScope, viewportClipped: false, total: 0, hits: hits };
-        matched = viewIdx.query(trimmed, viewFilter);
+        var warmViewIdx = getWarmIndexIfReady(activeLayer.layerId);
+        if (warmViewIdx) {
+          matched = warmViewIdx.index.query(trimmed, viewFilter);
+          viewIsRaw = warmViewIdx.isRaw;
+        } else {
+          var srcViewQ = getSearchSourceForLayer(activeLayer.layerId);
+          viewIsRaw = srcViewQ.isRaw;
+          matched = [];
+          createLayerColdScanner(activeLayer, srcViewQ.rows, trimmed, viewFilter, viewIsRaw).scanChunk(Infinity, matched);
+        }
       }
       for (var i = 0; i < matched.length; i++) {
         var r = matched[i];
-        if (typeof pred === "function" && !pred(r)) continue;
-        hits.push(new ScopedSearchHit(activeLayer, r, titleVisibleView ? (r.title || "") : "", foldedQuery, readableView));
+        if (typeof pred === "function" && !pred(toDisplayRecord(r, viewIsRaw))) continue;
+        var hitTitleView = titleVisibleView ? (viewIsRaw ? ((r.values && r.values.f_title != null) ? r.values.f_title : (r.title || "")) : (r.title || "")) : "";
+        hits.push(new ScopedSearchHit(activeLayer, r, hitTitleView, foldedQuery, readableView, viewIsRaw));
       }
       return { scope: activeScope, viewportClipped: false, total: hits.length, hits: hits };
     }
@@ -4536,16 +4807,27 @@
         ? model.isBuiltinKeyVisible(layer, "f_title", readable)
         : (!(layer.fields || []).some(function (f) { return f && f.key === "f_title" && f.hidden === true; }) && (!readable || readable.has("f_title")));
       var matchedRows;
+      var layerIsRaw = false;
       if (!trimmed) {
-        matchedRows = recordsFor(layer.layerId);
+        var srcEmpty = getSearchSourceForLayer(layer.layerId);
+        matchedRows = srcEmpty.rows;
+        layerIsRaw = srcEmpty.isRaw;
       } else {
-        var idx = getIndexForLayer(layer.layerId);
-        if (!idx) continue;
-        matchedRows = idx.query(trimmed, "all");
+        var warmLayerEntry = getWarmIndexIfReady(layer.layerId);
+        if (warmLayerEntry) {
+          matchedRows = warmLayerEntry.index.query(trimmed, "all");
+          layerIsRaw = warmLayerEntry.isRaw;
+        } else {
+          var srcCold = getSearchSourceForLayer(layer.layerId);
+          layerIsRaw = srcCold.isRaw;
+          matchedRows = [];
+          createLayerColdScanner(layer, srcCold.rows, trimmed, "all", layerIsRaw).scanChunk(Infinity, matchedRows);
+        }
       }
       for (var j = 0; j < matchedRows.length; j++) {
         var rec = matchedRows[j];
-        hits.push(new ScopedSearchHit(layer, rec, titleVisible ? (rec.title || "") : "", foldedQuery, readable));
+        var hitTitle = titleVisible ? (layerIsRaw ? ((rec.values && rec.values.f_title != null) ? rec.values.f_title : (rec.title || "")) : (rec.title || "")) : "";
+        hits.push(new ScopedSearchHit(layer, rec, hitTitle, foldedQuery, readable, layerIsRaw));
       }
     }
     return { scope: activeScope, viewportClipped: false, total: hits.length, hits: hits };
@@ -6772,7 +7054,7 @@
     try {
       await workspace.open(false,(batch,layers,total)=>{
         if (performance.now()-lastUpdate>=250) {
-          progress.textContent="正在读取本机资料库 · "+total.toLocaleString()+" 条";
+          progress.textContent="正在读取本机资料库 · "+formatIntCount(total)+" 条";
           lastUpdate=performance.now();
         }
         prepared ||= {buckets:new Map()};
@@ -7004,6 +7286,7 @@
     }
     if (preparedIndex && (layers.length || entries.some(r=>r.layerId===preparedIndex.rows[0]?.layerId))) preparedIndex=null;
     if (!layers.length) {
+      cmdLastCompleted = null;
       const touchedLayerIds = new Set();
       for (const row of entries) {
         if (row && row.layerId) touchedLayerIds.add(row.layerId);
@@ -15168,7 +15451,7 @@
           var active = layer.layerId === appState.activeLayerId ? " active" : "";
           return '<button class="ctx-menu-item' + active + '" type="button" data-pick-layer="' + escapeHtml(layer.layerId) + '">' +
             '<span class="layer-chip-main"><span class="layer-dot" style="background:' + color + ';"></span><span class="layer-chip-title">' + escapeHtml(layer.displayName) + '</span></span>' +
-            '<span class="layer-chip-count">' + recordsFor(layer.layerId).length + '</span>' +
+            '<span class="layer-chip-count">' + layerRecordCount(layer.layerId) + '</span>' +
           '</button>';
         }).join("") + '<div class="ctx-menu-sep"></div><button class="ctx-menu-item" type="button" data-pick-new-layer="1">+ ' + escapeHtml(tr("newLayerTitle", "新建图层")) + '</button>';
         layerPop.querySelectorAll("[data-pick-layer]").forEach(function (item) {
