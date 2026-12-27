@@ -47,7 +47,7 @@
   <header class="top-floating">
     <div class="top-left-cluster">
       <div class="brand-search-pill glass">
-        <div class="brand-mark" id="btn-brand-home" title="回到星图全景">
+        <div class="brand-mark" id="btn-brand-home" title="回到星图全景" role="button" tabindex="0" aria-label="回到地图">
           <span class="brand-orb" aria-hidden="true">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.3 7.7L22 12l-7.7 2.3L12 22l-2.3-7.7L2 12l7.7-2.3z"/></svg>
           </span>
@@ -103,7 +103,7 @@
     </div>
 
     <div class="top-right-cluster">
-      <button id="btn-mobile-map-menu" class="theme-btn map-only-ctrl mobile-map-btn" type="button" title="地图模式与底图" aria-label="地图模式">
+      <button id="btn-mobile-map-menu" class="theme-btn mobile-map-btn" type="button" title="地图模式与快捷菜单" aria-label="地图与快捷菜单" aria-controls="mobile-map-popover" aria-expanded="false" aria-haspopup="dialog">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
           <polyline points="2 17 12 22 22 17"></polyline>
@@ -163,23 +163,39 @@
     <button id="exp-workspace-json" class="ctx-menu-item" type="button">导出全库本地备份 (.starmap.json)</button>
   </div>
 
-  <!-- Mobile Compact Map Settings Popover -->
-  <div id="mobile-map-popover" class="mobile-map-popover glass" role="dialog" aria-label="地图显示设置">
-    <div class="section-heading" data-i18n="mobProj">视图投影</div>
-    <div style="display:flex;gap:6px;">
-      <button class="seg-btn active" data-m-proj="globe3d" type="button" style="flex:1;" data-i18n="proj3d">3D 地球</button>
-      <button class="seg-btn" data-m-proj="planar2d" type="button" style="flex:1;" data-i18n="proj2d">2D 平面</button>
+  <!-- Mobile Compact Map & Quick Navigation Popover -->
+  <div id="mobile-map-popover" class="mobile-map-popover glass" role="dialog" aria-label="地图与快捷菜单">
+    <div class="mobile-map-only-section map-only-ctrl">
+      <div class="section-heading" data-i18n="mobProj">视图投影</div>
+      <div class="mobile-pop-row">
+        <button class="seg-btn active" data-m-proj="globe3d" type="button" style="flex:1;" data-i18n="proj3d">3D 地球</button>
+        <button class="seg-btn" data-m-proj="planar2d" type="button" style="flex:1;" data-i18n="proj2d">2D 平面</button>
+      </div>
+      <div class="section-heading" style="margin-top:4px;" data-i18n="mobBase">底图风格</div>
+      <div class="mobile-pop-grid">
+        <button class="seg-btn active" data-m-base="light" type="button" data-i18n="baseLight">浅色</button>
+        <button class="seg-btn" data-m-base="dark" type="button" data-i18n="baseDark">深色</button>
+        <button class="seg-btn" data-m-base="satellite" type="button" data-i18n="baseSat">卫星</button>
+        <button class="seg-btn" data-m-base="offline" type="button" data-i18n="baseOffline">离线</button>
+      </div>
+      <button id="btn-mobile-map-density" class="btn-ghost mobile-menu-action" type="button">底图密度：均衡</button>
+      <button id="btn-mobile-vector-3d" class="btn-ghost mobile-menu-action" type="button">矢量 3D 建筑：开</button>
+      <button id="btn-mobile-sat-labels" class="btn-ghost mobile-menu-action" type="button">影像地名标注：关</button>
+      <div class="ctx-menu-sep"></div>
     </div>
-    <div class="section-heading" style="margin-top:4px;" data-i18n="mobBase">底图风格</div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-      <button class="seg-btn active" data-m-base="light" type="button" data-i18n="baseLight">浅色</button>
-      <button class="seg-btn" data-m-base="dark" type="button" data-i18n="baseDark">深色</button>
-      <button class="seg-btn" data-m-base="satellite" type="button" data-i18n="baseSat">卫星</button>
-      <button class="seg-btn" data-m-base="offline" type="button" data-i18n="baseOffline">离线</button>
+    <div class="mobile-quick-nav" aria-label="快捷导航">
+      <div class="section-heading" data-i18n="mobQuickNav">快捷导航</div>
+      <button id="btn-mobile-nav-back" class="btn-primary mobile-menu-action" type="button" data-i18n="mobNavBack" hidden>← 返回地图</button>
+      <button id="btn-mobile-nav-layers" class="btn-ghost mobile-menu-action" type="button" data-i18n="mobNavLayers">我的图层与列表</button>
+      <button id="btn-mobile-nav-import" class="btn-ghost mobile-menu-action" type="button" data-i18n="mobNavImport">导入资料</button>
+      <button id="btn-mobile-nav-sync" class="btn-ghost mobile-menu-action mobile-menu-action-stacked" type="button">
+        <span data-i18n="mobNavSync">备份与同步状态</span>
+        <span id="mobile-sync-status-hint" class="mobile-menu-subhint" data-i18n="mobNavSyncHint">当前为本机保存，未连接云同步</span>
+      </button>
+      <button id="btn-mobile-nav-share" class="btn-ghost mobile-menu-action" type="button" data-i18n="mobNavShare">分享与协作</button>
+      <button id="btn-mobile-nav-theme" class="btn-ghost mobile-menu-action" type="button" data-i18n="mobNavTheme">切换深浅主题</button>
+      <button id="btn-mobile-nav-settings" class="btn-ghost mobile-menu-action" type="button" data-i18n="mobNavSettings">外观与设置</button>
     </div>
-    <button id="btn-mobile-map-density" class="btn-ghost" type="button" style="width:100%;margin-top:2px;">底图密度：均衡</button>
-    <button id="btn-mobile-vector-3d" class="btn-ghost" type="button" style="width:100%;margin-top:2px;">矢量 3D 建筑：开</button>
-    <button id="btn-mobile-sat-labels" class="btn-ghost" type="button" style="width:100%;margin-top:2px;">影像地名标注：关</button>
   </div>
 
   <!-- Pick-Location Crosshair Banner -->
@@ -229,10 +245,13 @@
     <div class="rail-hero">
       <div class="rail-footprint-row">
         <h2 class="rail-title" data-i18n="railTitle">我的世界图谱</h2>
-        <span id="runtime-badge" class="offline-dot-pill" title="本地资料库已就绪">
-          <span class="offline-dot"></span>
-          <span id="runtime-badge-text">本地资料库</span>
-        </span>
+        <div class="rail-footprint-right">
+          <span id="runtime-badge" class="offline-dot-pill" title="本地资料库已就绪">
+            <span class="offline-dot"></span>
+            <span id="runtime-badge-text">本地资料库</span>
+          </span>
+          <button id="btn-close-rail-mobile" class="icon-circle-btn mobile-rail-close" type="button" aria-label="收起抽屉" title="收起抽屉">×</button>
+        </div>
       </div>
       <div class="rail-stats">
         <div class="stat-chip">
@@ -423,9 +442,9 @@
           <textarea id="edit-note" class="field-textarea" rows="3" placeholder="写下观察、背景笔记或相关线索…"></textarea>
         </div>
         <div id="edit-error-banner" class="checkin-error-banner" role="alert" hidden></div>
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <div class="modal-footer-row">
           <button id="btn-edit-delete" class="btn-danger-ghost" type="button" data-i18n="btnDeleteRec">移除地点</button>
-          <div style="display:flex;gap:8px;">
+          <div class="modal-footer-actions">
             <button id="btn-edit-cancel" class="btn-ghost" type="button" data-i18n="btnCollapse">收起</button>
             <button id="btn-edit-save" class="btn-primary" type="submit" data-i18n="btnSaveChanges">保存更改</button>
           </div>
@@ -917,11 +936,11 @@
         <div id="new-rec-photo-preview" class="photo-preview-thumb">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
         </div>
-        <div style="flex:1;min-width:0;">
-          <div style="font-size:12.5px;font-weight:650;" data-i18n="photoCoverTitle">封面实拍照片（可选）</div>
-          <div id="new-rec-photo-hint" style="font-size:11px;color:var(--ink-muted);margin-top:2px;" data-i18n="photoCoverHint">留空将自动匹配专属艺术封面</div>
+        <div class="photo-drop-copy">
+          <div class="photo-drop-title" data-i18n="photoCoverTitle">封面实拍照片（可选）</div>
+          <div id="new-rec-photo-hint" class="photo-drop-hint" data-i18n="photoCoverHint">留空将自动匹配专属艺术封面</div>
         </div>
-        <button id="btn-new-rec-pick-photo" class="mini-action-btn" type="button" data-i18n="btnPickPhoto">选择照片</button>
+        <button id="btn-new-rec-pick-photo" class="mini-action-btn photo-drop-btn" type="button" data-i18n="btnPickPhoto">选择照片</button>
       </div>
       <div class="field-group">
         <label class="field-lbl" for="new-rec-title" data-i18n="lblTitle">地点名称</label>
@@ -957,9 +976,9 @@
         <textarea id="new-rec-note" class="field-textarea" rows="2" placeholder="记录当时的光线、感受或私藏线索…"></textarea>
       </div>
       <div id="checkin-error-banner" class="checkin-error-banner" role="alert" hidden></div>
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;">
+      <div class="modal-footer-row" style="margin-top:4px;">
         <button id="btn-use-map-center" class="btn-ghost" type="button" data-i18n="btnUseCenter">填入当前中心</button>
-        <div style="display:flex;gap:8px;">
+        <div class="modal-footer-actions">
           <button class="btn-ghost" data-close-modal="modal-checkin" type="button" data-i18n="cancel">取消</button>
           <button id="btn-checkin-submit" class="btn-primary" type="submit" data-i18n="btnSaveRecord">保存记录</button>
         </div>
@@ -983,9 +1002,9 @@
         <div id="template-grid" class="template-grid"></div>
         <div id="template-preview" aria-live="polite"></div>
       </div>
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;">
+      <div class="modal-footer-row" style="margin-top:4px;">
         <button id="btn-layer-open-tpl-center" class="btn-ghost" type="button" data-i18n="btnOpenTemplates">打开 4 级模板中心</button>
-        <div style="display:flex;gap:8px;">
+        <div class="modal-footer-actions">
           <button class="btn-ghost" data-close-modal="modal-layer" type="button" data-i18n="cancel">取消</button>
           <button class="btn-primary" type="submit" data-i18n="btnCreateLayer">创建并切换</button>
         </div>
@@ -1003,9 +1022,9 @@
       <div class="poster-canvas-wrap">
         <canvas id="poster-canvas" width="900" height="1200"></canvas>
       </div>
-      <div style="display:flex;justify-content:space-between;align-items:center;width:100%;gap:8px;">
+      <div class="modal-footer-row" style="width:100%;">
         <span style="font-size:11.5px;color:var(--ink-muted);" data-i18n="posterNote">离线本地高清生成 · 无水印</span>
-        <div style="display:flex;gap:8px;">
+        <div class="modal-footer-actions">
           <button class="btn-ghost" data-close-modal="modal-poster" type="button" data-i18n="close">关闭</button>
           <button id="btn-download-poster" class="btn-primary" type="button" data-i18n="btnDownloadPoster">下载 PNG 海报</button>
         </div>
@@ -1287,6 +1306,17 @@
 
       <!-- Import Tab 3: Local Export & Backup -->
       <div id="imp-pane-backup" class="place-tab-pane" role="tabpanel" aria-labelledby="imp-tab-backup" hidden>
+        <section id="imp-offline-readiness" class="imp-offline-card" role="region" aria-labelledby="imp-offline-title">
+          <div class="imp-offline-head">
+            <div style="min-width:0;">
+              <h3 id="imp-offline-title" class="settings-sec-title" style="margin:0;" data-i18n="offlineCheckTitle">离线出发前资料核对</h3>
+              <div id="offline-check-scope" class="imp-offline-scope" role="status" aria-live="polite" aria-atomic="true"></div>
+            </div>
+            <button id="btn-offline-recheck" class="mini-action-btn" type="button" data-i18n="offlineRecheckBtn">重新核对</button>
+          </div>
+          <div id="offline-check-body" class="imp-offline-rows"></div>
+          <input id="import-offline-reselect-input" type="file" accept="image/*" multiple style="display:none;" />
+        </section>
         <div class="backup-grid">
           <div class="settings-panel-box">
             <div class="settings-sec-title">导出当前图层（标准开放格式）</div>
@@ -1358,11 +1388,64 @@
       </div>
 
       <div id="tc-toolbar" class="tc-toolbar">
-        <input id="tc-new-layer-name" class="field-input" type="text" placeholder="新图层名称（留空自动采用模板名）…" style="max-width:280px;height:34px;" />
+        <input id="tc-new-layer-name" class="field-input" type="text" placeholder="新图层名称（留空自动采用模板名）…" style="max-width:240px;height:34px;" />
+        <div class="tc-upgrade-target-wrap">
+          <label class="tc-upgrade-target-lbl" for="tc-upgrade-target-layer" data-i18n="tcUpgradeTargetLbl">升级目标图层</label>
+          <select id="tc-upgrade-target-layer" class="field-select tc-upgrade-target-select" aria-label="升级目标图层"></select>
+        </div>
         <button id="btn-tc-save-current-layer" class="mini-action-btn" type="button" data-i18n="tcSaveCurrent">将当前图层存为模板（剥离私有记录）</button>
       </div>
 
+      <div id="tc-upgrade-error" class="checkin-error-banner" role="alert" hidden></div>
+
+      <div id="tc-upgrade-preview" class="tc-upgrade-preview" role="region" aria-live="polite" aria-label="整层模板升级影响预览" hidden>
+        <div class="tc-upgrade-head">
+          <div>
+            <div id="tc-upgrade-title" class="tc-upgrade-title">确认整层模板升级</div>
+            <div id="tc-upgrade-scope" class="tc-upgrade-scope"></div>
+          </div>
+          <span id="tc-upgrade-version-pill" class="tc-pill"></span>
+        </div>
+        <div id="tc-upgrade-details" class="tc-upgrade-details"></div>
+        <div class="tc-upgrade-actions">
+          <button id="btn-tc-upgrade-cancel" class="btn-ghost" type="button" data-i18n="tcUpgradeCancel">取消变更</button>
+          <button id="btn-tc-upgrade-confirm" class="btn-primary" type="button" data-i18n="tcUpgradeConfirm">确认升级该图层</button>
+        </div>
+      </div>
+
       <div id="tc-grid" class="tc-grid"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Copy Single Content Block to Owned Target Record -->
+  <div id="modal-copy-block" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-copy-block-title">
+    <div class="modal-card copy-block-modal-card glass">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div>
+          <h2 id="modal-copy-block-title" class="modal-title" data-i18n="cbModalTitle">复制单个内容块到自有地点</h2>
+          <p style="margin:3px 0 0;font-size:11.5px;color:var(--ink-muted);" data-i18n="cbModalSub">生成静态独立副本，复制后与原块互相独立，不新增图层。</p>
+        </div>
+        <button class="icon-circle-btn" data-close-modal="modal-copy-block" type="button" aria-label="关闭">×</button>
+      </div>
+
+      <div id="copy-block-source-info" class="copy-block-source-box"></div>
+
+      <div class="field-group">
+        <label class="field-lbl" for="copy-block-target-layer" data-i18n="cbTargetLayerLbl">目标自有图层</label>
+        <select id="copy-block-target-layer" class="field-select"></select>
+      </div>
+      <div class="field-group">
+        <label class="field-lbl" for="copy-block-target-entry" data-i18n="cbTargetEntryLbl">目标自有地点记录</label>
+        <select id="copy-block-target-entry" class="field-select"></select>
+      </div>
+
+      <div id="copy-block-hint" class="copy-block-hint" data-i18n="cbIndepHint">复制后两处内容块完全独立，修改任意一方不会联动另一方，且不会多占图层（0 额外图层）。</div>
+      <div id="copy-block-error" class="checkin-error-banner" role="alert" hidden></div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+        <button id="btn-copy-block-cancel" class="btn-ghost" type="button" data-i18n="cancel">取消</button>
+        <button id="btn-copy-block-confirm" class="btn-primary" type="button" data-i18n="cbConfirmBtn">确认复制内容块</button>
+      </div>
     </div>
   </div>
 

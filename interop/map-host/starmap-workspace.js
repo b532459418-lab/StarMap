@@ -108,11 +108,42 @@
   }
 
   const NEEDS_NFKC_RE=/[^\x00-\x7F\u4E00-\u9FFF\u00B0\u00B7\u3001\u3002\u2013\u2014\u2018\u2019\u201C\u201D\u300A-\u3011]/;
+  const NON_SIMPLE_RE=/[^\x00-\x7F\u4E00-\u9FFF]/;
+  const SIMPLE_CHARS_CLASS='\\x00-\\x7F\\u4E00-\\u9FFF';
   const HAS_UPPER_RE=/[A-Z]/;
+  const HAS_ASCII_ALPHA_RE=/[a-z]/;
+  const ESCAPE_RE_CHARS=/[.*+?^${}()|[\]\\]/g;
+  const COORD_QUERY_RE=/^[0-9.\-°ne,\s]+$/;
+  const NUMERIC_QUERY_RE=/^[0-9.\-+e]+$/;
+  const STANDARD_STATUSES=['visited','queued','revisit','reviewed'];
   function fold(value) {
     const s=typeof value==='string' ? value : String(value);
     if (NEEDS_NFKC_RE.test(s)) return s.normalize('NFKC').toLowerCase();
     return s.length<=256 && !HAS_UPPER_RE.test(s) ? s : s.toLowerCase();
+  }
+  let lastMatcherTerm='';
+  let lastMatcherFn=null;
+  function createTermMatcher(foldedTerm) {
+    if (!foldedTerm || foldedTerm.indexOf('\0')!==-1) return null;
+    if (foldedTerm===lastMatcherTerm && lastMatcherFn) return lastMatcherFn;
+    // Large pasted literals can exceed the engine's compiled regexp limit.
+    if (foldedTerm.length > 256) return s => s != null && fold(s).includes(foldedTerm);
+    const asciiCase=HAS_ASCII_ALPHA_RE.test(foldedTerm);
+    const escaped=foldedTerm.replace(ESCAPE_RE_CHARS,'\\$&');
+    const combinedRe=new RegExp(escaped+'|[^'+SIMPLE_CHARS_CLASS+']',asciiCase ? 'i' : '');
+    const verify=function verifyMatch(s) {
+      if (!NON_SIMPLE_RE.test(s)) return true;
+      return fold(s).indexOf(foldedTerm)!==-1;
+    };
+    const matchStr=function matchStr(s) {
+      if (!s || !combinedRe.test(s)) return false;
+      return verify(s);
+    };
+    matchStr.combinedRe=combinedRe;
+    matchStr.verify=verify;
+    lastMatcherTerm=foldedTerm;
+    lastMatcherFn=matchStr;
+    return matchStr;
   }
   function isFieldVisible(field, readableFields=null) {
     if (!field || !field.key || field.hidden === true) return false;
@@ -180,6 +211,18 @@
       return {field:f,key:f.key,isBoolean:f.type==='boolean',isRelation,optionLabels};
     });
   }
+  // Cold queries and the retained index must agree on separators and display
+  // labels, including when a user pastes the entire value of a multi-select.
+  function formatIndexedArray(value, labels) {
+    let out = '';
+    for (const v of value) {
+      if (v == null) continue;
+      const s = labels ? (labels.get(String(v)) ?? String(v)) :
+        (typeof v === 'object' ? JSON.stringify(v) : String(v));
+      if (s) out = out ? out + ', ' + s : s;
+    }
+    return out;
+  }
   class LayerIndex {
     constructor(def,rows,describe,label=valueLabel,options=null) {
       this.def=def || {fields:[]};
@@ -229,6 +272,24 @@
       if (this._structureDirty) this._syncStructure();
       this._ensureById();
       return this._byId.has(entryId);
+    }
+    rebindRows(nextRows, nextDescribe) {
+      if (!Array.isArray(nextRows) || nextRows.length!==this._rowCount || this._lazyPending || this._structureDirty) {
+        return false;
+      }
+      this.rows=nextRows;
+      if (typeof nextDescribe==='function') this.describe=nextDescribe;
+      let cursor=0;
+      for (let b=0;b<this._blocks.length;b++) {
+        const blk=this._blocks[b], len=blk.rows.length;
+        for (let i=0;i<len;i++) blk.rows[i]=nextRows[cursor++];
+      }
+      if (this._byId) {
+        this._byId.clear();
+        this._byId=null;
+      }
+      this.recent.length=0;
+      return true;
     }
     clear() {
       this.rows=[];
@@ -290,17 +351,7 @@
           return s;
         }
         if (t==='boolean') return value ? '是' : '否';
-        if (Array.isArray(value)) {
-          const optMap=spec.optionLabels;
-          let out='';
-          for (let i=0;i<value.length;i++) {
-            const v=value[i];
-            if (v==null) continue;
-            const s=optMap ? (optMap.get(String(v)) ?? String(v)) : (typeof v==='object' ? JSON.stringify(v) : String(v));
-            if (s) out=out ? (out+', '+s) : s;
-          }
-          return out;
-        }
+        if (Array.isArray(value)) return formatIndexedArray(value, spec.optionLabels);
         return JSON.stringify(value);
       }
       return this.label(spec.field,value,spec.optionLabels);
@@ -1165,5 +1216,573 @@
     return hits;
   }
 
-  root.StarMapWorkspace = {nativeLayerPages, instantiate, instantiateLayers, optionId, optionLabel, valueLabel, foldSearchText: fold, isFieldVisible, isFieldSearchable, isBuiltinKeyVisible, isBuiltinKeySearchable, searchPolicySignature, LayerIndex, searchLayers, batchTargets, windowRange, Workspace, fields, layer, entry, display, name, builtin, writeDocument};
+  // The low five bits are identical for ASCII upper/lower case. A missing bit
+  // can exclude a batch, but collisions still go through the exact matcher.
+  const SUMMARY_ROWS = 64;
+  const UNKNOWN_BATCH = -1;
+  function includeText(mask, text) {
+    if (text == null) return mask;
+    if (typeof text !== 'string' || text.length > 256) return UNKNOWN_BATCH;
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      // Compatibility forms, combining marks and other scripts need full folding.
+      if (code > 127 && (code < 0x4e00 || code > 0x9fff)) return UNKNOWN_BATCH;
+      mask |= 1 << (code & 31);
+    }
+    return mask;
+  }
+
+  function createTextSummary(def, rows, readableFields) {
+    if (rows.length < 4096 || readableFields) return null;
+    const cols = fields(def).filter(f => isFieldSearchable(f));
+    if (cols.length > 12 || cols.some(f => f.type !== 'text')) return null;
+    const keys = cols.map(f => f.key);
+    const builtins = ['f_title', 'f_status', 'f_material', 'f_note', 'f_city', 'f_year', 'f_date'];
+    if (builtins.some(k => !isBuiltinKeySearchable(def, k))) return null;
+
+    const bits = new Int32Array(Math.ceil(rows.length / SUMMARY_ROWS)).fill(UNKNOWN_BATCH);
+    let cursor = 0;
+    return {
+      bits,
+      append() {
+        const stop = Math.min(rows.length, cursor + 2048);
+        for (; cursor < stop; cursor += SUMMARY_ROWS) {
+          const end = Math.min(rows.length, cursor + SUMMARY_ROWS);
+          let mask = 0;
+          for (let i = cursor; i < end && mask !== UNKNOWN_BATCH; i++) {
+            const v = rows[i].values;
+            if (!v || v._preservedRaw) { mask = UNKNOWN_BATCH; break; }
+            mask = includeText(mask, v.f_title);
+            if (v.f_status != null) mask = includeText(mask, v.f_status);
+            if (v.f_note != null) mask = includeText(mask, v.f_note);
+            if (v.f_material != null) mask = includeText(mask, v.f_material);
+            if (v.f_city != null) mask = includeText(mask, v.f_city);
+            if (v.f_year != null) mask = includeText(mask, v.f_year);
+            if (v.f_date != null) mask = includeText(mask, v.f_date);
+            for (let k = 0; k < keys.length; k++) mask = includeText(mask, v[keys[k]]);
+          }
+          bits[cursor / SUMMARY_ROWS] = mask;
+        }
+        return cursor >= rows.length;
+      }
+    };
+  }
+
+  // Zero-allocation, permission-filtered direct cold scanner.
+  // Evaluates cold layers directly over raw or display entries without allocating
+  // display objects, concatenated per-row haystacks, or full block strings.
+  function createColdScanner(def, rows, query, options = {}) {
+    const layerDef = def || { fields: [] };
+    const list = Array.isArray(rows) ? rows : [];
+    const total = list.length;
+    const isRaw = Boolean(options.isRaw);
+    const filterCode = filterToCode(options.filter || 'all');
+    const readable = options.readableFields
+      ? (options.readableFields instanceof Set ? options.readableFields : new Set(options.readableFields))
+      : null;
+    const trimmed = String(query == null ? '' : query).trim();
+    const foldedTerm = trimmed ? fold(trimmed) : '';
+    const invalidTerm = foldedTerm.indexOf('\0') !== -1;
+    const multiLine = foldedTerm.indexOf('\n') !== -1;
+    const matchStr = (!invalidTerm && !multiLine && foldedTerm) ? createTermMatcher(foldedTerm) : null;
+
+    const sTitle = isBuiltinKeySearchable(layerDef, 'f_title', readable);
+    const sMaterial = isBuiltinKeySearchable(layerDef, 'f_material', readable);
+    const sStatus = isBuiltinKeySearchable(layerDef, 'f_status', readable);
+    const sCity = isBuiltinKeySearchable(layerDef, 'f_city', readable);
+    const sNote = isBuiltinKeySearchable(layerDef, 'f_note', readable);
+    const sYear = isBuiltinKeySearchable(layerDef, 'f_year', readable);
+    const sDate = isBuiltinKeySearchable(layerDef, 'f_date', readable);
+
+    const statusLabels = options.statusLabels || { unplaced: '待定位', visited: '已记录', revisit: '重点关注', wishlist: '待跟进' };
+    const tagMap = options.tagMap || null;
+    const storiesByTitle = options.storiesByTitle && options.storiesByTitle.size > 0 ? options.storiesByTitle : null;
+    const coordFn = typeof options.coordinateText === 'function' ? options.coordinateText : (n => n.toFixed(2));
+    const resolveRelation = typeof options.resolveRelation === 'function' ? options.resolveRelation : null;
+    const canSearchRelation = typeof options.canSearchRelation === 'function' ? options.canSearchRelation : null;
+
+    const matchDefStatus = Boolean(sStatus && matchStr && matchStr('visited'));
+    const matchLblUnplaced = Boolean(sStatus && matchStr && matchStr(statusLabels.unplaced));
+    const matchLblVisited = Boolean(sStatus && matchStr && matchStr(statusLabels.visited));
+    const matchLblRevisit = Boolean(sStatus && matchStr && matchStr(statusLabels.revisit));
+    const matchLblWishlist = Boolean(sStatus && matchStr && matchStr(statusLabels.wishlist));
+    const anyStatusConstMatch = matchDefStatus || matchLblUnplaced || matchLblVisited || matchLblRevisit || matchLblWishlist;
+    let nonMatchStdStatuses = null;
+    if (sStatus && matchStr && !anyStatusConstMatch) {
+      nonMatchStdStatuses = new Set();
+      for (let i = 0; i < STANDARD_STATUSES.length; i++) {
+        if (!matchStr(STANDARD_STATUSES[i])) nonMatchStdStatuses.add(STANDARD_STATUSES[i]);
+      }
+      if (!nonMatchStdStatuses.size) nonMatchStdStatuses = null;
+    }
+
+    const matchUnplacedCity = Boolean(sCity && matchStr && matchStr('尚未定位'));
+    const mayMatchCoord = Boolean(sCity && foldedTerm && COORD_QUERY_RE.test(foldedTerm));
+    const mayMatchNumeric = Boolean(foldedTerm && NUMERIC_QUERY_RE.test(foldedTerm));
+
+    let matchingStoryTitles = null;
+    if (sCity && storiesByTitle && matchStr) {
+      storiesByTitle.forEach((info, tKey) => {
+        if (info && info.city && matchStr(String(info.city))) {
+          if (!matchingStoryTitles) matchingStoryTitles = new Set();
+          matchingStoryTitles.add(tKey);
+        }
+      });
+    }
+
+    let matchingTagKeys = null;
+    let nonMatchKnownTagKeys = null;
+    if (sMaterial && matchStr && tagMap) {
+      nonMatchKnownTagKeys = new Set();
+      for (const k in tagMap) {
+        if (!own(tagMap, k)) continue;
+        if (matchStr(tagMap[k]) || matchStr(k)) {
+          if (!matchingTagKeys) matchingTagKeys = new Set();
+          matchingTagKeys.add(k);
+        } else {
+          nonMatchKnownTagKeys.add(k);
+        }
+      }
+      if (!nonMatchKnownTagKeys.size) nonMatchKnownTagKeys = null;
+    }
+
+    const matchBoolTrue = Boolean(matchStr && (matchStr('是') || matchStr('true')));
+    const matchBoolFalse = Boolean(matchStr && (matchStr('否') || matchStr('false')));
+
+    const searchableCols = fields(layerDef).filter(f => isFieldSearchable(f, readable));
+    const plainKeys = [];
+    const selectCols = [];
+    const boolKeys = [];
+    const relCols = [];
+    for (let i = 0; i < searchableCols.length; i++) {
+      const f = searchableCols[i];
+      if (f.type === 'relation' || f.type === 'bidirectional_relation') {
+        if (!canSearchRelation || canSearchRelation(f)) relCols.push(f);
+      } else if (f.type === 'boolean') {
+        if (matchBoolTrue || matchBoolFalse || multiLine) boolKeys.push(f.key);
+      } else if ((f.type === 'select' || f.type === 'single_select' || f.type === 'multi_select') && Array.isArray(f.options)) {
+        const allIds = new Set();
+        let matchIds = null;
+        const optMap = new Map();
+        for (let j = 0; j < f.options.length; j++) {
+          const oid = String(optionId(f.options[j]));
+          const olbl = optionLabel(f.options[j]);
+          allIds.add(oid);
+          optMap.set(oid, olbl);
+          if (matchStr && matchStr(olbl)) {
+            if (!matchIds) matchIds = new Set();
+            matchIds.add(oid);
+          }
+        }
+        selectCols.push({ field: f, key: f.key, allIds, matchIds, optMap });
+      } else {
+        plainKeys.push(f.key);
+      }
+    }
+
+    const canSearchPreserved = !readable || readable.has('_preservedRaw');
+    const nonSearchableKeys = new Set((layerDef.fields || []).filter(f => !isFieldSearchable(f, readable)).map(f => f.key));
+
+    function matchDynamicVal(val) {
+      const t = typeof val;
+      if (t === 'string') return matchStr(val);
+      if (t === 'number') return (mayMatchNumeric || !Number.isFinite(val)) && matchStr(String(val));
+      if (t === 'boolean') return val ? matchBoolTrue : matchBoolFalse;
+      if (Array.isArray(val)) return matchStr(formatIndexedArray(val));
+      return matchStr(JSON.stringify(val));
+    }
+
+    function matchSelectVal(sc, val) {
+      if (typeof val === 'string') {
+        if (sc.matchIds && sc.matchIds.has(val)) return true;
+        return !sc.allIds.has(val) && matchStr(val);
+      }
+      if (typeof val === 'number') {
+        const s = String(val);
+        if (sc.matchIds && sc.matchIds.has(s)) return true;
+        return !sc.allIds.has(s) && matchStr(s);
+      }
+      if (Array.isArray(val)) return matchStr(formatIndexedArray(val, sc.optMap));
+      return matchDynamicVal(val);
+    }
+
+    function matchPreserved(preserved) {
+      if (!preserved || typeof preserved !== 'object' || Array.isArray(preserved)) return false;
+      for (const k in preserved) {
+        if (!own(preserved, k) || nonSearchableKeys.has(k)) continue;
+        const v = preserved[k];
+        if (v == null || v === '') continue;
+        if (matchStr(typeof v === 'string' ? v : String(v))) return true;
+      }
+      return false;
+    }
+
+    function rowStateInfo(row, v) {
+      let lat, lon, rawSt;
+      if (isRaw) {
+        const p = v && v.f_point;
+        lat = p ? p.lat : null;
+        lon = p ? p.lon : null;
+        rawSt = (v && v.f_status) || 'visited';
+      } else {
+        lat = row.lat;
+        lon = row.lon;
+        rawSt = row.status || 'visited';
+      }
+      const placed = typeof lat === 'number' && typeof lon === 'number' && !isNaN(lat) && !isNaN(lon);
+      if (!placed) return { placed: false, stateCode: 0, isRevisit: false, rawSt, lat, lon };
+      if (rawSt === 'visited' || rawSt === 'reviewed') return { placed: true, stateCode: 1, isRevisit: false, rawSt, lat, lon };
+      if (rawSt === 'revisit') return { placed: true, stateCode: 1, isRevisit: true, rawSt, lat, lon };
+      if (typeof rawSt === 'string') {
+        const low = rawSt.toLowerCase();
+        if (low === 'visited' || low === 'reviewed') return { placed: true, stateCode: 1, isRevisit: false, rawSt, lat, lon };
+        if (low === 'revisit') return { placed: true, stateCode: 1, isRevisit: true, rawSt, lat, lon };
+      }
+      return { placed: true, stateCode: 2, isRevisit: false, rawSt, lat, lon };
+    }
+
+    function matchMultilineRow(row) {
+      const v = row.values || {};
+      const st = rowStateInfo(row, v);
+      if (filterCode !== -1 && st.stateCode !== filterCode) return false;
+      const parts = [];
+      if (sTitle) {
+        const title = isRaw ? (v.f_title ?? row.title ?? '') : (row.title || '');
+        if (title) parts.push(title);
+      }
+      if (sMaterial) {
+        const mat = isRaw ? (v.f_material ?? '') : (row.material || '');
+        if (mat) {
+          parts.push(mat);
+          const tag = tagMap && (tagMap[mat] || tagMap[String(mat).trim().toLowerCase()]);
+          if (tag && tag !== mat) parts.push(tag);
+        }
+      }
+      if (sStatus) {
+        const lbl = st.stateCode === 0 ? statusLabels.unplaced : (st.stateCode === 1 ? (st.isRevisit ? statusLabels.revisit : statusLabels.visited) : statusLabels.wishlist);
+        parts.push(st.rawSt || '', lbl);
+      }
+      if (sCity) {
+        let city = isRaw ? (v.f_city ?? '') : (row.city || '');
+        if (!city && storiesByTitle) city = storiesByTitle.get(isRaw ? (v.f_title ?? '') : row.title)?.city || '';
+        if (!city) city = st.placed ? (coordFn(st.lat) + '°N, ' + coordFn(st.lon) + '°E') : '尚未定位';
+        if (city) parts.push(city);
+      }
+      if (sNote) {
+        const note = isRaw ? v.f_note : row.note;
+        if (note != null && note !== '') parts.push(String(note));
+      }
+      if (sYear) {
+        const year = isRaw ? v.f_year : row.year;
+        if (year != null && year !== '') parts.push(String(year));
+      }
+      if (sDate && v.f_date) parts.push(String(v.f_date));
+      for (let i = 0; i < searchableCols.length; i++) {
+        const f = searchableCols[i], val = v[f.key];
+        if (val == null) continue;
+        if (f.type === 'relation' || f.type === 'bidirectional_relation') {
+          if (resolveRelation && (!canSearchRelation || canSearchRelation(f))) {
+            const rel = resolveRelation(f, val);
+            if (rel) parts.push(rel);
+          }
+        } else {
+          const labels = selectCols.find(sc => sc.key === f.key)?.optMap;
+          const formatted = Array.isArray(val) ? formatIndexedArray(val, labels) :
+            (labels?.get(String(val)) ?? valueLabel(f, val));
+          if (formatted) parts.push(formatted);
+          if (typeof val === 'boolean') parts.push(String(val));
+        }
+      }
+      if (canSearchPreserved && v._preservedRaw && typeof v._preservedRaw === 'object' && !Array.isArray(v._preservedRaw)) {
+        for (const k in v._preservedRaw) {
+          if (!own(v._preservedRaw, k) || nonSearchableKeys.has(k)) continue;
+          const pv = v._preservedRaw[k];
+          if (pv != null && pv !== '') parts.push(String(pv));
+        }
+      }
+      return fold(parts.join('\n')).indexOf(foldedTerm) !== -1;
+    }
+
+    const plainLen = plainKeys.length;
+    const selectLen = selectCols.length;
+    const boolLen = boolKeys.length;
+    const relLen = relCols.length;
+    const useFastRawPath = Boolean(
+      isRaw && matchStr && matchStr.combinedRe && filterCode === -1 && !anyStatusConstMatch &&
+      !matchUnplacedCity && !mayMatchCoord && !matchingStoryTitles &&
+      boolLen === 0 && relLen === 0
+    );
+
+    // Derived labels (including translated material tags) may not occur in raw text.
+    const hints = useFastRawPath && !matchingTagKeys && options.summary;
+    const queryMask = hints ? includeText(0, foldedTerm) : UNKNOWN_BATCH;
+
+    let cursor = 0;
+    return {
+      total,
+      get scanned() { return cursor; },
+      get done() { return cursor >= total; },
+      scanChunk(maxRows, outRows) {
+        const begin = cursor;
+        if (begin >= total) return { processed: 0, scanned: cursor, total, done: true };
+        const end = maxRows === Infinity ? total : Math.min(total, begin + maxRows);
+        cursor = end;
+        if (invalidTerm) return { processed: end - begin, scanned: cursor, total, done: cursor >= total };
+
+        if (!foldedTerm) {
+          if (filterCode === -1) {
+            for (let i = begin; i < end; i++) outRows.push(list[i]);
+          } else {
+            for (let i = begin; i < end; i++) {
+              const row = list[i];
+              if (rowStateInfo(row, row.values).stateCode === filterCode) outRows.push(row);
+            }
+          }
+          return { processed: end - begin, scanned: cursor, total, done: cursor >= total };
+        }
+
+        if (multiLine) {
+          for (let i = begin; i < end; i++) {
+            if (matchMultilineRow(list[i])) outRows.push(list[i]);
+          }
+          return { processed: end - begin, scanned: cursor, total, done: cursor >= total };
+        }
+
+        if (useFastRawPath) {
+          const combinedRe = matchStr.combinedRe;
+          const verifyMatch = matchStr.verify;
+          const k0 = plainLen > 0 ? plainKeys[0] : null;
+          const k1 = plainLen > 1 ? plainKeys[1] : null;
+          const k2 = plainLen > 2 ? plainKeys[2] : null;
+          const sc0 = selectLen === 1 ? selectCols[0] : null;
+          const sc0Key = sc0 ? sc0.key : null;
+          const sc0MatchIds = sc0 ? sc0.matchIds : null;
+          const sc0AllIds = sc0 ? sc0.allIds : null;
+          for (let i = begin; i < end; i++) {
+            if (queryMask !== UNKNOWN_BATCH && (i === begin || i % SUMMARY_ROWS === 0) &&
+                (hints[Math.floor(i / SUMMARY_ROWS)] & queryMask) !== queryMask) {
+              i += SUMMARY_ROWS - 1 - (i % SUMMARY_ROWS);
+              continue;
+            }
+            const row = list[i];
+            const v = row.values;
+            if (!v) continue;
+            if (sTitle) {
+              const t = v.f_title;
+              if (t != null) {
+                if (typeof t === 'string') {
+                  if (t && combinedRe.test(t) && verifyMatch(t)) { outRows.push(row); continue; }
+                } else if (matchStr(String(t))) { outRows.push(row); continue; }
+              }
+            }
+            if (k0 !== null) {
+              const v0 = v[k0];
+              if (v0 != null) {
+                if (typeof v0 === 'string') {
+                  if (v0 && combinedRe.test(v0) && verifyMatch(v0)) { outRows.push(row); continue; }
+                } else if (matchDynamicVal(v0)) { outRows.push(row); continue; }
+              }
+            }
+            if (k1 !== null) {
+              const v1 = v[k1];
+              if (v1 != null) {
+                if (typeof v1 === 'string') {
+                  if (v1 && combinedRe.test(v1) && verifyMatch(v1)) { outRows.push(row); continue; }
+                } else if (matchDynamicVal(v1)) { outRows.push(row); continue; }
+              }
+            }
+            if (k2 !== null) {
+              const v2 = v[k2];
+              if (v2 != null) {
+                if (typeof v2 === 'string') {
+                  if (v2 && combinedRe.test(v2) && verifyMatch(v2)) { outRows.push(row); continue; }
+                } else if (matchDynamicVal(v2)) { outRows.push(row); continue; }
+              }
+            }
+            if (plainLen > 3) {
+              let hitExtra = false;
+              for (let k = 3; k < plainLen; k++) {
+                const vx = v[plainKeys[k]];
+                if (vx != null) {
+                  if (typeof vx === 'string') {
+                    if (vx && combinedRe.test(vx) && verifyMatch(vx)) { hitExtra = true; break; }
+                  } else if (matchDynamicVal(vx)) { hitExtra = true; break; }
+                }
+              }
+              if (hitExtra) { outRows.push(row); continue; }
+            }
+            if (sc0 !== null) {
+              const sv = v[sc0Key];
+              if (sv != null) {
+                if (typeof sv === 'string') {
+                  if (sc0MatchIds && sc0MatchIds.has(sv)) { outRows.push(row); continue; }
+                  if (!sc0AllIds.has(sv) && sv && combinedRe.test(sv) && verifyMatch(sv)) { outRows.push(row); continue; }
+                } else if (matchSelectVal(sc0, sv)) { outRows.push(row); continue; }
+              }
+            } else if (selectLen > 1) {
+              let hitSel = false;
+              for (let k = 0; k < selectLen; k++) {
+                const sc = selectCols[k], sv = v[sc.key];
+                if (sv != null && matchSelectVal(sc, sv)) { hitSel = true; break; }
+              }
+              if (hitSel) { outRows.push(row); continue; }
+            }
+            if (sNote) {
+              const n = v.f_note;
+              if (n != null && n !== '') {
+                if (typeof n === 'string') {
+                  if (combinedRe.test(n) && verifyMatch(n)) { outRows.push(row); continue; }
+                } else if (matchDynamicVal(n)) { outRows.push(row); continue; }
+              }
+            }
+            if (sCity) {
+              const c = v.f_city;
+              if (c != null && c !== '') {
+                if (typeof c === 'string') {
+                  if (combinedRe.test(c) && verifyMatch(c)) { outRows.push(row); continue; }
+                } else if (matchDynamicVal(c)) { outRows.push(row); continue; }
+              }
+            }
+            if (sMaterial) {
+              const m = v.f_material;
+              if (m != null && m !== '') {
+                if (typeof m === 'string') {
+                  if (matchingTagKeys && matchingTagKeys.has(m)) { outRows.push(row); continue; }
+                  if (!(nonMatchKnownTagKeys && nonMatchKnownTagKeys.has(m))) {
+                    if ((combinedRe.test(m) && verifyMatch(m)) || (matchingTagKeys && matchingTagKeys.has(m.trim().toLowerCase()))) { outRows.push(row); continue; }
+                  }
+                } else if (matchDynamicVal(m)) { outRows.push(row); continue; }
+              }
+            }
+            if (sStatus) {
+              const st = v.f_status;
+              if (st != null && st !== 'visited' && !(nonMatchStdStatuses && nonMatchStdStatuses.has(st)) && matchDynamicVal(st)) {
+                outRows.push(row); continue;
+              }
+            }
+            if (sYear) {
+              const y = v.f_year;
+              if (y != null && y !== '') {
+                if (typeof y === 'number') {
+                  if (mayMatchNumeric || !Number.isFinite(y)) {
+                    const ys = String(y);
+                    if (combinedRe.test(ys) && verifyMatch(ys)) { outRows.push(row); continue; }
+                  }
+                } else if (matchDynamicVal(y)) { outRows.push(row); continue; }
+              }
+            }
+            if (sDate && v.f_date != null && v.f_date !== '' && matchDynamicVal(v.f_date)) { outRows.push(row); continue; }
+            if (canSearchPreserved && v._preservedRaw && matchPreserved(v._preservedRaw)) { outRows.push(row); continue; }
+          }
+          return { processed: end - begin, scanned: cursor, total, done: cursor >= total };
+        }
+
+        // General zero-allocation path covering display rows, filters, select, boolean, relation, and constant-status/city queries
+        for (let i = begin; i < end; i++) {
+          const row = list[i];
+          const v = row.values;
+          let stInfo = null;
+          if (filterCode !== -1) {
+            stInfo = rowStateInfo(row, v);
+            if (stInfo.stateCode !== filterCode) continue;
+          }
+          if (sTitle) {
+            const title = isRaw ? (v && v.f_title != null ? v.f_title : row.title) : row.title;
+            if (title != null && title !== '' && (typeof title === 'string' ? matchStr(title) : matchStr(String(title)))) {
+              outRows.push(row); continue;
+            }
+          }
+          let matched = false;
+          if (v) {
+            for (let k = 0; k < plainLen; k++) {
+              const val = v[plainKeys[k]];
+              if (val != null && (typeof val === 'string' ? matchStr(val) : matchDynamicVal(val))) { matched = true; break; }
+            }
+            if (matched) { outRows.push(row); continue; }
+            for (let k = 0; k < selectLen; k++) {
+              const sc = selectCols[k], val = v[sc.key];
+              if (val != null && matchSelectVal(sc, val)) { matched = true; break; }
+            }
+            if (matched) { outRows.push(row); continue; }
+            for (let k = 0; k < boolLen; k++) {
+              const val = v[boolKeys[k]];
+              if (val === true ? matchBoolTrue : (val === false ? matchBoolFalse : false)) { matched = true; break; }
+            }
+            if (matched) { outRows.push(row); continue; }
+            if (relLen && resolveRelation) {
+              for (let k = 0; k < relLen; k++) {
+                const f = relCols[k], val = v[f.key];
+                if (val == null) continue;
+                const relStr = resolveRelation(f, val);
+                if (relStr && matchStr(relStr)) { matched = true; break; }
+              }
+              if (matched) { outRows.push(row); continue; }
+            }
+          }
+          if (sNote) {
+            const note = isRaw ? (v && v.f_note) : row.note;
+            if (note != null && note !== '' && (typeof note === 'string' ? matchStr(note) : matchStr(String(note)))) {
+              outRows.push(row); continue;
+            }
+          }
+          if (sMaterial) {
+            const mat = isRaw ? (v && v.f_material) : row.material;
+            if (mat != null && mat !== '') {
+              const matStr = typeof mat === 'string' ? mat : String(mat);
+              if (matchStr(matStr) || (matchingTagKeys && (matchingTagKeys.has(matStr) || matchingTagKeys.has(matStr.trim().toLowerCase())))) {
+                outRows.push(row); continue;
+              }
+            }
+          }
+          if (sYear) {
+            const year = isRaw ? (v && v.f_year) : row.year;
+            if (year != null && year !== '' && matchStr(String(year))) { outRows.push(row); continue; }
+          }
+          if (sDate && v && v.f_date != null && v.f_date !== '' && matchDynamicVal(v.f_date)) {
+            outRows.push(row); continue;
+          }
+          if (sCity) {
+            const city = isRaw ? (v && v.f_city) : row.city;
+            if (city) {
+              if (matchStr(typeof city === 'string' ? city : String(city))) { outRows.push(row); continue; }
+            } else {
+              const tKey = (matchingStoryTitles || (storiesByTitle && (matchUnplacedCity || mayMatchCoord)))
+                ? (isRaw ? (v && v.f_title) : row.title)
+                : null;
+              if (matchingStoryTitles && tKey && matchingStoryTitles.has(tKey)) { outRows.push(row); continue; }
+              if ((matchUnplacedCity || mayMatchCoord) && !(storiesByTitle && tKey && storiesByTitle.get(tKey)?.city)) {
+                if (!stInfo) stInfo = rowStateInfo(row, v);
+                if (!stInfo.placed) {
+                  if (matchUnplacedCity) { outRows.push(row); continue; }
+                } else if (mayMatchCoord) {
+                  if (matchStr(coordFn(stInfo.lat) + '°N, ' + coordFn(stInfo.lon) + '°E')) { outRows.push(row); continue; }
+                }
+              }
+            }
+          }
+          if (sStatus) {
+            if (anyStatusConstMatch) {
+              if (!stInfo) stInfo = rowStateInfo(row, v);
+              const hitConst =
+                (stInfo.stateCode === 0 && matchLblUnplaced) ||
+                (stInfo.stateCode === 1 && (stInfo.isRevisit ? matchLblRevisit : matchLblVisited)) ||
+                (stInfo.stateCode === 2 && matchLblWishlist) ||
+                (stInfo.rawSt === 'visited' && matchDefStatus) ||
+                (stInfo.rawSt && stInfo.rawSt !== 'visited' && matchStr(stInfo.rawSt));
+              if (hitConst) { outRows.push(row); continue; }
+            } else {
+              const rawSt = isRaw ? (v && v.f_status) : row.status;
+              if (rawSt && rawSt !== 'visited' && matchStr(String(rawSt))) { outRows.push(row); continue; }
+            }
+          }
+          if (canSearchPreserved && v && v._preservedRaw && matchPreserved(v._preservedRaw)) {
+            outRows.push(row); continue;
+          }
+        }
+        return { processed: end - begin, scanned: cursor, total, done: cursor >= total };
+      }
+    };
+  }
+
+  root.StarMapWorkspace = {nativeLayerPages, instantiate, instantiateLayers, optionId, optionLabel, valueLabel, foldSearchText: fold, createTermMatcher, createColdScanner, createTextSummary, isFieldVisible, isFieldSearchable, isBuiltinKeyVisible, isBuiltinKeySearchable, searchPolicySignature, LayerIndex, searchLayers, batchTargets, windowRange, Workspace, fields, layer, entry, display, name, builtin, writeDocument};
 })(typeof window === 'object' ? window : globalThis);
