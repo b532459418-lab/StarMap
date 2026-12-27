@@ -16188,6 +16188,31 @@
       });
     });
 
+    // The opaque Android phone sheet hides the map while the keyboard
+    // animates. Keep viewport controls live but size the canvas only once
+    // the sheet closes, including dismissals by Escape or a result jump.
+    let coveredMapObserver = null;
+    function deferCoveredMapResize() {
+      const modal = getCmdModalEl();
+      if (window.StarMapAndroidBridge && isMobileViewport() && isCmdModalOpen() &&
+          modal.classList.contains("android-search") && typeof MutationObserver === "function") {
+        if (!coveredMapObserver) {
+          coveredMapObserver = new MutationObserver(function () {
+            if (isCmdModalOpen()) return;
+            coveredMapObserver.disconnect();
+            coveredMapObserver = null;
+            if (map && appState.view === "map") handleViewportResize();
+          });
+          coveredMapObserver.observe(modal, { attributes: true, attributeFilter: ["class"] });
+        }
+        return true;
+      }
+      // A rotation to a wider layout can expose the map before dismissal.
+      coveredMapObserver?.disconnect();
+      coveredMapObserver = null;
+      return false;
+    }
+
     function handleViewportResize() {
       var wasMobileDetail = detailLayout === "mobile";
       var wasParked = window.StarMapAndroidBridge && lastKnownMobileViewport && !appState.railOpen;
@@ -16202,7 +16227,7 @@
       syncTopChromeOffset();
       if (appState.view==="table" && !document.querySelector(".cell-input") &&
           el("pro-table-body").closest("table").titleWidth!==tableColumns()[0].size) renderTable();
-      if (map && appState.view==="map") {
+      if (map && appState.view==="map" && !deferCoveredMapResize()) {
         map.resize();
         if (wasMobileDetail && detailLayout === "mobile" && map.getPadding && map.setPadding) {
           var padding = getCameraPadding();

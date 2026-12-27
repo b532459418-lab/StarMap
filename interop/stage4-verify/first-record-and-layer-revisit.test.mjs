@@ -325,6 +325,41 @@ async function bootMapHostWithFakeMap(opts = {}) {
   }
 }
 
+test('the opaque Android search sheet defers map resizing until close or a wide rotation', async t => {
+  const host = await bootMapHostWithFakeMap({ viewportWidth: 412 })
+  t.after(() => host.dispose())
+  const { window, document, app, map } = host
+  window.StarMapAndroidBridge = {}
+  const sheet = document.getElementById('modal-cmd')
+  const observers = new Set()
+  window.MutationObserver = class {
+    constructor(cb) { this.notify = cb }
+    observe(target) { if (target === sheet) observers.add(this) }
+    disconnect() { observers.delete(this) }
+  }
+  let count = 0
+  map.resize = () => { count++ }
+  const resize = () => window.dispatchEvent({ type: 'resize' })
+  app.openCommandPalette('map')
+  resize()
+  resize()
+  assert.equal(count, 0)
+  assert.equal(observers.size, 1)
+  for (const obs of observers) obs.notify()
+  assert.equal(count, 0)
+  document.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {} })
+  for (const obs of observers) obs.notify()
+  assert.equal(count, 1)
+  assert.equal(observers.size, 0)
+  app.openCommandPalette('map')
+  resize()
+  assert.equal(observers.size, 1)
+  window.innerWidth = 900
+  resize()
+  assert.equal(count, 2)
+  assert.equal(observers.size, 0)
+})
+
 test('an empty browser map starts at the fitted camera without moving twice', async t => {
   for (const [viewportWidth, zoom] of [[1366, 2.45], [390, 1.8]]) {
     const host = await bootMapHostWithFakeMap({ viewportWidth })
