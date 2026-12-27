@@ -75,7 +75,7 @@
           <button id="btn-open-cmd" class="kbd-trigger-btn" type="button" title="打开全局跨层搜索面板 (Ctrl+K)">⌘K</button>
         </div>
 
-        <button id="btn-toggle-rail" class="icon-circle-btn active" type="button" title="展开/收起我的世界图谱">
+        <button id="btn-toggle-rail" class="icon-circle-btn active" type="button" title="展开/收起我的世界图谱" aria-label="展开/收起我的世界图谱" aria-controls="left-rail" aria-expanded="true">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="4" width="18" height="16" rx="3"></rect>
             <line x1="9" y1="4" x2="9" y2="20"></line>
@@ -210,7 +210,7 @@
         <strong data-i18n="onbC3T">逛逛发现广场</strong>
         <span data-i18n="onbC3D">浏览精选主题地图包，一键复刻为你的独立图层</span>
       </button>
-      <button id="onb-open-settings" class="onb-card" type="button">
+      <button id="onb-open-settings" class="onb-card" type="button" aria-haspopup="dialog" aria-controls="modal-import">
         <strong data-i18n="onbC4T">本地批量导入资料</strong>
         <span data-i18n="onbC4D">本机解析照片 EXIF GPS、CSV 或 GeoJSON，0 字节上传</span>
       </button>
@@ -1137,20 +1137,22 @@
   </div>
 
   <!-- Modal: Local Batch Import & Portable Backup Wizard (100% Offline, 0 Bytes Uploaded) -->
-  <div id="modal-import" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-import-title">
+  <div id="modal-import" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-import-title" aria-describedby="modal-import-desc" tabindex="-1">
     <div class="modal-card import-modal-card glass">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <div style="min-width:0;">
           <h2 id="modal-import-title" class="modal-title" data-i18n="impTitle">本地批量导入与离线备份</h2>
-          <p style="margin:3px 0 0;font-size:11.5px;color:var(--ink-muted);" data-i18n="impTrust">所有解析均在本机完成，0 字节上传云端，直接写入当前图层或本地备份文件。</p>
+          <p id="modal-import-desc" style="margin:3px 0 0;font-size:11.5px;color:var(--ink-muted);" data-i18n="impTrust">所有解析均在本机完成，0 字节上传云端，直接写入当前图层或本地备份文件。</p>
         </div>
-        <button class="icon-circle-btn" data-close-modal="modal-import" type="button">×</button>
+        <button id="btn-imp-close" class="icon-circle-btn" data-close-modal="modal-import" type="button" aria-label="关闭导入与备份弹窗"><span aria-hidden="true">×</span></button>
       </div>
+      <div id="imp-live-polite" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+      <div id="imp-live-alert" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
 
-      <div id="import-tabs" class="place-full-tabs" role="tablist">
-        <button class="place-tab-btn active" data-imp-tab="photos" type="button" data-i18n="impTabPhotos">照片 EXIF 批量落点</button>
-        <button class="place-tab-btn" data-imp-tab="file" type="button" data-i18n="impTabFile">GPX / KML / CSV / PDF 导入</button>
-        <button class="place-tab-btn" data-imp-tab="backup" type="button" data-i18n="impTabBackup">导出与离线备份</button>
+      <div id="import-tabs" class="place-full-tabs" role="tablist" aria-label="导入与备份方式">
+        <button id="imp-tab-photos" class="place-tab-btn active" role="tab" aria-selected="true" aria-controls="imp-pane-photos" data-imp-tab="photos" type="button" data-i18n="impTabPhotos">照片 EXIF 批量落点</button>
+        <button id="imp-tab-file" class="place-tab-btn" role="tab" aria-selected="false" aria-controls="imp-pane-file" data-imp-tab="file" type="button" data-i18n="impTabFile">GPX / KML / CSV / PDF 导入</button>
+        <button id="imp-tab-backup" class="place-tab-btn" role="tab" aria-selected="false" aria-controls="imp-pane-backup" data-imp-tab="backup" type="button" data-i18n="impTabBackup">导出与离线备份</button>
       </div>
 
       <div id="imp-target-bar" class="imp-target-bar">
@@ -1159,7 +1161,7 @@
       </div>
 
       <!-- Import Tab 1: Local Photo EXIF GPS -->
-      <div id="imp-pane-photos" class="place-tab-pane active">
+      <div id="imp-pane-photos" class="place-tab-pane active" role="tabpanel" aria-labelledby="imp-tab-photos">
         <div class="import-drop-zone">
           <div style="font-size:13px;font-weight:650;" data-i18n="impPhotoPrompt">选择多张实拍照片或本地相册文件夹</div>
           <div style="font-size:11.5px;color:var(--ink-muted);margin-top:4px;" data-i18n="impPhotoHint">自动提取 JPEG EXIF 中的经纬度、拍摄日期与机型；无 GPS 照片将归入「待定位」列表。</div>
@@ -1170,10 +1172,10 @@
           <input id="import-photo-input" type="file" accept="image/jpeg,image/jpg,image/png,image/*" multiple style="display:none;" />
           <input id="import-folder-input" type="file" accept="image/*" webkitdirectory multiple style="display:none;" />
         </div>
-        <div id="imp-photo-status" class="imp-status-banner" hidden></div>
-        <div id="imp-photo-recovery" class="imp-recovery-card" hidden></div>
+        <div id="imp-photo-status" class="imp-status-banner" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+        <div id="imp-photo-recovery" class="imp-recovery-card" role="region" aria-label="待补照片恢复清单" hidden></div>
         <input id="import-recovery-photo-input" type="file" accept="image/*" multiple style="display:none;" />
-        <div id="imp-photo-summary" class="imp-summary-bar" hidden></div>
+        <div id="imp-photo-summary" class="imp-summary-bar" role="status" aria-live="polite" aria-atomic="true" hidden></div>
         <div id="imp-photo-controls" class="imp-controls-bar" hidden>
           <div class="imp-sel-actions">
             <button id="btn-imp-photo-select-all" class="mini-action-btn" type="button" data-i18n="impSelectAll">全选</button>
@@ -1181,26 +1183,27 @@
             <button id="btn-imp-photo-select-none" class="mini-action-btn" type="button" data-i18n="impSelectNone">全不选</button>
           </div>
           <div class="imp-pager">
-            <button id="btn-imp-photo-prev" class="mini-action-btn" type="button" disabled data-i18n="impPrevPage">上一页</button>
-            <span id="imp-photo-page-info" class="imp-page-info"></span>
-            <button id="btn-imp-photo-next" class="mini-action-btn" type="button" disabled data-i18n="impNextPage">下一页</button>
+            <button id="btn-imp-photo-prev" class="mini-action-btn" type="button" disabled aria-describedby="imp-photo-page-info" data-i18n="impPrevPage">上一页</button>
+            <span id="imp-photo-page-info" class="imp-page-info" aria-live="polite" aria-atomic="true"></span>
+            <button id="btn-imp-photo-next" class="mini-action-btn" type="button" disabled aria-describedby="imp-photo-page-info" data-i18n="impNextPage">下一页</button>
           </div>
         </div>
-        <div id="imp-photo-preview" class="imp-preview-list"></div>
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;">
+        <div id="imp-photo-preview" class="imp-preview-list" role="region" aria-label="待导入记录预览列表"></div>
+        <div class="imp-footer-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;">
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-secondary);">
             <input id="imp-attach-cover" type="checkbox" checked />
             <span data-i18n="impAttachCover">同时将照片缩略图存为地点封面</span>
           </label>
-          <div style="display:flex;gap:8px;align-items:center;">
+          <div class="imp-footer-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <button id="btn-imp-photos-cancel" class="btn-ghost" type="button" data-i18n="cancel">取消</button>
-            <button id="btn-imp-photos-commit" class="btn-primary" type="button" disabled data-i18n="impCommitBtn">确认导入到当前图层</button>
+            <button id="btn-imp-photos-commit" class="btn-primary" type="button" disabled aria-describedby="imp-photos-commit-reason" data-i18n="impCommitBtn">确认导入到当前图层</button>
           </div>
         </div>
+        <div id="imp-photos-commit-reason" class="imp-commit-reason" role="status" aria-live="polite" hidden></div>
       </div>
 
       <!-- Import Tab 2: GPX / KML / CSV / GeoJSON / PDF -->
-      <div id="imp-pane-file" class="place-tab-pane">
+      <div id="imp-pane-file" class="place-tab-pane" role="tabpanel" aria-labelledby="imp-tab-file" hidden>
         <div id="import-file-dropzone" class="import-drop-zone imp-file-dropzone">
           <div style="font-size:13px;font-weight:650;" data-i18n="impFileDropPrompt">拖拽或选择空间轨迹、地标表格与 PDF 攻略</div>
           <div style="font-size:11.5px;color:var(--ink-muted);margin-top:4px;" data-i18n="impFileDropHint">离线解析 GPX 轨迹/航点、KML 地标、CSV、GeoJSON 与 PDF 文本层（自动识别扫描件），0 字节上传云端。</div>
@@ -1217,21 +1220,21 @@
           </div>
         </div>
         <div class="imp-sample-row">
-          <span style="font-size:11.5px;color:var(--ink-muted);" data-i18n="impPasteHint">或在下方直接粘贴 GPX / KML / CSV / GeoJSON 文本：</span>
+          <span id="imp-paste-hint-label" style="font-size:11.5px;color:var(--ink-muted);" data-i18n="impPasteHint">或在下方直接粘贴 GPX / KML / CSV / GeoJSON 文本：</span>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button type="button" class="mini-action-btn" data-imp-sample="gpx" data-i18n="impSampleGpx">GPX 示例</button>
             <button type="button" class="mini-action-btn" data-imp-sample="kml" data-i18n="impSampleKml">KML 示例</button>
             <button type="button" class="mini-action-btn" data-imp-sample="geojson" data-i18n="impSampleGeoJson">GeoJSON 示例</button>
           </div>
         </div>
-        <textarea id="import-data-paste" class="field-textarea mono" rows="4" data-i18n-ph="impPastePh" placeholder='支持粘贴 GPX (<gpx>...)、KML (<kml>...)、CSV 或 GeoJSON 文本…'></textarea>
+        <textarea id="import-data-paste" class="field-textarea mono" rows="4" aria-labelledby="imp-paste-hint-label" data-i18n-ph="impPastePh" placeholder='支持粘贴 GPX (<gpx>...)、KML (<kml>...)、CSV 或 GeoJSON 文本…'></textarea>
         <div style="display:flex;justify-content:flex-end;margin-top:6px;">
           <button id="btn-imp-parse-text" class="mini-action-btn" type="button" data-i18n="impParsePreview">解析并预览</button>
         </div>
-        <div id="imp-file-columns" class="imp-columns-bar" hidden></div>
-        <div id="imp-pdf-panel" class="imp-pdf-card" hidden></div>
-        <div id="imp-file-status" class="imp-status-banner" hidden></div>
-        <div id="imp-file-summary" class="imp-summary-bar" hidden></div>
+        <div id="imp-file-columns" class="imp-columns-bar" role="region" aria-label="CSV 列导入去向设置" hidden></div>
+        <div id="imp-pdf-panel" class="imp-pdf-card" role="region" aria-label="PDF 解析结果" aria-live="polite" hidden></div>
+        <div id="imp-file-status" class="imp-status-banner" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+        <div id="imp-file-summary" class="imp-summary-bar" role="status" aria-live="polite" aria-atomic="true" hidden></div>
         <div id="imp-file-controls" class="imp-controls-bar" hidden>
           <div class="imp-sel-actions">
             <button id="btn-imp-file-select-all" class="mini-action-btn" type="button" data-i18n="impSelectAll">全选</button>
@@ -1239,27 +1242,28 @@
             <button id="btn-imp-file-select-none" class="mini-action-btn" type="button" data-i18n="impSelectNone">全不选</button>
           </div>
           <div class="imp-pager">
-            <button id="btn-imp-file-prev" class="mini-action-btn" type="button" disabled data-i18n="impPrevPage">上一页</button>
-            <span id="imp-file-page-info" class="imp-page-info"></span>
-            <button id="btn-imp-file-next" class="mini-action-btn" type="button" disabled data-i18n="impNextPage">下一页</button>
+            <button id="btn-imp-file-prev" class="mini-action-btn" type="button" disabled aria-describedby="imp-file-page-info" data-i18n="impPrevPage">上一页</button>
+            <span id="imp-file-page-info" class="imp-page-info" aria-live="polite" aria-atomic="true"></span>
+            <button id="btn-imp-file-next" class="mini-action-btn" type="button" disabled aria-describedby="imp-file-page-info" data-i18n="impNextPage">下一页</button>
           </div>
         </div>
-        <div id="imp-file-preview" class="imp-preview-list"></div>
-        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
+        <div id="imp-file-preview" class="imp-preview-list" role="region" aria-label="待导入记录预览列表"></div>
+        <div class="imp-footer-actions" style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;flex-wrap:wrap;">
           <button id="btn-imp-file-cancel" class="btn-ghost" type="button" data-i18n="cancel">取消</button>
-          <button id="btn-imp-file-commit" class="btn-primary" type="button" disabled data-i18n="impCommitBtn">确认导入到当前图层</button>
+          <button id="btn-imp-file-commit" class="btn-primary" type="button" disabled aria-describedby="imp-file-commit-reason" data-i18n="impCommitBtn">确认导入到当前图层</button>
         </div>
+        <div id="imp-file-commit-reason" class="imp-commit-reason" role="status" aria-live="polite" hidden></div>
       </div>
 
       <!-- Import Tab 3: Local Export & Backup -->
-      <div id="imp-pane-backup" class="place-tab-pane">
+      <div id="imp-pane-backup" class="place-tab-pane" role="tabpanel" aria-labelledby="imp-tab-backup" hidden>
         <div class="backup-grid">
           <div class="settings-panel-box">
             <div class="settings-sec-title">导出当前图层（标准开放格式）</div>
             <p style="margin:0 0 8px;font-size:12px;color:var(--ink-muted);line-height:1.5;">CSV 可直接用 Excel / Numbers 打开；GeoJSON 兼容 QGIS、Mapbox 与全部开源 GIS 工具。</p>
             <div id="imp-csv-loss-notice" class="imp-loss-notice" role="note"></div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
-              <button id="btn-bak-csv" class="btn-ghost" type="button">导出 CSV (.csv)</button>
+              <button id="btn-bak-csv" class="btn-ghost" type="button" aria-haspopup="dialog" aria-controls="modal-csv-export-warn">导出 CSV (.csv)</button>
               <button id="btn-bak-geojson" class="btn-ghost" type="button">导出 GeoJSON (.geojson)</button>
             </div>
           </div>
@@ -1271,13 +1275,14 @@
               <button id="btn-bak-restore" class="btn-ghost" type="button">从备份文件恢复</button>
               <input id="import-backup-file" type="file" accept=".json,.starmap.json,application/json" style="display:none;" />
             </div>
-            <div id="imp-backup-status" class="imp-status-banner" hidden></div>
+            <div id="imp-backup-status" class="imp-status-banner" role="status" aria-live="polite" aria-atomic="true" hidden></div>
             <div id="imp-backup-restore-panel" class="imp-backup-restore-card" hidden>
-              <div id="imp-backup-restore-summary" class="imp-backup-restore-summary"></div>
-              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+              <div id="imp-backup-restore-summary" class="imp-backup-restore-summary" role="status" aria-live="polite" aria-atomic="true"></div>
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;flex-wrap:wrap;">
                 <button id="btn-bak-restore-cancel" class="btn-ghost" type="button">取消</button>
-                <button id="btn-bak-restore-commit" class="btn-primary" type="button" disabled>确认无损恢复备份</button>
+                <button id="btn-bak-restore-commit" class="btn-primary" type="button" disabled aria-describedby="imp-backup-restore-reason">确认无损恢复备份</button>
               </div>
+              <div id="imp-backup-restore-reason" class="imp-commit-reason" role="status" aria-live="polite" hidden></div>
             </div>
           </div>
         </div>
@@ -1286,17 +1291,17 @@
   </div>
 
   <!-- Modal: CSV Pre-Export Limitation Explanation -->
-  <div id="modal-csv-export-warn" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-csv-warn-title">
+  <div id="modal-csv-export-warn" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-csv-warn-title" aria-describedby="csv-warn-summary" tabindex="-1">
     <div class="modal-card glass" style="max-width:520px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
         <h2 id="modal-csv-warn-title" class="modal-title">CSV 导出前说明</h2>
-        <button class="icon-circle-btn" data-close-modal="modal-csv-export-warn" type="button">×</button>
+        <button id="btn-csv-warn-close" class="icon-circle-btn" data-close-modal="modal-csv-export-warn" type="button" aria-label="关闭 CSV 导出前说明"><span aria-hidden="true">×</span></button>
       </div>
-      <div id="csv-warn-summary" class="imp-loss-notice" style="margin-top:8px;"></div>
+      <div id="csv-warn-summary" class="imp-loss-notice" role="status" aria-live="polite" style="margin-top:8px;"></div>
       <ul id="csv-warn-list" class="csv-warn-list"></ul>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;">
         <button id="btn-csv-warn-backup" class="btn-ghost" type="button">改用完整备份 (.starmap.json)</button>
-        <div style="display:flex;gap:8px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button id="btn-csv-warn-cancel" class="btn-ghost" type="button">取消</button>
           <button id="btn-csv-warn-confirm" class="btn-primary" type="button">已知晓，仍导出 CSV</button>
         </div>
