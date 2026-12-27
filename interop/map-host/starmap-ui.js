@@ -358,6 +358,24 @@
   var viewportTimer = null;
   var declutterTimer = null;
 
+  var layerViewStates = new Map();
+  var cameraOwnerLayerId = null;
+  var cameraAtLayerEntry = null;
+  var pendingCameraRestoreLayerId = null;
+  var layerSwitchSeq = 0;
+  var restoringLayerCamera = false;
+  var checkinState = {
+    inFlight: false,
+    sessionSeq: 0,
+    targetLayerId: "",
+    targetScope: "",
+    workspaceRef: null,
+    draftEntryId: null,
+    fromMapCenter: false
+  };
+  var detailEditInFlight = false;
+  var backfillCenterInFlight = false;
+
   var svgUidCounter = 0;
   var tileErrorTimestamps = [];
   var hasAutoFallbackToOffline = false;
@@ -643,17 +661,22 @@
       btnNewShort: "新建", btnNewRecord: "+ 新建记录", btnNewLayer: "+ 新建",
       mobProj: "视图投影", mobBase: "底图风格", cancel: "取消", close: "关闭",
       onbTitle: "从这里开始建立你的世界图谱",
-      onbSub: "资料默认保存在本机离线资料库，无需登录即可完整使用，也不会自动写入示例数据。",
+      onbSub: "资料默认保存在本机离线资料库，无需登录、无需定位即可记录，也不会自动写入示例数据。",
+      onbPrimaryBadge: "推荐起点",
+      onbImportBadge: "已有积累",
+      onbMoreLabel: "更多开始方式",
       onbC1T: "从模板新建图层", onbC1D: "建筑观察、湿地观鸟、影视取景、城市漫游或空白图",
-      onbC2T: "添加第一条地点记录", onbC2D: "支持实拍封面、坐标点选、自定义字段与手记",
+      onbC2T: "记一个地点", onbC2D: "只填名称和一句话也能先保存，坐标可稍后补齐",
       onbC3T: "逛逛发现广场", onbC3D: "浏览精选主题地图包，一键复刻为你的独立图层",
-      onbC4T: "切换桌面布局与语言", onbC4D: "支持三套桌面骨架自由切换与中/英双语界面",
+      onbC4T: "整理已有资料", onbC4D: "本机离线导入照片 EXIF、GPX / KML / CSV / GeoJSON 或 PDF",
       railTitle: "我的世界图谱", statDocumented: "已记录", statPending: "待跟进", statLayers: "图层数",
       myLayers: "我的图层", fltAll: "全部", fltDoc: "已记录", fltFollow: "待跟进", fltUnplaced: "待定位",
       photoLabel: "实拍", actRelocate: "调整落点", actEdit: "编辑手记", actPoster: "分享海报",
       btnSaveBlockTpl: "存为组合块模板", btnInsertBlockTpl: "插入组合块", coordLabel: "空间坐标", btnFly: "飞向地点",
       lblTitle: "地点名称", lblMaterial: "分类 / 材质", lblYear: "年份", lblStatus: "记录状态（模板字段）",
-      lblStatusOpt: "状态（可选）", lblCoord: "经纬度（可留空）", lblCoordOpt: "坐标（留空则存入待定位）",
+      lblStatusOpt: "状态（可选）", lblCoord: "经纬度（可留空）", lblCoordOpt: "坐标（留空则存入待定位）", coordLaterPh: "可稍后定位",
+      checkinTargetLayerLbl: "目标图层", checkinStorageLbl: "存储位置", checkinLocStateLbl: "位置状态",
+      legacyReadonlyTag: "只读保留", legacyReadonlyReason: "只读保留：当前版本暂不支持编辑此旧字段，原值将完整保留",
       lblNote: "记录手记", lblShortNote: "一句话手记", btnDeleteRec: "移除地点", btnCollapse: "收起", btnSaveChanges: "保存更改",
       hGallery: "图鉴画廊", hTimeline: "时间线", hKanban: "看板视图", hCalendar: "日历视图", hPlaza: "发现广场", hTable: "多维数据表",
       subPlaza: "同好精选主题地图包 · 本地开源离线可用，一键复刻为你的独立自由图层", btnBackMap: "回到 3D 地球",
@@ -696,7 +719,6 @@
       impPasteHint: "或在下方直接粘贴 GPX / KML / CSV / GeoJSON 文本：", impPastePh: "支持粘贴 GPX (<gpx>...)、KML (<kml>...)、CSV 或 GeoJSON 文本…", impSampleGpx: "GPX 示例", impSampleKml: "KML 示例", impSampleGeoJson: "GeoJSON 示例",
       impCommitBtn: "确认导入到当前图层", impPickFile: "选择 .gpx / .kml / .csv / .geojson / .pdf 文件", impParsePreview: "解析并预览",
       impTargetLayerLbl: "目标图层", impSelectAll: "全选", impInvert: "反选", impSelectNone: "全不选", impPrevPage: "上一页", impNextPage: "下一页",
-      onbC4T: "本地批量导入资料", onbC4D: "本机解析照片 EXIF、GPX / KML / CSV / GeoJSON 与 PDF，0 字节上传",
       navTemplateCenter: "4 级模板中心与新建图层", navCompare: "双层 / 双人空间对比",
       ctxCompare: "双层空间对比", ctxShare: "脱敏分享与精度导出",
       plazaSearchPh: "筛选地图包、城市或创作者…", btnPlazaCompare: "双层空间对比", btnOpenTemplates: "4 级模板中心",
@@ -720,17 +742,22 @@
       btnNewShort: "New", btnNewRecord: "+ New Record", btnNewLayer: "+ New",
       mobProj: "Projection", mobBase: "Basemap", cancel: "Cancel", close: "Close",
       onbTitle: "Start your personal world graph",
-      onbSub: "Your library stays in local offline SQLite with zero account wall and zero pre-seeded demo clutter.",
-      onbC1T: "New Layer from Template", onbC1D: "Architecture, birding, cinema, coffee, or blank canvas",
-      onbC2T: "Create First Place Record", onbC2D: "Cover photos, map pin placement, custom fields & notes",
-      onbC3T: "Explore Discover Plaza", onbC3D: "Browse curated packs and clone as your own local layer",
-      onbC4T: "Switch Layout & Language", onbC4D: "Choose from 3 desktop layouts and EN / 中文 anytime",
+      onbSub: "Saved locally offline with no account or location permission required, and zero pre-seeded demo clutter.",
+      onbPrimaryBadge: "Quick Start",
+      onbImportBadge: "Bring Data",
+      onbMoreLabel: "More Ways to Start",
+      onbC1T: "New Layer from Template", onbC1D: "Architecture, birding, cinema, city walk, or blank map",
+      onbC2T: "Record a Place", onbC2D: "Save with just a name and a quick note—add coordinates later",
+      onbC3T: "Explore Discover Plaza", onbC3D: "Browse curated map packs and clone as your own local layer",
+      onbC4T: "Organize Existing Material", onbC4D: "Import photos (EXIF), GPX, KML, CSV, GeoJSON, or PDF locally offline",
       railTitle: "World Graph", statDocumented: "Saved", statPending: "Pending", statLayers: "Layers",
       myLayers: "My Layers", fltAll: "All", fltDoc: "Saved", fltFollow: "Pending", fltUnplaced: "Unplaced",
       photoLabel: "Photo", actRelocate: "Move Pin", actEdit: "Edit Notes", actPoster: "Poster",
       btnSaveBlockTpl: "Save Block Template", btnInsertBlockTpl: "Insert Block", coordLabel: "Coordinates", btnFly: "Fly To",
       lblTitle: "Place Title", lblMaterial: "Tag / Material", lblYear: "Year", lblStatus: "Status (Template Field)",
-      lblStatusOpt: "Status (Optional)", lblCoord: "Lat, Lon (Optional)", lblCoordOpt: "Coordinates (blank = unplaced)",
+      lblStatusOpt: "Status (Optional)", lblCoord: "Lat, Lon (Optional)", lblCoordOpt: "Coordinates (blank = unplaced)", coordLaterPh: "Locate later (optional)",
+      checkinTargetLayerLbl: "Target Layer", checkinStorageLbl: "Storage", checkinLocStateLbl: "Location Status",
+      legacyReadonlyTag: "Read-only preserved", legacyReadonlyReason: "Read-only preserved: unsupported legacy field value is kept intact",
       lblNote: "Field Notes", lblShortNote: "Quick Note", btnDeleteRec: "Remove Place", btnCollapse: "Collapse", btnSaveChanges: "Save Changes",
       hGallery: "Gallery", hTimeline: "Timeline", hKanban: "Kanban Board", hCalendar: "Calendar", hPlaza: "Discover Plaza", hTable: "Data Table",
       subPlaza: "Curated offline-ready community map packs · Clone any pack as your independent free layer", btnBackMap: "Back to 3D Globe",
@@ -773,7 +800,6 @@
       impPasteHint: "Or paste GPX / KML / CSV / GeoJSON text below:", impPastePh: "Paste GPX (<gpx>...), KML (<kml>...), CSV, or GeoJSON text here…", impSampleGpx: "GPX Sample", impSampleKml: "KML Sample", impSampleGeoJson: "GeoJSON Sample",
       impCommitBtn: "Import into Active Layer", impPickFile: "Choose .gpx / .kml / .csv / .geojson / .pdf", impParsePreview: "Parse & Preview",
       impTargetLayerLbl: "Target Layer", impSelectAll: "Select All", impInvert: "Invert", impSelectNone: "Clear", impPrevPage: "Prev", impNextPage: "Next",
-      onbC4T: "Local Batch Import", onbC4D: "Parse EXIF GPS, GPX/KML/CSV/GeoJSON & PDF text layers offline (0 bytes uploaded)",
       navTemplateCenter: "4-Tier Template Center", navCompare: "Dual-Layer Spatial Compare",
       ctxCompare: "Compare With Another Layer", ctxShare: "Privacy-Clamped Share",
       plazaSearchPh: "Filter packs, cities, or creators…", btnPlazaCompare: "Spatial Compare", btnOpenTemplates: "Template Center",
@@ -818,6 +844,9 @@
     var langBtn = document.getElementById("btn-lang-toggle");
     if (langBtn) langBtn.textContent = appState.locale === "en" ? "中文" : "EN";
     syncSettingsModalUi();
+    if (document.getElementById("modal-checkin")?.classList.contains("open")) {
+      syncCheckinContextUi();
+    }
     window.dispatchEvent(new CustomEvent("starmap:localechange", { detail: { locale: appState.locale } }));
     if (!skipRender && appState.layers.length) renderAll();
   }
@@ -1625,7 +1654,9 @@
         rebuildMapStylePreserveCamera();
       }
       if (appState.view!=="map") return;
-      if (!appState.hasAutoFitted) fitGlobeToPlaced(false);
+      if (!appState.hasAutoFitted) {
+        if (!restorePendingLayerCameraIfAny()) fitGlobeToPlaced(false);
+      }
       renderMapMarkers();
       updateReadout();
     });
@@ -1694,6 +1725,11 @@
 
     map.on("moveend", function () {
       if (appState.view!=="map") return;
+      if (!restoringLayerCamera && appState.activeLayerId && isLayerAccessible(appState.activeLayerId)) {
+        cameraOwnerLayerId = appState.activeLayerId;
+        appState.hasAutoFitted = true;
+        syncActiveLayerCameraSnapshot();
+      }
       updateReadout();
       if (!isWebglPinMode) {
         if (declutterTimer) clearTimeout(declutterTimer);
@@ -2200,6 +2236,260 @@
     };
   }
 
+  function isValidFilterKey(key) {
+    return key === "all" || key === "visited" || key === "wishlist" || key === "unplaced";
+  }
+
+  function recordMatchesFilter(rec, filterKey) {
+    if (!rec) return false;
+    var flt = isValidFilterKey(filterKey) ? filterKey : "all";
+    if (flt !== "all" && statusMeta(rec).key !== flt) return false;
+    if (typeof appState.viewFilterPredicate === "function" && !appState.viewFilterPredicate(rec)) return false;
+    return true;
+  }
+
+  function readCurrentMapCamera() {
+    if (!map || typeof map.getCenter !== "function" || typeof map.getZoom !== "function") return null;
+    var c = map.getCenter();
+    if (!c) return null;
+    var lng = Array.isArray(c) ? Number(c[0]) : Number(c.lng != null ? c.lng : c.lon);
+    var lat = Array.isArray(c) ? Number(c[1]) : Number(c.lat);
+    var zoom = Number(map.getZoom());
+    var bearing = typeof map.getBearing === "function" ? Number(map.getBearing()) : 0;
+    var pitch = typeof map.getPitch === "function" ? Number(map.getPitch()) : 0;
+    if (!isFinite(lng) || !isFinite(lat) || !isFinite(zoom)) return null;
+    if (!isFinite(bearing)) bearing = 0;
+    if (!isFinite(pitch)) pitch = 0;
+    return {
+      center: [lng, lat],
+      zoom: zoom,
+      bearing: bearing,
+      pitch: pitch
+    };
+  }
+
+  function cloneCameraState(cam) {
+    if (!cam || !Array.isArray(cam.center) || cam.center.length < 2) return null;
+    var lng = Number(cam.center[0]);
+    var lat = Number(cam.center[1]);
+    var zoom = Number(cam.zoom);
+    var bearing = Number(cam.bearing || 0);
+    var pitch = Number(cam.pitch || 0);
+    if (!isFinite(lng) || !isFinite(lat) || !isFinite(zoom)) return null;
+    return {
+      center: [lng, lat],
+      zoom: zoom,
+      bearing: isFinite(bearing) ? bearing : 0,
+      pitch: isFinite(pitch) ? pitch : 0
+    };
+  }
+
+  function camerasDiffer(a, b) {
+    if (!a || !b) return Boolean(a) !== Boolean(b);
+    return Math.abs(a.center[0] - b.center[0]) > 1e-6 ||
+      Math.abs(a.center[1] - b.center[1]) > 1e-6 ||
+      Math.abs(a.zoom - b.zoom) > 1e-6 ||
+      Math.abs((a.bearing || 0) - (b.bearing || 0)) > 1e-6 ||
+      Math.abs((a.pitch || 0) - (b.pitch || 0)) > 1e-6;
+  }
+
+  function applyCameraState(cam, ownerLayerId) {
+    var cloned = cloneCameraState(cam);
+    if (!map || !cloned) return false;
+    restoringLayerCamera = true;
+    try {
+      if (typeof map.stop === "function") map.stop();
+      var opts = {
+        center: [cloned.center[0], cloned.center[1]],
+        zoom: cloned.zoom,
+        bearing: cloned.bearing,
+        pitch: cloned.pitch
+      };
+      if (typeof map.jumpTo === "function") {
+        map.jumpTo(opts);
+      } else if (typeof map.easeTo === "function") {
+        map.easeTo(Object.assign({ duration: 0 }, opts));
+      } else {
+        return false;
+      }
+      appState.hasAutoFitted = true;
+      cameraOwnerLayerId = ownerLayerId || appState.activeLayerId || null;
+      pendingCameraRestoreLayerId = null;
+      cameraAtLayerEntry = cloneCameraState(readCurrentMapCamera() || cloned);
+      return true;
+    } finally {
+      restoringLayerCamera = false;
+    }
+  }
+
+  function resetMapCameraToNeutral() {
+    cameraOwnerLayerId = null;
+    cameraAtLayerEntry = null;
+    pendingCameraRestoreLayerId = null;
+    appState.hasAutoFitted = false;
+    if (!map) return;
+    restoringLayerCamera = true;
+    try {
+      if (typeof map.stop === "function") map.stop();
+      var neutral = {
+        center: [118, 31],
+        zoom: isMobileViewport() ? 1.8 : 2.45,
+        bearing: 0,
+        pitch: appState.projection === "globe3d" ? 14 : 0
+      };
+      if (typeof map.jumpTo === "function") {
+        map.jumpTo(neutral);
+      } else if (typeof map.easeTo === "function") {
+        map.easeTo(Object.assign({ duration: 0 }, neutral));
+      }
+    } finally {
+      restoringLayerCamera = false;
+    }
+  }
+
+  function captureLayerViewState(layerId) {
+    if (!layerId || !isLayerAccessible(layerId)) return;
+    if (!appState.layers.some(function (l) { return l.layerId === layerId; })) return;
+    var prev = layerViewStates.get(layerId) || { filter: "all", selectedEntryId: null, detailOpen: false, camera: null };
+    var filter = isValidFilterKey(appState.filter) ? appState.filter : "all";
+    var selectedEntryId = null;
+    var detailOpen = false;
+    if (layerId === appState.activeLayerId && appState.selectedEntryId) {
+      var rec = getRecordById(appState.selectedEntryId);
+      if (rec && rec.layerId === layerId && recordMatchesFilter(rec, filter)) {
+        selectedEntryId = rec.entryId;
+        detailOpen = Boolean(appState.detailOpen);
+      }
+    }
+    var camera = cloneCameraState(prev.camera);
+    if (layerId === appState.activeLayerId && appState.view === "map" && map && appState.mapReady) {
+      var liveCam = readCurrentMapCamera();
+      if (liveCam && (cameraOwnerLayerId === layerId || !cameraAtLayerEntry || camerasDiffer(liveCam, cameraAtLayerEntry))) {
+        camera = liveCam;
+      }
+    }
+    layerViewStates.set(layerId, {
+      filter: filter,
+      selectedEntryId: selectedEntryId,
+      detailOpen: detailOpen,
+      camera: camera
+    });
+  }
+
+  function syncActiveLayerSavedFilterAndSelection() {
+    var layerId = appState.activeLayerId;
+    if (!layerId || !isLayerAccessible(layerId)) return;
+    if (!appState.layers.some(function (l) { return l.layerId === layerId; })) return;
+    var prev = layerViewStates.get(layerId) || { filter: "all", selectedEntryId: null, detailOpen: false, camera: null };
+    var filter = isValidFilterKey(appState.filter) ? appState.filter : "all";
+    var selectedEntryId = null;
+    var detailOpen = false;
+    if (appState.selectedEntryId) {
+      var rec = getRecordById(appState.selectedEntryId);
+      if (rec && rec.layerId === layerId && recordMatchesFilter(rec, filter)) {
+        selectedEntryId = rec.entryId;
+        detailOpen = Boolean(appState.detailOpen);
+      }
+    }
+    layerViewStates.set(layerId, {
+      filter: filter,
+      selectedEntryId: selectedEntryId,
+      detailOpen: detailOpen,
+      camera: cloneCameraState(prev.camera)
+    });
+  }
+
+  function syncActiveLayerCameraSnapshot() {
+    var layerId = appState.activeLayerId;
+    if (!layerId || !isLayerAccessible(layerId) || appState.view !== "map" || !map || !appState.mapReady || restoringLayerCamera) return;
+    var liveCam = readCurrentMapCamera();
+    if (!liveCam) return;
+    var prev = layerViewStates.get(layerId) || {
+      filter: isValidFilterKey(appState.filter) ? appState.filter : "all",
+      selectedEntryId: appState.selectedEntryId || null,
+      detailOpen: Boolean(appState.detailOpen),
+      camera: null
+    };
+    prev.camera = liveCam;
+    layerViewStates.set(layerId, prev);
+  }
+
+  function restorePendingLayerCameraIfAny() {
+    var layerId = appState.activeLayerId;
+    if (!layerId || !isLayerAccessible(layerId) || !map || !appState.mapReady || appState.view !== "map") return false;
+    var saved = layerViewStates.get(layerId);
+    if (saved && saved.camera) {
+      return applyCameraState(saved.camera, layerId);
+    }
+    return false;
+  }
+
+  function invalidateSelectionIfFilteredOut() {
+    if (!appState.selectedEntryId) return false;
+    var rec = getRecordById(appState.selectedEntryId);
+    if (rec && rec.layerId === appState.activeLayerId && recordMatchesFilter(rec, appState.filter)) {
+      return false;
+    }
+    appState.selectedEntryId = null;
+    appState.detailOpen = false;
+    appState.editDrawerOpen = false;
+    var saved = layerViewStates.get(appState.activeLayerId);
+    if (saved) {
+      saved.selectedEntryId = null;
+      saved.detailOpen = false;
+    }
+    return true;
+  }
+
+  function clearEntryFromLayerViewStates(layerId, entryId) {
+    if (!entryId) return;
+    if (layerId) {
+      var st = layerViewStates.get(layerId);
+      if (st && st.selectedEntryId === entryId) {
+        st.selectedEntryId = null;
+        st.detailOpen = false;
+      }
+      return;
+    }
+    layerViewStates.forEach(function (st) {
+      if (st && st.selectedEntryId === entryId) {
+        st.selectedEntryId = null;
+        st.detailOpen = false;
+      }
+    });
+  }
+
+  function pruneLayerViewStates() {
+    var accessibleSet = new Set(appState.layers.filter(function (l) { return l && isLayerAccessible(l.layerId); }).map(function (l) { return l.layerId; }));
+    for (const lid of Array.from(layerViewStates.keys())) {
+      if (!accessibleSet.has(lid)) {
+        layerViewStates.delete(lid);
+        continue;
+      }
+      var st = layerViewStates.get(lid);
+      if (!st) continue;
+      if (!isValidFilterKey(st.filter)) st.filter = "all";
+      if (st.selectedEntryId) {
+        var raw = workspace?.rows.entries.get(st.selectedEntryId);
+        var loadedList = !unopened.has(lid) ? (appState.recordsByLayer[lid] || null) : null;
+        var loadedRec = loadedList ? loadedList.find(function (r) { return r && r.entryId === st.selectedEntryId; }) : null;
+        if (workspace && (!raw || raw.layerId !== lid)) {
+          st.selectedEntryId = null;
+          st.detailOpen = false;
+        } else if (loadedList && (!loadedRec || !recordMatchesFilter(loadedRec, st.filter))) {
+          st.selectedEntryId = null;
+          st.detailOpen = false;
+        }
+      }
+    }
+    if (cameraOwnerLayerId && !accessibleSet.has(cameraOwnerLayerId)) {
+      cameraOwnerLayerId = null;
+    }
+    if (pendingCameraRestoreLayerId && !accessibleSet.has(pendingCameraRestoreLayerId)) {
+      pendingCameraRestoreLayerId = null;
+    }
+  }
+
   function fitGlobeToPlaced(animate) {
     if (!map) return;
     if (appState.view!=="map") {
@@ -2207,13 +2497,17 @@
       return;
     }
     appState.hasAutoFitted=true;
+    cameraOwnerLayerId = appState.activeLayerId || null;
+    pendingCameraRestoreLayerId = null;
     var placed = getActiveRecords().filter(isPlaced);
     if (placed.length === 0) {
       map.easeTo({ center: [118, 31], zoom: isMobileViewport() ? 1.8 : 2.45, duration: animate ? 800 : 0 });
+      if (!animate) syncActiveLayerCameraSnapshot();
       return;
     }
     if (placed.length === 1) {
       map.easeTo({ center: [placed[0].lon, placed[0].lat], zoom: 5.5, padding: getCameraPadding(), duration: animate ? 900 : 0 });
+      if (!animate) syncActiveLayerCameraSnapshot();
       return;
     }
     let west=Infinity, east=-Infinity, south=Infinity, north=-Infinity;
@@ -2242,12 +2536,16 @@
         duration: animate ? 900 : 0
       });
     }
+    if (!animate) syncActiveLayerCameraSnapshot();
   }
 
   function flyToRecord(rec) {
     if (!map || !isPlaced(rec)) return;
     // A requested location wins over a deferred layer fit.
+    layerSwitchSeq++;
     appState.hasAutoFitted=true;
+    cameraOwnerLayerId = (rec && rec.layerId) || appState.activeLayerId || null;
+    pendingCameraRestoreLayerId = null;
     var targetZoom = Math.max(map.getZoom(), 6.8);
     if (targetZoom > 13) targetZoom = 11;
     map.flyTo({
@@ -2517,6 +2815,11 @@
         if (el(fid)) el(fid).value = "";
       });
       if (el("edit-fields")) el("edit-fields").innerHTML = "";
+      if (el("edit-error-banner")) {
+        el("edit-error-banner").textContent = "";
+        el("edit-error-banner").hidden = true;
+      }
+      if (el("btn-detail-use-center")) el("btn-detail-use-center").style.display = "none";
       return;
     }
 
@@ -2581,12 +2884,23 @@
     }
     document.getElementById("detail-coord-text").textContent = isPlaced(rec)
       ? rec.lat.toFixed(4) + ", " + rec.lon.toFixed(4)
-      : "尚未定位（点击上方「点图落点」）";
+      : (appState.locale === "en" ? "Unplaced (fill map center or pick on map)" : "待定位（可填入当前中心或点图落点）");
     document.getElementById("btn-detail-fly").style.display = isPlaced(rec) ? "inline-flex" : "none";
+    var btnDetailCenter = document.getElementById("btn-detail-use-center");
+    if (btnDetailCenter) {
+      btnDetailCenter.style.display = isPlaced(rec) ? "none" : "inline-flex";
+      btnDetailCenter.disabled = Boolean(backfillCenterInFlight || failed);
+    }
 
     var form = document.getElementById("detail-edit-form");
     form.classList.toggle("visible", appState.editDrawerOpen);
-    if (!appState.editDrawerOpen) delete form.dataset.entryId;
+    if (!appState.editDrawerOpen) {
+      delete form.dataset.entryId;
+      if (el("edit-error-banner")) {
+        el("edit-error-banner").textContent = "";
+        el("edit-error-banner").hidden = true;
+      }
+    }
     if (appState.editDrawerOpen && form.dataset.entryId !== rec.entryId) {
       form.dataset.entryId = rec.entryId;
       document.getElementById("edit-title").value = rec.title || "";
@@ -3567,6 +3881,8 @@
     el("table-filter").onchange=ev=>{
       appState.filter=ev.target.value;
       resetScope();
+      invalidateSelectionIfFilteredOut();
+      syncActiveLayerSavedFilterAndSelection();
       renderAll();
     };
     el("btn-table-undo").onclick=triggerUndo;
@@ -3619,16 +3935,23 @@
     }
   }
 
-  async function persistMedia(entryId, media) {
+  async function persistMedia(entryId, media, targetWorkspace, targetScope) {
+    var ws = targetWorkspace || workspace;
+    var sc = targetScope || activeProfileScope;
+    if (!ws || ws !== workspace || sc !== activeProfileScope) return;
     try {
-      await workspace.saveMedia(entryId, media.photo, media.original);
+      await ws.saveMedia(entryId, media.photo, media.original);
+      if (ws !== workspace || sc !== activeProfileScope) return;
       if (media.photo) localPhotos[entryId] = media.photo.dataUrl;
       renderAll();
       showToast("原件已保存到本机");
       window.dispatchEvent(new CustomEvent("starmap:photo-saved", {
-        detail: {entryId, scope:workspace.scope, mediaId:media.original.mediaId}
+        detail: {entryId, scope:ws.scope, mediaId:media.original.mediaId}
       }));
-    } catch (e) { showToast("原件未保存 · "+e.message); }
+    } catch (e) {
+      if (ws !== workspace || sc !== activeProfileScope) return;
+      showToast("原件未保存 · "+e.message);
+    }
   }
   async function readableSelection(file, token) {
     if (!token || !/^[0-9a-f-]{36}$/.test(token)) return file;
@@ -3675,9 +3998,9 @@
         document.getElementById("new-rec-photo-preview").innerHTML=photo?'<img alt="预览" src="'+photo.dataUrl+'">':"";
         document.getElementById("new-rec-photo-hint").textContent=file.name+" · 将保留原件";
       } else if (target) {
-        await persistMedia(target,{photo,original});
+        await persistMedia(target,{photo,original},source,activeProfileScope);
       }
-    } finally { if (submit) submit.disabled=false; }
+    } finally { if (submit) submit.disabled=Boolean(checkinState.inFlight || failed); }
   }
 
   function openPosterModal(rec) {
@@ -3927,6 +4250,10 @@
   }
 
   function setView(viewKey) {
+    var prevView = appState.view;
+    if (prevView === "map" && viewKey !== "map" && appState.activeLayerId) {
+      captureLayerViewState(appState.activeLayerId);
+    }
     appState.view = viewKey;
     if (viewKey !== "plaza") appState.lastWorkspaceView = viewKey;
     closeMobileMenu();
@@ -3954,45 +4281,113 @@
     syncWorkspaceChrome();
     document.getElementById("map-tools").style.display = isMap ? "flex" : "none";
     document.getElementById("map-readout").style.display = isMap ? "inline-flex" : "none";
+    if (isMap && map && appState.mapReady && !appState.hasAutoFitted && pendingCameraRestoreLayerId === appState.activeLayerId) {
+      restorePendingLayerCameraIfAny();
+    }
     renderAll();
     if (isMap && map) {
       setTimeout(function () {
         if (appState.view!=="map") return;
         map.resize();
-        if (appState.mapReady && !appState.hasAutoFitted) fitGlobeToPlaced(false);
+        if (appState.mapReady && !appState.hasAutoFitted) {
+          if (!restorePendingLayerCameraIfAny()) fitGlobeToPlaced(false);
+        }
         renderMapMarkers();
       }, 40);
     }
   }
 
-  function selectLayer(layerId) {
+  function selectLayer(layerId, opts) {
     if (!layerId || layerId === appState.activeLayerId || !isLayerAccessible(layerId)) return;
     if (!appState.layers.some(function (l) { return l.layerId === layerId; })) return;
+    opts = opts || {};
+    var prevLayerId = appState.activeLayerId;
+    if (prevLayerId) {
+      captureLayerViewState(prevLayerId);
+    }
+
+    layerSwitchSeq++;
+    var switchSeq = layerSwitchSeq;
     appState.activeLayerId = layerId;
-    resetScope(true);
+    appState.editDrawerOpen = false;
+    if (appState.pickLocationMode) setPickLocationMode(false);
+
+    var saved = layerViewStates.get(layerId) || null;
+    appState.search = el("search-input") ? (el("search-input").value = "") : "";
+    appState.filter = (saved && isValidFilterKey(saved.filter)) ? saved.filter : "all";
+    resetScope(false);
+
     appState.selectedEntryId = null;
     appState.detailOpen = false;
-    appState.editDrawerOpen = false;
-    appState.hasAutoFitted=false;
+    if (saved && saved.selectedEntryId) {
+      var restoredRec = getRecordById(saved.selectedEntryId);
+      if (restoredRec && restoredRec.layerId === layerId && recordMatchesFilter(restoredRec, appState.filter)) {
+        appState.selectedEntryId = restoredRec.entryId;
+        appState.detailOpen = Boolean(saved.detailOpen);
+      } else {
+        saved.selectedEntryId = null;
+        saved.detailOpen = false;
+      }
+    }
+
+    cameraAtLayerEntry = readCurrentMapCamera();
+    var hasSavedCamera = Boolean(!opts.skipCameraRestore && saved && saved.camera);
+    if (hasSavedCamera) {
+      if (appState.view === "map" && map && appState.mapReady) {
+        applyCameraState(saved.camera, layerId);
+      } else {
+        pendingCameraRestoreLayerId = layerId;
+        cameraOwnerLayerId = null;
+        appState.hasAutoFitted = false;
+      }
+    } else {
+      pendingCameraRestoreLayerId = null;
+      cameraOwnerLayerId = null;
+      appState.hasAutoFitted = false;
+    }
+
     if (typeof onImportTargetLayerChanged === "function") onImportTargetLayerChanged("layer_changed");
+    if (document.getElementById("modal-checkin")?.classList.contains("open")) {
+      syncCheckinContextUi();
+    }
     renderAll();
     // A table/gallery switch can happen in this same turn. Never scan or
     // sort a large layer to move an invisible camera.
-    if (appState.view==="map" && appState.mapReady) requestAnimationFrame(()=>{
-      if (appState.view==="map" && !appState.hasAutoFitted) fitGlobeToPlaced(true);
-    });
+    if (!hasSavedCamera && !opts.skipAutoFit && appState.view==="map" && appState.mapReady) {
+      requestAnimationFrame(()=>{
+        if (layerSwitchSeq !== switchSeq) return;
+        if (appState.view==="map" && appState.activeLayerId === layerId && !appState.hasAutoFitted) {
+          fitGlobeToPlaced(true);
+        }
+      });
+    }
   }
 
   function selectEntry(entryId, opts) {
     opts = opts || {};
-    appState.selectedEntryId = entryId;
+    var rec = getRecordById(entryId);
+    if (!rec) {
+      appState.selectedEntryId = null;
+      appState.detailOpen = false;
+      appState.editDrawerOpen = false;
+      syncActiveLayerSavedFilterAndSelection();
+      renderPlaceList();
+      renderDetailCard();
+      renderMapMarkers();
+      return;
+    }
+    if (!recordMatchesFilter(rec, appState.filter) && appState.filter !== "all") {
+      appState.filter = "all";
+      resetScope(false);
+    }
+    appState.selectedEntryId = rec.entryId;
     appState.editDrawerOpen = false;
     if (opts.openDetail) appState.detailOpen = true;
+    syncActiveLayerSavedFilterAndSelection();
     renderPlaceList();
     renderDetailCard();
     renderMapMarkers();
-    var rec = getRecordById(entryId);
-    if (opts.fly && rec && isPlaced(rec)) {
+    if (opts.fly && isPlaced(rec)) {
       flyToRecord(rec);
     }
   }
@@ -4019,6 +4414,7 @@
     appState.selectedEntryId = null;
     appState.detailOpen = false;
     appState.editDrawerOpen = false;
+    clearEntryFromLayerViewStates(rec.layerId, rec.entryId);
     saveRow({entryId:rec.entryId,layerId:rec.layerId,deleted:true},"已移除记录 · 可撤销");
     renderAll();
   }
@@ -4054,6 +4450,78 @@
     }
   }
 
+  function readMapCenterPoint() {
+    if (!map || typeof map.getCenter !== "function") return null;
+    var c = map.getCenter();
+    if (!c) return null;
+    var lat = Number(Array.isArray(c) ? c[1] : c.lat);
+    var lon = Number(Array.isArray(c) ? c[0] : (c.lng != null ? c.lng : c.lon));
+    if (!isFinite(lat) || !isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+    return {
+      lat: Number(lat.toFixed(5)),
+      lon: Number(lon.toFixed(5)),
+      text: lat.toFixed(5) + ", " + lon.toFixed(5)
+    };
+  }
+
+  async function fillSelectedRecordWithMapCenter() {
+    if (backfillCenterInFlight || failed || !workspace) return false;
+    var targetWorkspace = workspace;
+    var targetScope = activeProfileScope;
+    var targetLayerId = appState.activeLayerId;
+    var rec = getRecordById(appState.selectedEntryId);
+    if (!rec || rec.layerId !== targetLayerId || !isLayerAccessible(targetLayerId)) return false;
+    var center = readMapCenterPoint();
+    if (!center) {
+      showToast(appState.locale === "en"
+        ? "Map center is unavailable; enter coordinates in Edit Notes"
+        : "当前无法读取地图中心，请在「编辑手记」手动输入坐标");
+      return false;
+    }
+
+    var candidate = cloneDeep(rec);
+    candidate.lat = center.lat;
+    candidate.lon = center.lon;
+    if (candidate.values && candidate.status !== undefined && candidate.status !== (candidate.values.f_status || "visited")) {
+      candidate.values = Object.assign({}, candidate.values, { f_status: candidate.status });
+    }
+
+    backfillCenterInFlight = true;
+    var btn = document.getElementById("btn-detail-use-center");
+    if (btn) btn.disabled = true;
+    try {
+      await targetWorkspace.save([], [candidate]);
+      if (targetWorkspace !== workspace || targetScope !== activeProfileScope || !isLayerAccessible(targetLayerId)) {
+        return false;
+      }
+      var liveList = recordsFor(targetLayerId);
+      var liveRec = liveList.find(function (r) { return r && r.entryId === rec.entryId; });
+      if (!liveRec) return false;
+      remember({ layerId: targetLayerId, before: cloneDeep(liveRec) });
+      liveRec.lat = center.lat;
+      liveRec.lon = center.lon;
+      firstScreenRows.delete(liveRec);
+      pinData = null;
+      var cachedLayerIdx = crossLayerIndexes.get(targetLayerId);
+      if (cachedLayerIdx && cachedLayerIdx.index && cachedLayerIdx.rows === liveList) {
+        cachedLayerIdx.index.update(liveRec, false);
+      }
+      window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+      showToast(appState.locale === "en" ? "Location filled from map center" : "已按当前地图中心补齐坐标");
+      renderAll();
+      return true;
+    } catch (err) {
+      if (targetWorkspace === workspace && targetScope === activeProfileScope) {
+        var msg = (err && err.message) ? err.message : String(err || "写入失败");
+        showToast((appState.locale === "en" ? "Failed to save location: " : "补齐坐标失败，记录仍保持待定位：") + msg);
+      }
+      return false;
+    } finally {
+      backfillCenterInFlight = false;
+      if (btn) btn.disabled = Boolean(failed);
+    }
+  }
+
   function toggleSelectedStatus() {
     var rec = getRecordById(appState.selectedEntryId);
     if (!rec) return;
@@ -4065,10 +4533,18 @@
     renderAll();
   }
 
-  function saveDetailEditForm(ev) {
+  async function saveDetailEditForm(ev) {
     ev.preventDefault();
+    if (detailEditInFlight || failed || !workspace) return false;
+    var targetWorkspace = workspace;
+    var targetScope = activeProfileScope;
+    var targetLayerId = appState.activeLayerId;
     var rec = getRecordById(appState.selectedEntryId);
-    if (!rec) return;
+    if (!rec || rec.layerId !== targetLayerId || !isLayerAccessible(targetLayerId)) return false;
+
+    var errBanner = document.getElementById("edit-error-banner");
+    if (errBanner) { errBanner.textContent = ""; errBanner.hidden = true; }
+
     var title = document.getElementById("edit-title").value.trim() || rec.title;
     var material = normalizeMaterialKey(document.getElementById("edit-material").value, rec.material);
     var yearRaw = document.getElementById("edit-year").value.trim();
@@ -4077,31 +4553,203 @@
     var status = document.getElementById("edit-status").value || "visited";
     var coords = document.getElementById("edit-coord").value.trim();
     var coordParsed = parseCoordInput(coords);
-    if (coords && !coordParsed) return showToast("坐标无效，请输入纬度和经度，或留空待定位");
+    if (coords && !coordParsed) {
+      var badMsg = appState.locale === "en"
+        ? "Invalid coordinates. Enter lat, lon or leave blank to locate later."
+        : "坐标无效，请输入纬度和经度，或留空待定位";
+      if (errBanner) { errBanner.textContent = badMsg; errBanner.hidden = false; }
+      showToast(badMsg);
+      return false;
+    }
     var note = document.getElementById("edit-note").value;
+    var nextValues = readFields("edit-fields", rec.values);
+    if (status !== undefined && status !== (nextValues.f_status || "visited")) {
+      nextValues = Object.assign({}, nextValues, { f_status: status });
+    }
 
-    rememberRow(rec);
-    rec.title = title;
-    if (hasField("f_material")) rec.material = material;
-    if (hasField("f_year")) rec.year = year;
-    rec.status = status;
-    rec.lat=coordParsed?.lat ?? null;
-    rec.lon=coordParsed?.lon ?? null;
-    rec.note=note;
-    rec.values=readFields("edit-fields",rec.values);
+    var candidate = cloneDeep(rec);
+    candidate.title = title;
+    if (hasField("f_material")) candidate.material = material;
+    if (hasField("f_year")) candidate.year = year;
+    candidate.status = status;
+    candidate.lat = coordParsed?.lat ?? null;
+    candidate.lon = coordParsed?.lon ?? null;
+    candidate.note = note;
+    candidate.values = nextValues;
 
-    appState.editDrawerOpen = false;
-    saveRow(rec,"记录已保存");
-    renderAll();
+    detailEditInFlight = true;
+    var saveBtn = document.getElementById("btn-edit-save");
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      await targetWorkspace.save([], [candidate]);
+      if (targetWorkspace !== workspace || targetScope !== activeProfileScope || !isLayerAccessible(targetLayerId)) {
+        return false;
+      }
+      var liveList = recordsFor(targetLayerId);
+      var liveRec = liveList.find(function (r) { return r && r.entryId === rec.entryId; });
+      if (!liveRec) return false;
+      remember({ layerId: targetLayerId, before: cloneDeep(liveRec) });
+      liveRec.title = candidate.title;
+      if (hasField("f_material")) liveRec.material = candidate.material;
+      if (hasField("f_year")) liveRec.year = candidate.year;
+      liveRec.status = candidate.status;
+      liveRec.lat = candidate.lat;
+      liveRec.lon = candidate.lon;
+      liveRec.note = candidate.note;
+      liveRec.values = candidate.values;
+      firstScreenRows.delete(liveRec);
+      pinData = null;
+      var cachedLayerIdx = crossLayerIndexes.get(targetLayerId);
+      if (cachedLayerIdx && cachedLayerIdx.index && cachedLayerIdx.rows === liveList) {
+        cachedLayerIdx.index.update(liveRec, false);
+      }
+      appState.editDrawerOpen = false;
+      window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+      showToast(appState.locale === "en" ? "Record saved" : "记录已保存");
+      renderAll();
+      return true;
+    } catch (err) {
+      if (targetWorkspace === workspace && targetScope === activeProfileScope) {
+        var errMsg = (err && err.message) ? err.message : String(err || "写入失败");
+        var failText = (appState.locale === "en" ? "Save failed (draft kept): " : "保存失败，草稿已保留：") + errMsg;
+        if (errBanner) { errBanner.textContent = failText; errBanner.hidden = false; }
+        showToast(failText);
+      }
+      return false;
+    } finally {
+      detailEditInFlight = false;
+      if (saveBtn) saveBtn.disabled = Boolean(failed);
+    }
+  }
+
+  function formatStorageLocationLabel(scope) {
+    var isEn = appState.locale === "en";
+    var sc = scope || activeProfileScope || "local";
+    if (sc === "local") {
+      if (isNativeHost) return isEn ? "Local offline SQLite library (no account)" : "本机离线 SQLite 资料库（无需登录）";
+      return isEn ? "Local offline library (no account)" : "本机离线资料库（无需登录）";
+    }
+    return isEn ? ("Account local library (" + sc + ")") : ("独立账号本机资料库（" + sc + "）");
+  }
+
+  function setCheckinError(message) {
+    var banner = document.getElementById("checkin-error-banner");
+    if (!banner) return;
+    if (message) {
+      banner.textContent = message;
+      banner.hidden = false;
+    } else {
+      banner.textContent = "";
+      banner.hidden = true;
+    }
+  }
+
+  function syncCheckinContextUi(opts) {
+    var isEn = appState.locale === "en";
+    if (opts && typeof opts.fromMapCenter === "boolean") {
+      checkinState.fromMapCenter = opts.fromMapCenter;
+    }
+    var targetId = checkinState.targetLayerId || appState.activeLayerId;
+    var targetLayer = appState.layers.find(function (l) { return l.layerId === targetId; }) || getActiveLayer();
+    var layerMismatch = Boolean(
+      checkinState.targetLayerId &&
+      (checkinState.targetLayerId !== appState.activeLayerId ||
+        checkinState.targetScope !== activeProfileScope ||
+        checkinState.workspaceRef !== workspace ||
+        !isLayerAccessible(checkinState.targetLayerId))
+    );
+
+    var layerValEl = document.getElementById("checkin-target-layer-val");
+    if (layerValEl) {
+      var layerName = (targetLayer && targetLayer.displayName) || (isEn ? "My Map" : "我的地图");
+      layerValEl.textContent = layerMismatch
+        ? (layerName + (isEn ? " (Layer changed)" : "（当前图层已切换）"))
+        : layerName;
+    }
+
+    var storageValEl = document.getElementById("checkin-storage-loc-val");
+    if (storageValEl) {
+      storageValEl.textContent = formatStorageLocationLabel(checkinState.targetScope || activeProfileScope);
+    }
+
+    var locValEl = document.getElementById("checkin-location-status-val");
+    var coordInput = document.getElementById("new-rec-coord");
+    if (locValEl && coordInput) {
+      var raw = String(coordInput.value || "").trim();
+      if (!raw) {
+        locValEl.dataset.locState = "unplaced";
+        locValEl.textContent = isEn
+          ? "Unplaced (saves without pin; locate later)"
+          : "待定位（留空保存，可稍后定位）";
+      } else {
+        var parsed = parseCoordInput(raw);
+        if (parsed) {
+          locValEl.dataset.locState = "placed";
+          var coordStr = parsed.lat.toFixed(5) + ", " + parsed.lon.toFixed(5);
+          locValEl.textContent = checkinState.fromMapCenter
+            ? (isEn ? ("Map center filled (" + coordStr + ")") : ("已填入当前地图中心（" + coordStr + "）"))
+            : (isEn ? ("Coordinates set (" + coordStr + ")") : ("已填坐标（" + coordStr + "）"));
+        } else {
+          locValEl.dataset.locState = "invalid";
+          locValEl.textContent = isEn
+            ? "Invalid coordinates (enter lat, lon or leave blank)"
+            : "坐标格式无效（请改为 纬度, 经度 或留空）";
+        }
+      }
+    }
+
+    if (layerMismatch && !checkinState.inFlight && document.getElementById("modal-checkin")?.classList.contains("open")) {
+      setCheckinError(isEn
+        ? "Active layer or account changed while editing. Reopen the form or switch back before saving."
+        : "当前图层或账号已切换，为避免误写已锁定本次保存；请切换回原图层或重新打开录入面板。");
+    } else if (!layerMismatch && !checkinState.inFlight) {
+      var banner = document.getElementById("checkin-error-banner");
+      if (banner && !banner.hidden && /已切换|Active layer or account changed/.test(banner.textContent || "")) {
+        setCheckinError("");
+      }
+    }
+  }
+
+  function closeAndResetCheckinModal(force) {
+    if (checkinState.inFlight && !force) return false;
+    checkinState.sessionSeq++;
+    checkinState.targetLayerId = "";
+    checkinState.targetScope = "";
+    checkinState.workspaceRef = null;
+    checkinState.draftEntryId = null;
+    checkinState.fromMapCenter = false;
+    if (force) checkinState.inFlight = false;
+    draftNewRecordPhoto = null;
+    setCheckinError("");
+    var modal = document.getElementById("modal-checkin");
+    if (modal) modal.classList.remove("open");
+    ["new-rec-title", "new-rec-material", "new-rec-year", "new-rec-coord", "new-rec-note"].forEach(function (fid) {
+      if (el(fid)) el(fid).value = "";
+    });
+    if (el("new-fields")) el("new-fields").innerHTML = "";
+    var submitBtn = document.querySelector("#form-checkin [type=submit]");
+    if (submitBtn) {
+      submitBtn.disabled = Boolean(failed);
+      submitBtn.textContent = tr("btnSaveRecord", "保存记录");
+    }
+    return true;
   }
 
   function openCheckinModal(prefillLat, prefillLon) {
+    if (checkinState.inFlight) return;
+    checkinState.sessionSeq++;
+    checkinState.targetLayerId = appState.activeLayerId;
+    checkinState.targetScope = activeProfileScope;
+    checkinState.workspaceRef = workspace;
+    checkinState.draftEntryId = null;
+    checkinState.fromMapCenter = false;
     draftNewRecordPhoto = null;
+    setCheckinError("");
     renderFields("new-fields");
     var prev = document.getElementById("new-rec-photo-preview");
     var hint = document.getElementById("new-rec-photo-hint");
     if (prev) prev.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>';
-    if (hint) hint.textContent = "留空将自动匹配专属艺术封面";
+    if (hint) hint.textContent = tr("photoCoverHint", "留空将自动匹配专属艺术封面");
 
     document.getElementById("new-rec-title").value = "";
     document.getElementById("new-rec-material").value = "";
@@ -4109,60 +4757,167 @@
     document.getElementById("new-rec-status").value = "visited";
     document.getElementById("new-rec-note").value = "";
     var coordInput = document.getElementById("new-rec-coord");
-    if (typeof prefillLat === "number" && typeof prefillLon === "number") {
+    if (typeof prefillLat === "number" && typeof prefillLon === "number" && isFinite(prefillLat) && isFinite(prefillLon)) {
       coordInput.value = prefillLat.toFixed(5) + ", " + prefillLon.toFixed(5);
     } else {
       coordInput.value = "";
     }
+    var submitBtn = document.querySelector("#form-checkin [type=submit]");
+    if (submitBtn) {
+      submitBtn.disabled = Boolean(failed);
+      submitBtn.textContent = tr("btnSaveRecord", "保存记录");
+    }
     document.getElementById("modal-checkin").classList.add("open");
+    syncCheckinContextUi({ fromMapCenter: false });
     document.getElementById("new-rec-title").focus();
   }
 
-  function submitCheckinModal(ev) {
+  async function submitCheckinModal(ev) {
     ev.preventDefault();
+    if (checkinState.inFlight) return false;
+    var isEn = appState.locale === "en";
+    if (failed || !workspace) {
+      var wsMsg = isEn ? "Local storage is unavailable; draft kept." : "本地资料库暂不可用，草稿已保留";
+      setCheckinError(wsMsg);
+      showToast(wsMsg);
+      return false;
+    }
+
+    var targetLayerId = checkinState.targetLayerId || appState.activeLayerId;
+    var targetScope = checkinState.targetScope || activeProfileScope;
+    var targetWorkspace = checkinState.workspaceRef || workspace;
+
+    if (!targetLayerId ||
+        targetWorkspace !== workspace ||
+        targetScope !== activeProfileScope ||
+        targetLayerId !== appState.activeLayerId ||
+        !isLayerAccessible(targetLayerId) ||
+        !workspace.rows.layers.has(targetLayerId)) {
+      var mismatchMsg = isEn
+        ? "Target layer or account changed; save blocked to prevent writing to the wrong destination."
+        : "目标图层或账号已变更，为避免误写已中止本次保存（草稿已保留）。";
+      setCheckinError(mismatchMsg);
+      showToast(mismatchMsg);
+      return false;
+    }
+
     var title = document.getElementById("new-rec-title").value.trim();
-    if (!title) return;
+    if (!title) return false;
     var material = normalizeMaterialKey(document.getElementById("new-rec-material").value, "");
     var yearRaw = document.getElementById("new-rec-year").value.trim();
     var year = yearRaw ? Number(yearRaw) : null;
+    if (year != null && isNaN(year)) year = null;
     var status = document.getElementById("new-rec-status").value || "visited";
     var coords = document.getElementById("new-rec-coord").value.trim();
     var coord = parseCoordInput(coords);
-    if (coords && !coord) return showToast("坐标无效，请输入纬度和经度，或留空待定位");
+    if (coords && !coord) {
+      var badCoordMsg = isEn
+        ? "Invalid coordinates. Enter lat, lon or leave blank to locate later."
+        : "坐标无效，请输入纬度和经度，或留空待定位";
+      setCheckinError(badCoordMsg);
+      showToast(badCoordMsg);
+      return false;
+    }
     var note = document.getElementById("new-rec-note").value;
 
-    var entryId = generateUuidV4();
-    remember({created:entryId});
+    setCheckinError("");
+    var entryId = checkinState.draftEntryId || generateUuidV4();
+    checkinState.draftEntryId = entryId;
     var newRec = {
       entryId: entryId,
-      layerId: appState.activeLayerId,
+      layerId: targetLayerId,
       title: title,
       material: material,
       year: year,
       status: status,
       lat: coord ? coord.lat : null,
       lon: coord ? coord.lon : null,
-      values:{...readFields("new-fields"),f_status:status}, note:note
+      values: Object.assign({}, readFields("new-fields"), { f_status: status }),
+      note: note
     };
-    const media = draftNewRecordPhoto;
-    draftNewRecordPhoto = null;
+    var media = draftNewRecordPhoto;
+    var submitSessionSeq = checkinState.sessionSeq;
+    var submitBtn = document.querySelector("#form-checkin [type=submit]");
 
-    if (!appState.recordsByLayer[appState.activeLayerId]) {
-      appState.recordsByLayer[appState.activeLayerId] = [];
+    checkinState.inFlight = true;
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = isEn ? "Saving…" : "正在保存…";
     }
-    appState.recordsByLayer[appState.activeLayerId].unshift(newRec);
-    appState.selectedEntryId = entryId;
-    appState.detailOpen = true;
 
-    document.getElementById("modal-checkin").classList.remove("open");
-    saveRow(newRec,"记录已保存").then(()=>media && persistMedia(entryId,media),()=>{});
-    if (appState.view==="table") {
-      resetScope(true);
-      appState.detailOpen=false;
-      renderTable();
-    } else {
-      setView("map");
-      if (isPlaced(newRec)) flyToRecord(newRec);
+    try {
+      await targetWorkspace.save([], [newRec]);
+      // Never mutate another account's or revoked layer's state after async save settles.
+      if (targetWorkspace !== workspace || targetScope !== activeProfileScope || !isLayerAccessible(targetLayerId)) {
+        return false;
+      }
+
+      var targetList = recordsFor(targetLayerId);
+      if (!appState.recordsByLayer[targetLayerId]) {
+        appState.recordsByLayer[targetLayerId] = targetList;
+      }
+      if (!targetList.some(function (r) { return r && r.entryId === entryId; })) {
+        targetList.unshift(newRec);
+      }
+      firstScreenRows.delete(newRec);
+      pinData = null;
+      var cachedLayerIdx = crossLayerIndexes.get(targetLayerId);
+      if (cachedLayerIdx && cachedLayerIdx.index && cachedLayerIdx.rows === targetList) {
+        cachedLayerIdx.index.update(newRec, false);
+      }
+      remember({ layerId: targetLayerId, created: entryId });
+
+      draftNewRecordPhoto = null;
+      checkinState.draftEntryId = null;
+      checkinState.fromMapCenter = false;
+      setCheckinError("");
+      if (checkinState.sessionSeq === submitSessionSeq) {
+        document.getElementById("modal-checkin").classList.remove("open");
+      }
+
+      showToast(isEn ? "Record saved" : "记录已保存");
+      window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+      if (media) {
+        persistMedia(entryId, media, targetWorkspace, targetScope);
+      }
+
+      if (appState.activeLayerId === targetLayerId) {
+        if (appState.view === "table") {
+          resetScope(true);
+          appState.detailOpen = false;
+          syncActiveLayerSavedFilterAndSelection();
+          renderTable();
+        } else {
+          appState.selectedEntryId = entryId;
+          appState.detailOpen = true;
+          if (!recordMatchesFilter(newRec, appState.filter) && appState.filter !== "all") {
+            appState.filter = "all";
+            resetScope(false);
+          }
+          syncActiveLayerSavedFilterAndSelection();
+          setView("map");
+          if (isPlaced(newRec)) flyToRecord(newRec);
+        }
+      } else {
+        // User switched to another layer while save was in-flight: do not disturb current layer's view/camera.
+        renderRailStatsAndLayers();
+        syncWorkspaceChrome();
+      }
+      return true;
+    } catch (err) {
+      if (targetWorkspace === workspace && targetScope === activeProfileScope) {
+        var errMsg = (err && err.message) ? err.message : String(err || "写入失败");
+        var failText = (isEn ? "Save failed (draft kept): " : "保存失败，草稿已保留：") + errMsg;
+        setCheckinError(failText);
+        showToast(failText);
+      }
+      return false;
+    } finally {
+      checkinState.inFlight = false;
+      if (submitBtn) {
+        submitBtn.disabled = Boolean(failed);
+        submitBtn.textContent = tr("btnSaveRecord", "保存记录");
+      }
     }
   }
 
@@ -4205,6 +4960,7 @@
     var layerId="custom:"+generateUuidV4();
     var color = LAYER_COLORS[appState.layers.length % LAYER_COLORS.length];
 
+    if (appState.activeLayerId) captureLayerViewState(appState.activeLayerId);
     const created=model.instantiateLayers({layerId,displayName,color},tplKey);
     appState.layers.push(...created);
     resetScope(true);
@@ -4212,6 +4968,9 @@
     appState.activeLayerId = layerId;
     appState.selectedEntryId = null;
     appState.detailOpen = false;
+    cameraOwnerLayerId = null;
+    pendingCameraRestoreLayerId = null;
+    appState.hasAutoFitted = false;
 
     document.getElementById("modal-layer").classList.remove("open");
     persist(created,[],created.length>1 ? "已创建观测层和物种层" : "图层已创建");
@@ -4252,12 +5011,16 @@
       color: color,
       kind: mode === "overlay" ? "personal_overlay" : "creation"
     }, ["blank", "architecture", "cinema", "travel", "birding"].includes(templateKey) ? templateKey : "blank");
+    if (appState.activeLayerId) captureLayerViewState(appState.activeLayerId);
     appState.layers.push(layerDef);
     appState.recordsByLayer[layerId] = clonedRecords;
     resetScope(true);
     appState.activeLayerId = layerId;
     appState.selectedEntryId = clonedRecords[0] ? clonedRecords[0].entryId : null;
     appState.detailOpen = Boolean(clonedRecords[0]);
+    cameraOwnerLayerId = null;
+    pendingCameraRestoreLayerId = null;
+    appState.hasAutoFitted = false;
 
     persist([getActiveLayer()], clonedRecords, mode === "overlay" ? "已创建个人叠加记录层" : "已保存独立图层");
 
@@ -4403,6 +5166,7 @@
       if (at<0) return;
       rows.splice(at,1);
       changed.push({entryId:step.created,layerId:step.layerId,deleted:true});
+      clearEntryFromLayerViewStates(step.layerId, step.created);
       if (appState.selectedEntryId===step.created) {
         appState.detailOpen=false;
         appState.selectedEntryId=null;
@@ -4684,10 +5448,14 @@
       resetScope(true);
     }
     purgeInaccessibleEntriesFromMemory();
-    if (!getRecordById(appState.selectedEntryId)) {
+    pruneLayerViewStates();
+    if (!getRecordById(appState.selectedEntryId) || !recordMatchesFilter(getRecordById(appState.selectedEntryId), appState.filter)) {
       appState.selectedEntryId = null;
       appState.detailOpen = false;
       appState.editDrawerOpen = false;
+    }
+    if (appState.activeLayerId && appState.view === "map" && map && appState.mapReady && !cameraOwnerLayerId) {
+      cameraOwnerLayerId = appState.activeLayerId;
     }
     if (!getRecordById(appState.placeFullEntryId)) {
       appState.placeFullEntryId = null;
@@ -4802,9 +5570,15 @@
   async function switchAccount(nextScope) {
     const targetScope = String(nextScope || "local").trim() || "local";
     accessState.epoch++;
+    layerSwitchSeq++;
     accessState.authorizedLayerIds = null;
     accessState.revokedLayerIds.clear();
     accessState.readableFieldsByLayer.clear();
+    layerViewStates.clear();
+    resetMapCameraToNeutral();
+    closeAndResetCheckinModal(true);
+    detailEditInFlight = false;
+    backfillCenterInFlight = false;
     clearAllIndexes();
     firstScreenRows.clear();
     coordinates.clear();
@@ -4843,7 +5617,19 @@
   }
 
   function applyAccessChangeAndPurge() {
+    var prevActiveId = appState.activeLayerId;
+    var activeRevoked = Boolean(prevActiveId && !isLayerAccessible(prevActiveId));
     accessState.epoch++;
+    layerSwitchSeq++;
+    for (const lid of Array.from(layerViewStates.keys())) {
+      if (!isLayerAccessible(lid)) layerViewStates.delete(lid);
+    }
+    if (checkinState.targetLayerId && !isLayerAccessible(checkinState.targetLayerId)) {
+      closeAndResetCheckinModal(true);
+    }
+    if (activeRevoked) {
+      resetMapCameraToNeutral();
+    }
     clearAllIndexes();
     firstScreenRows.clear();
     coordinates.clear();
@@ -4856,8 +5642,29 @@
       applyWorkspace();
     } else {
       purgeInaccessibleEntriesFromMemory();
+      pruneLayerViewStates();
       clearAllStaleDomSurfaces();
       renderAll();
+    }
+    if (activeRevoked && appState.activeLayerId && isLayerAccessible(appState.activeLayerId)) {
+      var fallbackSaved = layerViewStates.get(appState.activeLayerId);
+      if (fallbackSaved) {
+        appState.filter = isValidFilterKey(fallbackSaved.filter) ? fallbackSaved.filter : "all";
+        resetScope(false);
+        var fbRec = fallbackSaved.selectedEntryId ? getRecordById(fallbackSaved.selectedEntryId) : null;
+        if (fbRec && fbRec.layerId === appState.activeLayerId && recordMatchesFilter(fbRec, appState.filter)) {
+          appState.selectedEntryId = fbRec.entryId;
+          appState.detailOpen = Boolean(fallbackSaved.detailOpen);
+        }
+        if (fallbackSaved.camera && appState.view === "map" && map && appState.mapReady) {
+          applyCameraState(fallbackSaved.camera, appState.activeLayerId);
+        } else if (fallbackSaved.camera) {
+          pendingCameraRestoreLayerId = appState.activeLayerId;
+        }
+        renderAll();
+      } else if (appState.view === "map" && map && appState.mapReady) {
+        fitGlobeToPlaced(false);
+      }
     }
     if (typeof onImportTargetLayerChanged === "function") onImportTargetLayerChanged("layer_changed");
   }
@@ -4938,8 +5745,17 @@
         row.values={...row.values,f_status:row.status};
       }
     }
-    const saved = workspace.save(layers,entries);
-    saved.then(()=>{ if (message && !failed) showToast(message); window.dispatchEvent(new CustomEvent("starmap:local-commit")); },failedWrite);
+    const targetWorkspace = workspace;
+    const targetScope = activeProfileScope;
+    const saved = targetWorkspace.save(layers,entries);
+    saved.then(()=>{
+      if (targetWorkspace !== workspace || targetScope !== activeProfileScope) return;
+      if (message && !failed) showToast(message);
+      window.dispatchEvent(new CustomEvent("starmap:local-commit"));
+    }, err => {
+      if (targetWorkspace !== workspace || targetScope !== activeProfileScope) return;
+      failedWrite(err);
+    });
     return saved;
   }
   function saveRow(row,message) { return persist([], [row],message); }
@@ -5012,8 +5828,11 @@
   function fieldInput(f,val) {
     if (f.type==="relation" && f.targetLayerId && (val==null || typeof val==="string")) return relationPicker(f,val);
     const kind=f.type;
-    const choices=kind==="boolean" ? [["true","是"],["false","否"]] :
-      kind==="select" && Array.isArray(f.options) ? f.options.map(o=>[model.optionId(o),model.optionLabel(o)]) : null;
+    const isObjVal = val != null && typeof val === "object";
+    const choices = isObjVal ? null : (
+      kind==="boolean" ? [["true","是"],["false","否"]] :
+      kind==="select" && Array.isArray(f.options) ? f.options.map(o=>[model.optionId(o),model.optionLabel(o)]) : null
+    );
     const input=document.createElement(choices ? "select" : "input");
     input.className=choices ? "field-select" : "field-input";
     input.dataset.fieldKey=f.key;
@@ -5024,10 +5843,19 @@
     } else {
       input.type=kind==="integer" ? "number" : ["number","currency","percent","rating","elevation"].includes(kind) ? "number" : ["url","date","email"].includes(kind) ? kind : "text";
       if (input.type==="number") input.step=kind==="integer" ? "1" : "any";
-      if (!editableKinds.has(kind) || kind==="select" || kind==="relation" || (val!=null && typeof val==="object")) input.readOnly=true;
+      if (!editableKinds.has(kind) || kind==="select" || kind==="relation" || isObjVal) {
+        input.readOnly=true;
+        input.setAttribute("readonly", "");
+        input.setAttribute("aria-readonly", "true");
+        input.dataset.readonlyLegacy = "1";
+        var roReason = tr("legacyReadonlyReason", "只读保留：当前版本暂不支持编辑此旧字段，原值将完整保留");
+        var lblName = fieldLabel(f);
+        input.setAttribute("title", roReason);
+        input.setAttribute("aria-label", appState.locale === "en" ? (lblName + " (" + roReason + ")") : (lblName + "（" + roReason + "）"));
+      }
     }
     input.required=!!f.required;
-    input.value=val==null ? "" : typeof val==="object" ? JSON.stringify(val) : String(val);
+    input.value=val==null ? "" : isObjVal ? JSON.stringify(val) : String(val);
     input.dataset.initial=input.value;
     return input;
   }
@@ -5039,8 +5867,30 @@
     for (const f of custom()) {
       const label=document.createElement("label");
       label.className="field-lbl";
-      label.textContent=fieldLabel(f)+(f.required ? " *" : "");
-      label.appendChild(fieldInput(f,rec?.values?.[f.key]));
+      const inp = fieldInput(f, rec?.values?.[f.key]);
+      const header = document.createElement("span");
+      header.className = "field-lbl-row";
+      header.textContent = fieldLabel(f) + (f.required ? " *" : "");
+      if (inp.readOnly) {
+        const badge = document.createElement("span");
+        badge.className = "field-readonly-badge";
+        badge.setAttribute("data-i18n", "legacyReadonlyTag");
+        badge.textContent = tr("legacyReadonlyTag", "只读保留");
+        header.appendChild(badge);
+      }
+      label.appendChild(header);
+      label.appendChild(inp);
+      if (inp.readOnly) {
+        const hintId = target + "-ro-" + String(f.key).replace(/[^a-zA-Z0-9_-]/g, "_");
+        const hint = document.createElement("span");
+        hint.id = hintId;
+        hint.className = "field-readonly-note";
+        hint.dataset.readonlyHint = "1";
+        hint.setAttribute("data-i18n", "legacyReadonlyReason");
+        hint.textContent = tr("legacyReadonlyReason", "只读保留：当前版本暂不支持编辑此旧字段，原值将完整保留");
+        inp.setAttribute("aria-describedby", hintId);
+        label.appendChild(hint);
+      }
       host.appendChild(label);
     }
   }
@@ -6819,6 +7669,10 @@
     }
 
     await loadPhotos(false);
+    layerViewStates.clear();
+    cameraOwnerLayerId = null;
+    pendingCameraRestoreLayerId = null;
+    appState.hasAutoFitted = false;
     var preferredLayerId = layersToSave[0] ? layersToSave[0].layerId : appState.activeLayerId;
     suppressImportInvalidationOnApply = true;
     try {
@@ -9503,6 +10357,18 @@
       selectEntry(id, { openDetail: true, fly: false });
       setPickLocationMode(true);
     });
+    var btnPfUseCenter = el("btn-pf-use-center");
+    if (btnPfUseCenter) btnPfUseCenter.addEventListener("click", function () {
+      var center = readMapCenterPoint();
+      if (!center) {
+        showToast(appState.locale === "en"
+          ? "Map center is unavailable; enter coordinates manually"
+          : "当前无法读取地图中心，请手动输入坐标");
+        return;
+      }
+      if (el("pf-coord")) el("pf-coord").value = center.text;
+      commitPlaceFullCore(false);
+    });
     var pfTitleInp = el("place-full-title-input");
     if (pfTitleInp) pfTitleInp.addEventListener("change", function () {
       var rec = getRecordById(appState.placeFullEntryId);
@@ -9913,6 +10779,8 @@
         document.getElementById("layer-ctx-menu").classList.remove("open");
         if (!pendingLayerCtxId || appState.layers.length <= 1 || recordsFor(pendingLayerCtxId).length > 0) return;
         var removedId = pendingLayerCtxId;
+        layerViewStates.delete(removedId);
+        if (checkinState.targetLayerId === removedId) closeAndResetCheckinModal(false);
         appState.layers = appState.layers.filter(function (l) { return l.layerId !== removedId; });
         delete appState.recordsByLayer[removedId];
         if (workspace?.rows.layers.has(removedId)) {
@@ -9920,10 +10788,12 @@
           workspace.save([], []).catch(function () {});
         }
         if (appState.activeLayerId === removedId && appState.layers[0]) {
-          appState.activeLayerId = appState.layers[0].layerId;
-          resetScope(true);
+          var nextId = appState.layers[0].layerId;
+          appState.activeLayerId = "";
+          selectLayer(nextId);
+        } else {
+          renderAll();
         }
-        renderAll();
         showToast(appState.locale === "en" ? "Empty layer deleted" : "空图层已删除");
       });
     }
@@ -10075,6 +10945,8 @@
       btn.addEventListener("click", function () {
         appState.filter = btn.getAttribute("data-filter");
         resetScope();
+        invalidateSelectionIfFilteredOut();
+        syncActiveLayerSavedFilterAndSelection();
         renderAll();
       });
     });
@@ -10091,6 +10963,7 @@
     document.getElementById("btn-close-detail").addEventListener("click", function () {
       appState.detailOpen = false;
       appState.editDrawerOpen = false;
+      syncActiveLayerSavedFilterAndSelection();
       renderDetailCard();
     });
     document.getElementById("btn-detail-fav").addEventListener("click", function () {
@@ -10120,6 +10993,25 @@
       var rec = getRecordById(appState.selectedEntryId);
       if (rec && isPlaced(rec)) flyToRecord(rec);
     });
+    var btnDetailUseCenter = document.getElementById("btn-detail-use-center");
+    if (btnDetailUseCenter) {
+      btnDetailUseCenter.addEventListener("click", function () {
+        fillSelectedRecordWithMapCenter();
+      });
+    }
+    var btnEditUseCenter = document.getElementById("btn-edit-use-center");
+    if (btnEditUseCenter) {
+      btnEditUseCenter.addEventListener("click", function () {
+        var center = readMapCenterPoint();
+        if (!center) {
+          showToast(appState.locale === "en"
+            ? "Map center is unavailable; enter coordinates manually"
+            : "当前无法读取地图中心，请手动输入坐标");
+          return;
+        }
+        document.getElementById("edit-coord").value = center.text;
+      });
+    }
 
     document.getElementById("btn-new-rec-pick-photo").addEventListener("click", function () {
       triggerPhotoPicker("new_record");
@@ -10145,10 +11037,26 @@
     document.getElementById("btn-table-batch").addEventListener("click", batchMarkVisited);
     document.getElementById("btn-timeline-map").addEventListener("click", function () { setView("map"); });
 
+    var newRecCoordInput = document.getElementById("new-rec-coord");
+    if (newRecCoordInput) {
+      newRecCoordInput.addEventListener("input", function () {
+        syncCheckinContextUi({ fromMapCenter: false });
+      });
+      newRecCoordInput.addEventListener("change", function () {
+        syncCheckinContextUi({ fromMapCenter: false });
+      });
+    }
     document.getElementById("btn-use-map-center").addEventListener("click", function () {
-      if (!map) return;
-      var c = map.getCenter();
-      document.getElementById("new-rec-coord").value = c.lat.toFixed(5) + ", " + c.lng.toFixed(5);
+      if (checkinState.inFlight) return;
+      var center = readMapCenterPoint();
+      if (!center) {
+        showToast(appState.locale === "en"
+          ? "Map center is unavailable; leave blank to locate later or enter manually"
+          : "当前无法读取地图中心，可留空稍后定位或手动输入");
+        return;
+      }
+      document.getElementById("new-rec-coord").value = center.text;
+      syncCheckinContextUi({ fromMapCenter: true });
     });
 
     document.getElementById("form-checkin").addEventListener("submit", submitCheckinModal);
@@ -10158,6 +11066,7 @@
       btn.addEventListener("click", function () {
         var id = btn.getAttribute("data-close-modal");
         if (id === "modal-import") { closeImportModal("close"); return; }
+        if (id === "modal-checkin") { closeAndResetCheckinModal(false); return; }
         var modal = document.getElementById(id);
         if (modal) modal.classList.remove("open");
       });
@@ -10167,6 +11076,7 @@
       backdrop.addEventListener("click", function (ev) {
         if (ev.target === backdrop) {
           if (backdrop.id === "modal-import") closeImportModal("backdrop");
+          else if (backdrop.id === "modal-checkin") closeAndResetCheckinModal(false);
           else backdrop.classList.remove("open");
         }
       });
@@ -10189,6 +11099,7 @@
         closeMobileMenu();
         document.querySelectorAll(".modal-backdrop.open").forEach(function (m) {
           if (m.id === "modal-import") closeImportModal("escape");
+          else if (m.id === "modal-checkin") closeAndResetCheckinModal(false);
           else m.classList.remove("open");
         });
         var pop = document.getElementById("active-layer-popover");
@@ -10233,12 +11144,28 @@
     setFilter: function (filterKey) {
       appState.filter = ["all", "visited", "wishlist", "unplaced"].includes(filterKey) ? filterKey : "all";
       resetScope(false);
+      invalidateSelectionIfFilteredOut();
+      syncActiveLayerSavedFilterAndSelection();
       renderAll();
       return appState.filter;
     },
     getFilter: function () { return appState.filter; },
+    getLayerViewState: function (layerId) {
+      var targetId = layerId || appState.activeLayerId;
+      if (!targetId || !isLayerAccessible(targetId)) return null;
+      var st = layerViewStates.get(targetId);
+      if (!st) return null;
+      return {
+        filter: st.filter,
+        selectedEntryId: st.selectedEntryId || null,
+        detailOpen: Boolean(st.detailOpen),
+        camera: cloneCameraState(st.camera)
+      };
+    },
     setViewFilterPredicate: function (fn) {
       appState.viewFilterPredicate = typeof fn === "function" ? fn : null;
+      invalidateSelectionIfFilteredOut();
+      syncActiveLayerSavedFilterAndSelection();
       renderAll();
     },
     setFieldSearchable: setFieldSearchable,
