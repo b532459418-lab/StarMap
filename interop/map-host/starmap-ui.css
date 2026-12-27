@@ -627,6 +627,17 @@ body.pin-selected .map-display-bar.shifted {
   transition: none;
 }
 
+/* Keep the whole card on screen while the desktop compositor moves it into place. */
+@media (min-width: 721px) and (prefers-reduced-motion: no-preference) {
+  @keyframes pin-detail-enter {
+    from { transform: translateX(12px); }
+    to { transform: translateX(0); }
+  }
+  body.pin-selected .detail-card.open {
+    animation: pin-detail-enter 160ms ease-out;
+  }
+}
+
 .detail-cover {
   position: relative;
   height: 176px;
