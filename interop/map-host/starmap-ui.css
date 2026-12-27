@@ -2562,6 +2562,32 @@ body.theme-light #modal-cmd .cmd-modal-card {
   gap: 3px;
 }
 .cmd-matches { display: contents; }
+/* Keep the mobile Android search surface opaque so the WebView does not
+   composite map tiles and glass panels behind each keystroke. */
+@media (max-width: 720px) {
+  #modal-cmd.android-search {
+    background: var(--bg-space);
+    contain: strict;
+  }
+  #modal-cmd.android-search .cmd-modal-card {
+    background: var(--surface-rail);
+    --ink-muted: var(--ink-secondary);
+    box-shadow: none;
+  }
+  #modal-cmd.android-search .cmd-results {
+    height: min(420px, 100dvh - 112px);
+    contain: strict;
+    overflow-anchor: none;
+  }
+  #modal-cmd.android-search .cmd-matches {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: none;
+    contain: layout paint;
+    transform: translateZ(0);
+  }
+}
 .cmd-section-lbl {
   padding: 7px 10px 3px;
   font-size: 11px;

@@ -1122,6 +1122,7 @@
     var inp = getCmdInputEl();
     if (!m || !inp) return;
     if (typeof prefill === "string") inp.value = prefill;
+    m.classList.toggle("android-search", Boolean(window.StarMapAndroidBridge));
     m.classList.add("open");
     renderCommandPalette(inp.value || "");
     setTimeout(function () {
@@ -1451,17 +1452,18 @@
     }
   }
 
+  const renderedShortcuts = new WeakMap();
   function replaceCommandRows(host, html, viewAll, isEn) {
-    // Only the static shortcuts survive between previews. Never retain hits,
-    // snippets, or their access decisions across searches.
-    const mode = viewAll ? "all" : isEn ? "en" : "zh";
+    // The shortcuts include live layer, layout and theme badges. Reuse only
+    // identical markup, never hits, snippets or their access decisions.
+    const shortcuts = viewAll ? "" : buildCmdQuickActionsHtml(isEn);
     let hits = host.querySelector(".cmd-matches");
-    if (!hits || hits.dataset.mode !== mode) {
+    if (!hits || renderedShortcuts.get(hits) !== shortcuts) {
       hits = document.createElement("div");
       hits.className = "cmd-matches";
-      hits.dataset.mode = mode;
+      renderedShortcuts.set(hits, shortcuts);
       host.replaceChildren(hits);
-      if (!viewAll) host.insertAdjacentHTML("beforeend", buildCmdQuickActionsHtml(isEn));
+      if (shortcuts) host.insertAdjacentHTML("beforeend", shortcuts);
     }
     hits.innerHTML = html;
   }
