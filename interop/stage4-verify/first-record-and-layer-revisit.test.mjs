@@ -104,6 +104,7 @@ function createFakeMapLibre(initialCamera = {}) {
 
     addControl() {}
     resize() {}
+    setPadding(padding) { this.lastPadding = padding }
     setProjection() {}
     setStyle() { queueMicrotask(() => this._emit('style.load', {})) }
     getCanvas() { return { style: {} } }
@@ -698,6 +699,33 @@ test('DOM and WebGL pins open details immediately without changing other camera 
   assert.equal(map.lastFlight.duration, undefined)
   assert.ok(!document.body.classList.contains('pin-selected'))
   assert.ok(document.getElementById('detail-card').classList.contains('open'))
+
+  const railButton = document.getElementById('btn-toggle-rail')
+  const resize = width => {
+    host.window.innerWidth = width
+    host.window.dispatchEvent({ type: 'resize' })
+  }
+  resize(768)
+  assert.equal(railButton.getAttribute('aria-expanded'), 'false')
+  assert.equal(map.lastPadding.left, 24)
+  resize(390)
+  assert.equal(map.lastPadding.bottom, 360)
+  resize(1366)
+  assert.equal(railButton.getAttribute('aria-expanded'), 'true')
+  assert.equal(map.lastPadding.left, 296)
+  resize(768)
+  document.getElementById('btn-close-detail').click()
+  assert.equal(railButton.getAttribute('aria-expanded'), 'true')
+  assert.equal(map.lastPadding.right, 24)
+  map.lastMarker.dispatchEvent({ type: 'click', stopPropagation() {} })
+  assert.equal(map.lastFlight.padding.left, 24)
+  assert.equal(railButton.getAttribute('aria-expanded'), 'false')
+  railButton.click()
+  assert.equal(railButton.getAttribute('aria-expanded'), 'true')
+  railButton.click()
+  document.getElementById('btn-close-detail').click()
+  resize(1366)
+  assert.equal(railButton.getAttribute('aria-expanded'), 'false')
 })
 
 test('Per-layer revisit restores filter, selected record, and camera (zoom + bearing + pitch) across A->B->A and Table->Map without auto-fit override', async t => {

@@ -331,6 +331,8 @@
   }
   var lastKnownMobileViewport = isMobileViewport();
   var railAutoCollapsedOnNarrow = false;
+  var detailLayout = "closed";
+  var showRailWithCompactDetail = false;
 
   var localPhotos = Object.create(null), localFavs = {};
   var pendingPhotoTarget = null; /* "new_record" or entryId */
@@ -3549,7 +3551,7 @@
       return { top: 64, left: 18, right: 18, bottom: appState.detailOpen ? 360 : 84 };
     }
     return {
-      left: appState.railOpen ? 296 : 24,
+      left: isRailVisible() ? 296 : 24,
       right: appState.detailOpen ? 378 : 24,
       top: 76,
       bottom: 90
@@ -3846,7 +3848,7 @@
         center: [focusLon, focusLat],
         zoom: isMobileViewport() ? 1.85 : (appState.projection === "globe3d" ? 2.55 : 2.2),
         pitch: appState.projection === "globe3d" ? 14 : 0,
-        padding: isMobileViewport() ? { top: 56, bottom: 72, left: 12, right: 12 } : { left: appState.railOpen ? 260 : 20, right: 20, top: 64, bottom: 72 },
+        padding: isMobileViewport() ? { top: 56, bottom: 72, left: 12, right: 12 } : { left: isRailVisible() ? 260 : 20, right: 20, top: 64, bottom: 72 },
         duration: animate ? 950 : 0
       });
     } else {
@@ -3896,13 +3898,33 @@
   /* ========================================================================
      UI Renderers (Left Rail, Detail Card, Gallery, Timeline, Plaza, Table)
      ======================================================================== */
-  function syncDetailLayoutOffsets() {
+  function isRailVisible() {
+    return appState.railOpen && (detailLayout !== "compact" || showRailWithCompactDetail);
+  }
+
+  function syncDetailLayoutOffsets(open) {
     var tools = document.getElementById("map-tools");
     var displayBar = document.getElementById("map-display-bar");
-    var rec = getRecordById(appState.selectedEntryId);
-    var shifted = appState.detailOpen && appState.view === "map" && Boolean(rec) && !isMobileViewport();
+    var shifted = open && !isMobileViewport();
     if (tools) tools.classList.toggle("shifted", shifted);
     if (displayBar) displayBar.classList.toggle("shifted", shifted);
+    var next = !open ? "closed" : !shifted ? "mobile" : window.innerWidth <= 960 ? "compact" : "wide";
+    if (next === detailLayout) return;
+
+    // Two side panels leave no room for the pin on a narrow desktop or tablet.
+    // Park the rail without changing the user's preference, including on resize.
+    var previous = detailLayout;
+    detailLayout = next;
+    showRailWithCompactDetail = false;
+    if (next === "compact" || previous === "compact") syncRailVisibility();
+
+    // The initial flight supplies its own padding. A resize keeps the old
+    // padding in MapLibre, which can put the selection behind the new panel.
+    if (previous !== "closed" && (open || previous === "compact") &&
+        appState.view === "map" && map && typeof map.setPadding === "function" &&
+        isPlaced(getRecordById(appState.selectedEntryId))) {
+      map.setPadding(getCameraPadding());
+    }
   }
 
   function syncRailVisibility() {
@@ -3910,16 +3932,17 @@
     var btn = document.getElementById("btn-toggle-rail");
     var scrim = document.getElementById("mobile-scrim");
     var mobile = isMobileViewport();
-    rail.classList.toggle("collapsed", !appState.railOpen);
-    document.body.classList.toggle("rail-is-collapsed", !appState.railOpen);
-    if (mobile && appState.railOpen) {
+    var visible = isRailVisible();
+    rail.classList.toggle("collapsed", !visible);
+    document.body.classList.toggle("rail-is-collapsed", !visible);
+    if (mobile && visible) {
       rail.style.display = "flex";
     }
     if (btn) {
-      btn.classList.toggle("active", appState.railOpen);
-      btn.setAttribute("aria-expanded", String(Boolean(appState.railOpen)));
+      btn.classList.toggle("active", visible);
+      btn.setAttribute("aria-expanded", String(visible));
     }
-    if (scrim) scrim.classList.toggle("open", mobile && appState.railOpen);
+    if (scrim) scrim.classList.toggle("open", mobile && visible);
   }
 
   function handleViewportWidthChange() {
@@ -4296,15 +4319,12 @@
 
   function renderDetailCard(fromPin) {
     var card = document.getElementById("detail-card");
-    var tools = document.getElementById("map-tools");
     var rec = getRecordById(appState.selectedEntryId);
     var shouldOpen = appState.detailOpen && appState.view === "map" && Boolean(rec);
 
     document.body.classList.toggle("pin-selected", shouldOpen && fromPin === true);
     card.classList.toggle("open", shouldOpen);
-    tools.classList.toggle("shifted", shouldOpen && !isMobileViewport());
-    var displayBar = document.getElementById("map-display-bar");
-    if (displayBar) displayBar.classList.toggle("shifted", shouldOpen && !isMobileViewport());
+    syncDetailLayoutOffsets(shouldOpen);
     if (!shouldOpen) {
       // Purge stale summaries/values from the hidden detail card so revoked or switched-account data never lingers in DOM
       if (el("detail-cover-art")) el("detail-cover-art").innerHTML = "";
@@ -15716,6 +15736,7 @@
 
     function setRailDrawerOpen(nextOpen) {
       appState.railOpen = Boolean(nextOpen);
+      showRailWithCompactDetail = detailLayout === "compact" && appState.railOpen;
       railAutoCollapsedOnNarrow = false;
       closeMobileMenu();
       syncRailVisibility();
@@ -15727,7 +15748,7 @@
     }
 
     document.getElementById("btn-toggle-rail").addEventListener("click", function () {
-      setRailDrawerOpen(!appState.railOpen);
+      setRailDrawerOpen(!isRailVisible());
     });
 
     var btnCloseRailMobile = document.getElementById("btn-close-rail-mobile");
@@ -16021,7 +16042,7 @@
       handleViewportWidthChange();
       syncRailVisibility();
       syncWorkspaceChrome();
-      syncDetailLayoutOffsets();
+      syncDetailLayoutOffsets(document.getElementById("detail-card").classList.contains("open"));
       syncTopChromeOffset();
       if (appState.view==="table" && !document.querySelector(".cell-input") &&
           el("pro-table-body").closest("table").titleWidth!==tableColumns()[0].size) renderTable();
