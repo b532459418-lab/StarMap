@@ -2579,7 +2579,7 @@ body.theme-light #modal-cmd .cmd-modal-card {
   flex-direction: column;
   gap: 3px;
 }
-.cmd-matches { display: contents; }
+.cmd-matches, .cmd-shortcuts { display: contents; }
 /* Keep the mobile Android search surface opaque so the WebView does not
    composite map tiles and glass panels behind each keystroke. */
 @media (max-width: 720px) {
@@ -2608,11 +2608,14 @@ body.theme-light #modal-cmd .cmd-modal-card {
     visibility: hidden;
   }
   #modal-cmd.android-search .cmd-results {
+    display: block;
     height: min(420px, 100dvh - 112px);
     contain: strict;
     overflow-anchor: none;
   }
-  #modal-cmd.android-search .cmd-matches {
+  /* The shortcut buttons move as one group when the hit count changes. */
+  #modal-cmd.android-search .cmd-shortcuts { margin-top: 3px; }
+  #modal-cmd.android-search :is(.cmd-matches, .cmd-shortcuts) {
     display: flex;
     flex-direction: column;
     gap: 3px;

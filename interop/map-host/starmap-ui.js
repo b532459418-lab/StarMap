@@ -1276,6 +1276,18 @@
     return setTimeout(fn, 0);
   }
 
+  function afterCommandPaint(session, resume) {
+    // Leave the result frame free for layout and compositing, even when
+    // the first rAF runs in the same frame as the input event.
+    cmdSearchRaf = requestAnimationFrame(function () {
+      cmdSearchRaf = requestAnimationFrame(function () {
+        cmdSearchRaf = null;
+        if (cmdSearchSession !== session || session.token !== cmdSearchSeq) return;
+        cmdSearchTimer = setTimeout(resume, 0);
+      });
+    });
+  }
+
   function scheduleCommandSearchTick(session) {
     if (cmdSearchTimer !== null) {
       clearTimeout(cmdSearchTimer);
@@ -1391,6 +1403,11 @@
     // visible results commit without main-thread contention.
     if (session.totalHits === 0) {
       cmdSearchTimer = scheduleMacrotask(runTick, true);
+    } else if (session.androidProgressive && !session.previewYielded && typeof requestAnimationFrame === "function") {
+      // No-hit queries still run immediately. Yield only on the first
+      // actual hit so a slow continuation cannot hold up its presentation.
+      session.previewYielded = true;
+      afterCommandPaint(session, runTick);
     } else if (typeof requestAnimationFrame === "function") {
       cmdSearchRaf = requestAnimationFrame(function () {
         cmdSearchRaf = null;
@@ -1466,15 +1483,7 @@
       resolveSessionWaiters(session);
     };
     if (isFirst && typeof requestAnimationFrame === "function") {
-      // Wait for two animation frames so the visible result frame finishes committing
-      // and presenting without main-thread contention before raw-row index hydration.
-      cmdSearchRaf = requestAnimationFrame(function () {
-        cmdSearchRaf = requestAnimationFrame(function () {
-          cmdSearchRaf = null;
-          if (!cmdSearchSession || cmdSearchSession !== session || session.token !== cmdSearchSeq) return;
-          cmdSearchTimer = setTimeout(runWarm, 0);
-        });
-      });
+      afterCommandPaint(session, runWarm);
     } else {
       cmdSearchTimer = setTimeout(runWarm, 0);
     }
@@ -1491,7 +1500,7 @@
       hits.className = "cmd-matches";
       renderedShortcuts.set(hits, shortcuts);
       host.replaceChildren(hits);
-      if (shortcuts) host.insertAdjacentHTML("beforeend", shortcuts);
+      if (shortcuts) host.insertAdjacentHTML("beforeend", '<div class="cmd-shortcuts">' + shortcuts + '</div>');
     }
     hits.innerHTML = html;
   }

@@ -91,6 +91,51 @@ function collectDomLeakText(document) {
   }).join('\n')
 }
 
+test('Android can replace a cold preview or revoke its layer before the next scan', async () => {
+  const { window, app, workspace, document } = await bootMapHost()
+  const { layer, entries } = buildFilmLayerAndEntries('shared:preview')
+  const rows = Array.from({ length: 3072 }, (_, i) => ({
+    ...entries[0], entryId: 'preview-' + i,
+    values: { ...entries[0].values, film: i === 3 ? '新词' : '旧词' },
+  }))
+  await workspace.save([layer], rows)
+  app.applyWorkspace()
+  window.StarMapAndroidBridge = {}
+  // Control the frame boundary, independent of machine speed.
+  const frames = new Map()
+  let frameId = 0, clock = 0
+  window.requestAnimationFrame = fn => { frames.set(++frameId, fn); return frameId }
+  window.cancelAnimationFrame = id => frames.delete(id)
+  window.performance.now = () => (clock += 6)
+  const nextFrame = () => {
+    for (const [id, fn] of [...frames]) {
+      frames.delete(id)
+      fn(clock)
+    }
+  }
+  const panel = document.getElementById('cmd-results')
+  app.openCommandPalette('旧词')
+  const first = app.getCommandPaletteState()
+  assert.ok(first.scanning && first.totalHits > 0 && first.scannedRows < first.totalRows)
+  const actions = panel.querySelector('.cmd-shortcuts')
+  assert.ok(actions?.querySelector('[data-cmd-act="new_record"]'))
+  const pending = app.whenCommandSearchIdle()
+  nextFrame()
+  assert.equal(app.getCommandPaletteState().scannedRows, first.scannedRows)
+  app.openCommandPalette('新词')
+  await pending
+  assert.equal(panel.querySelector('.cmd-shortcuts'), actions)
+  assert.equal(panel.querySelector('[data-cmd-jump-entry]').dataset.cmdJumpEntry, 'preview-3')
+  const replacement = app.whenCommandSearchIdle()
+  nextFrame()
+  app.revokeLayerAccess(layer.layerId)
+  await replacement
+  nextFrame()
+  assert.equal(app.getCommandPaletteState().totalHits, 0)
+  assert.equal(panel.querySelector('[data-cmd-jump-entry]'), null)
+  assert.doesNotMatch(panel.textContent, /旧词|新词|中环半山扶梯/)
+})
+
 test('O2-G2-1: filtered view returns 1/2/2 for 片名一; disabling film search returns 0/0/0 while other searchable fields and read/write/export stay intact', async () => {
   const idbBacking = createFakeIndexedDbBacking()
   const host = await bootMapHost({ idbBacking })
