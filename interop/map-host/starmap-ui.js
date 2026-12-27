@@ -331,6 +331,8 @@
   }
   var lastKnownMobileViewport = isMobileViewport();
   var railAutoCollapsedOnNarrow = false;
+  var detailLayout = "closed";
+  var showRailWithCompactDetail = false;
 
   var localPhotos = Object.create(null), localFavs = {};
   var pendingPhotoTarget = null; /* "new_record" or entryId */
@@ -3020,7 +3022,7 @@
       if (ev.originalEvent) ev.originalEvent._starmapHandled = true;
       var entryId = features[0].properties && features[0].properties.entryId;
       if (entryId) {
-        selectEntry(entryId, { openDetail: true, fly: true });
+        selectEntry(entryId, { openDetail: true, fly: true, fromPin: true });
       }
     });
 
@@ -3534,7 +3536,7 @@
     host.appendChild(el);
     host.addEventListener("click", function (ev) {
       ev.stopPropagation();
-      selectEntry(rec.entryId, { openDetail: true, fly: true });
+      selectEntry(rec.entryId, { openDetail: true, fly: true, fromPin: true });
     });
 
     var anchor = (isCompact || form === "dot") ? "center" : "left";
@@ -3546,10 +3548,19 @@
 
   function getCameraPadding() {
     if (isMobileViewport()) {
-      return { top: 64, left: 18, right: 18, bottom: appState.detailOpen ? 360 : 84 };
+      var bottom = 84;
+      if (appState.detailOpen) {
+        // offsetTop ignores the slide-in transform. Leave at least one pin's
+        // height above the sheet even when the keyboard shortens the viewport.
+        var sheet = document.getElementById("detail-card");
+        var height = window.innerHeight;
+        var covered = sheet && sheet.offsetTop > 0 ? height - sheet.offsetTop : 360;
+        bottom = height ? Math.max(0, Math.min(covered, height - 64 - 44)) : 360;
+      }
+      return { top: 64, left: 18, right: 18, bottom: bottom };
     }
     return {
-      left: appState.railOpen ? 296 : 24,
+      left: isRailVisible() ? 296 : 24,
       right: appState.detailOpen ? 378 : 24,
       top: 76,
       bottom: 90
@@ -3846,7 +3857,7 @@
         center: [focusLon, focusLat],
         zoom: isMobileViewport() ? 1.85 : (appState.projection === "globe3d" ? 2.55 : 2.2),
         pitch: appState.projection === "globe3d" ? 14 : 0,
-        padding: isMobileViewport() ? { top: 56, bottom: 72, left: 12, right: 12 } : { left: appState.railOpen ? 260 : 20, right: 20, top: 64, bottom: 72 },
+        padding: isMobileViewport() ? { top: 56, bottom: 72, left: 12, right: 12 } : { left: isRailVisible() ? 260 : 20, right: 20, top: 64, bottom: 72 },
         duration: animate ? 950 : 0
       });
     } else {
@@ -3859,7 +3870,7 @@
     if (!animate) syncActiveLayerCameraSnapshot();
   }
 
-  function flyToRecord(rec) {
+  function flyToRecord(rec, fromPin) {
     if (!map || !isPlaced(rec)) return;
     // A requested location wins over a deferred layer fit.
     layerSwitchSeq++;
@@ -3868,14 +3879,24 @@
     pendingCameraRestoreLayerId = null;
     var targetZoom = Math.max(map.getZoom(), 6.8);
     if (targetZoom > 13) targetZoom = 11;
-    map.flyTo({
+    var flight = {
       center: [rec.lon, rec.lat],
       zoom: targetZoom,
       pitch: appState.projection === "globe3d" ? 20 : 0,
       padding: getCameraPadding(),
       speed: 1.4,
       curve: 1.3
-    });
+    };
+    // A tapped pin is already in view. Leave long-distance navigation unchanged.
+    if (fromPin) {
+      // MapLibre's reduced-motion flyTo fallback omits the new panel padding.
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        map.jumpTo(flight);
+        return;
+      }
+      flight.duration = 240;
+    }
+    map.flyTo(flight);
   }
 
   function updateReadout(customText) {
@@ -3893,13 +3914,33 @@
   /* ========================================================================
      UI Renderers (Left Rail, Detail Card, Gallery, Timeline, Plaza, Table)
      ======================================================================== */
-  function syncDetailLayoutOffsets() {
+  function isRailVisible() {
+    return appState.railOpen && (detailLayout !== "compact" || showRailWithCompactDetail);
+  }
+
+  function syncDetailLayoutOffsets(open) {
     var tools = document.getElementById("map-tools");
     var displayBar = document.getElementById("map-display-bar");
-    var rec = getRecordById(appState.selectedEntryId);
-    var shifted = appState.detailOpen && appState.view === "map" && Boolean(rec) && !isMobileViewport();
+    var shifted = open && !isMobileViewport();
     if (tools) tools.classList.toggle("shifted", shifted);
     if (displayBar) displayBar.classList.toggle("shifted", shifted);
+    var next = !open ? "closed" : !shifted ? "mobile" : window.innerWidth <= 960 ? "compact" : "wide";
+    if (next === detailLayout) return;
+
+    // Two side panels leave no room for the pin on a narrow desktop or tablet.
+    // Park the rail without changing the user's preference, including on resize.
+    var previous = detailLayout;
+    detailLayout = next;
+    showRailWithCompactDetail = false;
+    if (next === "compact" || previous === "compact") syncRailVisibility();
+
+    // The initial flight supplies its own padding. A resize keeps the old
+    // padding in MapLibre, which can put the selection behind the new panel.
+    if (previous !== "closed" && (open || previous === "compact") &&
+        appState.view === "map" && map && typeof map.setPadding === "function" &&
+        isPlaced(getRecordById(appState.selectedEntryId))) {
+      map.setPadding(getCameraPadding());
+    }
   }
 
   function syncRailVisibility() {
@@ -3907,16 +3948,17 @@
     var btn = document.getElementById("btn-toggle-rail");
     var scrim = document.getElementById("mobile-scrim");
     var mobile = isMobileViewport();
-    rail.classList.toggle("collapsed", !appState.railOpen);
-    document.body.classList.toggle("rail-is-collapsed", !appState.railOpen);
-    if (mobile && appState.railOpen) {
+    var visible = isRailVisible();
+    rail.classList.toggle("collapsed", !visible);
+    document.body.classList.toggle("rail-is-collapsed", !visible);
+    if (mobile && visible) {
       rail.style.display = "flex";
     }
     if (btn) {
-      btn.classList.toggle("active", appState.railOpen);
-      btn.setAttribute("aria-expanded", String(Boolean(appState.railOpen)));
+      btn.classList.toggle("active", visible);
+      btn.setAttribute("aria-expanded", String(visible));
     }
-    if (scrim) scrim.classList.toggle("open", mobile && appState.railOpen);
+    if (scrim) scrim.classList.toggle("open", mobile && visible);
   }
 
   function handleViewportWidthChange() {
@@ -4291,16 +4333,14 @@
     });
   }
 
-  function renderDetailCard() {
+  function renderDetailCard(fromPin) {
     var card = document.getElementById("detail-card");
-    var tools = document.getElementById("map-tools");
     var rec = getRecordById(appState.selectedEntryId);
     var shouldOpen = appState.detailOpen && appState.view === "map" && Boolean(rec);
 
+    document.body.classList.toggle("pin-selected", shouldOpen && fromPin === true);
     card.classList.toggle("open", shouldOpen);
-    tools.classList.toggle("shifted", shouldOpen && !isMobileViewport());
-    var displayBar = document.getElementById("map-display-bar");
-    if (displayBar) displayBar.classList.toggle("shifted", shouldOpen && !isMobileViewport());
+    syncDetailLayoutOffsets(shouldOpen);
     if (!shouldOpen) {
       // Purge stale summaries/values from the hidden detail card so revoked or switched-account data never lingers in DOM
       if (el("detail-cover-art")) el("detail-cover-art").innerHTML = "";
@@ -6012,10 +6052,10 @@
     if (opts.openDetail) appState.detailOpen = true;
     syncActiveLayerSavedFilterAndSelection();
     renderPlaceList();
-    renderDetailCard();
+    renderDetailCard(opts.fromPin);
     renderMapMarkers();
     if (opts.fly && isPlaced(rec)) {
-      flyToRecord(rec);
+      flyToRecord(rec, opts.fromPin);
     }
   }
 
@@ -15712,6 +15752,7 @@
 
     function setRailDrawerOpen(nextOpen) {
       appState.railOpen = Boolean(nextOpen);
+      showRailWithCompactDetail = detailLayout === "compact" && appState.railOpen;
       railAutoCollapsedOnNarrow = false;
       closeMobileMenu();
       syncRailVisibility();
@@ -15723,7 +15764,7 @@
     }
 
     document.getElementById("btn-toggle-rail").addEventListener("click", function () {
-      setRailDrawerOpen(!appState.railOpen);
+      setRailDrawerOpen(!isRailVisible());
     });
 
     var btnCloseRailMobile = document.getElementById("btn-close-rail-mobile");
@@ -16014,15 +16055,20 @@
     });
 
     function handleViewportResize() {
+      var wasMobileDetail = detailLayout === "mobile";
       handleViewportWidthChange();
       syncRailVisibility();
       syncWorkspaceChrome();
-      syncDetailLayoutOffsets();
+      syncDetailLayoutOffsets(document.getElementById("detail-card").classList.contains("open"));
       syncTopChromeOffset();
       if (appState.view==="table" && !document.querySelector(".cell-input") &&
           el("pro-table-body").closest("table").titleWidth!==tableColumns()[0].size) renderTable();
       if (map && appState.view==="map") {
         map.resize();
+        if (wasMobileDetail && detailLayout === "mobile" && map.getPadding && map.setPadding) {
+          var padding = getCameraPadding();
+          if (map.getPadding().bottom !== padding.bottom) map.setPadding(padding);
+        }
         renderMapMarkers();
       }
     }
