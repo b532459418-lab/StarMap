@@ -3664,6 +3664,11 @@ body.theme-light .ls-swatch-btn.active { border-color: #0f172a; }
   max-width: 680px;
   gap: 12px;
 }
+#btn-imp-close {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+}
 .import-drop-zone {
   padding: 20px 16px;
   border-radius: 16px;
@@ -6109,6 +6114,8 @@ body.theme-light #modal-csv-export-warn :focus-visible {
     gap: 4px 12px;
   }
   #import-tabs .place-tab-btn {
+    max-width: 100%;
+    overflow-wrap: anywhere;
     white-space: normal;
     text-align: left;
     padding: 7px 2px 8px;
