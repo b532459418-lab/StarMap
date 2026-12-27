@@ -2585,6 +2585,9 @@ body.theme-light #modal-cmd .cmd-modal-card {
 @media (max-width: 720px) {
   body #modal-cmd.android-search {
     background: var(--bg-space);
+    /* Keep the same hit target under a finger while the keyboard opens. */
+    align-items: start;
+    padding: 8px;
     contain: strict;
     transform: translateZ(0);
   }
@@ -2594,6 +2597,9 @@ body.theme-light #modal-cmd .cmd-modal-card {
     transform: translateZ(0);
   }
   body #modal-cmd.android-search .cmd-modal-card {
+    padding: 14px;
+    gap: 10px;
+    max-height: calc(100dvh - 16px);
     background: var(--surface-rail);
     --ink-muted: var(--ink-secondary);
     box-shadow: none;

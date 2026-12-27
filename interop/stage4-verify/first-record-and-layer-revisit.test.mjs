@@ -325,6 +325,64 @@ async function bootMapHostWithFakeMap(opts = {}) {
   }
 }
 
+test('the opaque Android search sheet defers map resizing until close or a wide rotation', async t => {
+  const host = await bootMapHostWithFakeMap({ viewportWidth: 412 })
+  t.after(() => host.dispose())
+  const { window, document, app, map, workspace } = host
+  const layerId = 'test:revisit'
+  const fields = [{ key: 'f_title', type: 'text' }, { key: 'f_point', type: 'point' }]
+  await workspace.save([{ layerId, displayName: 'Film', fields }], [{
+    layerId, entryId: 'theatre',
+    values: { f_title: '剧院', f_point: { lat: 31, lon: 110, precision: 'exact' } },
+  }])
+  app.applyWorkspace()
+  await app.setActiveLayer(layerId)
+  await flushFrames(75)
+  window.StarMapAndroidBridge = {}
+  const sheet = document.getElementById('modal-cmd')
+  const observers = new Set()
+  window.MutationObserver = class {
+    constructor(cb) { this.notify = cb }
+    observe(target) { if (target === sheet) observers.add(this) }
+    disconnect() { observers.delete(this) }
+  }
+  let count = 0
+  map.resize = () => { count++ }
+  const resize = () => window.dispatchEvent({ type: 'resize' })
+  app.openCommandPalette('map')
+  resize()
+  resize()
+  assert.equal(count, 0)
+  assert.equal(observers.size, 1)
+  for (const obs of observers) obs.notify()
+  assert.equal(count, 0)
+  document.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {} })
+  for (const obs of observers) obs.notify()
+  assert.equal(count, 1)
+  assert.equal(observers.size, 0)
+  const flights = map.calls.flyTo.length
+  app.openCommandPalette('剧院')
+  resize()
+  document.querySelector('[data-cmd-jump-entry="theatre"]').click()
+  for (const obs of observers) obs.notify()
+  assert.equal(app.getSelectedEntryId(), 'theatre')
+  assert.equal(map.calls.flyTo.length, flights)
+  assert.deepEqual(map.calls.jumpTo.at(-1).center, [110, 31])
+  assert.deepEqual([map.getCenter().lng, map.getCenter().lat], [110, 31])
+  assert.equal(count, 2)
+  assert.equal(observers.size, 0)
+  app.openCommandPalette('map')
+  resize()
+  assert.equal(observers.size, 1)
+  window.innerWidth = 900
+  resize()
+  assert.equal(count, 3)
+  assert.equal(observers.size, 0)
+  app.openCommandPalette('剧院')
+  document.querySelector('[data-cmd-jump-entry="theatre"]').click()
+  assert.equal(map.calls.flyTo.length, flights + 1)
+})
+
 test('an empty browser map starts at the fitted camera without moving twice', async t => {
   for (const [viewportWidth, zoom] of [[1366, 2.45], [390, 1.8]]) {
     const host = await bootMapHostWithFakeMap({ viewportWidth })

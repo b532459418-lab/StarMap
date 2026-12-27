@@ -49,6 +49,8 @@
   var cmdSearchTimer = null;
   var cmdSearchRaf = null;
   var cmdSearchSession = null;
+  var pendingCmdComposition = null;
+  var coveredMapObserver = null;
   var cmdLastCompleted = null;
   var cmdModalCache = null;
   var cmdInputCache = null;
@@ -1065,6 +1067,10 @@
 
   function cancelPendingCommandSearch() {
     cmdSearchSeq++;
+    if (pendingCmdComposition) {
+      pendingCmdComposition.resolve();
+      pendingCmdComposition = null;
+    }
     if (cmdSearchTimer !== null) {
       clearTimeout(cmdSearchTimer);
       cmdSearchTimer = null;
@@ -1122,8 +1128,32 @@
     if (modal) modal.classList.remove("open");
     if (layerId !== appState.activeLayerId) selectLayer(layerId);
     if (appState.view !== "map") setView("map");
-    selectEntry(entryId, { openDetail: true, fly: true });
+    selectEntry(entryId, { openDetail: true, fly: true, instant: Boolean(coveredMapObserver) });
     return true;
+  }
+
+  // Android IMEs can send several spellings in the same frame, including
+  // the committed text. Keep live suggestions but scan only the latest one.
+  function onCommandInput(ev) {
+    const input = ev.target;
+    if (!window.StarMapAndroidBridge || !ev.isComposing ||
+        typeof requestAnimationFrame !== "function" || !isCmdModalOpen()) {
+      renderCommandPalette(input.value);
+      return;
+    }
+    if (pendingCmdComposition) return;
+    cancelPendingCommandSearch();
+    // Retire stale jump targets immediately, including any view-all controls.
+    getCmdResultsEl()?.querySelector(".cmd-matches")?.replaceChildren();
+    const pending = {};
+    pending.ready = new Promise(resolve => { pending.resolve = resolve; });
+    pendingCmdComposition = pending;
+    cmdSearchRaf = requestAnimationFrame(function () {
+      if (pendingCmdComposition !== pending) return;
+      cmdSearchRaf = null;
+      if (isCmdModalOpen()) renderCommandPalette(input.value);
+      else cancelPendingCommandSearch();
+    });
   }
 
   function openCommandPalette(prefill) {
@@ -1133,7 +1163,21 @@
     if (typeof prefill === "string") inp.value = prefill;
     m.classList.toggle("android-search", Boolean(window.StarMapAndroidBridge));
     m.classList.add("open");
-    renderCommandPalette(inp.value || "");
+    // With an empty Android sheet, let focus/IME layout measure the input
+    // without laying out eight shortcuts first. An immediate paste cancels
+    // this frame and renders matches directly. Clear existing hits synchronously.
+    if (window.StarMapAndroidBridge && !inp.value && !getCmdResultsEl()?.childNodes.length &&
+        typeof requestAnimationFrame === "function") {
+      cancelPendingCommandSearch();
+      const token = cmdSearchSeq;
+      cmdSearchRaf = requestAnimationFrame(function () {
+        if (token !== cmdSearchSeq) return;
+        cmdSearchRaf = null;
+        if (m.classList.contains("open")) renderCommandPalette(inp.value || "");
+      });
+    } else {
+      renderCommandPalette(inp.value || "");
+    }
     var openedQuery = inp.value;
     setTimeout(function () {
       // Do not steal the caret or select a word typed during a slow open.
@@ -1777,7 +1821,7 @@
         page: 1,
         pageSize: CMD_PAGE_SIZE,
         totalPages: 1,
-        scanning: false,
+        scanning: Boolean(pendingCmdComposition),
         scannedRows: 0,
         totalRows: 0
       };
@@ -1799,6 +1843,7 @@
   }
 
   function whenCommandSearchIdle() {
+    if (pendingCmdComposition) return pendingCmdComposition.ready.then(whenCommandSearchIdle);
     if (!cmdSearchSession || (cmdSearchSession.done && !cmdSearchSession.warming)) {
       return Promise.resolve(getCommandPaletteState());
     }
@@ -3940,7 +3985,7 @@
     if (!animate) syncActiveLayerCameraSnapshot();
   }
 
-  function flyToRecord(rec, fromPin) {
+  function flyToRecord(rec, fromPin, instant) {
     if (!map || !isPlaced(rec)) return;
     // A requested location wins over a deferred layer fit.
     layerSwitchSeq++;
@@ -3957,6 +4002,12 @@
       speed: 1.4,
       curve: 1.3
     };
+    // Restoring the canvas after an Android keyboard resize can interrupt
+    // a flight mid-route. Set its destination before the sheet is revealed.
+    if (instant) {
+      map.jumpTo(flight);
+      return;
+    }
     // A tapped pin is already in view. Leave long-distance navigation unchanged.
     if (fromPin) {
       // MapLibre's reduced-motion flyTo fallback omits the new panel padding.
@@ -6140,7 +6191,7 @@
     renderDetailCard(opts.fromPin);
     renderMapMarkers();
     if (opts.fly && isPlaced(rec)) {
-      flyToRecord(rec, opts.fromPin);
+      flyToRecord(rec, opts.fromPin, opts.instant);
     }
   }
 
@@ -15648,7 +15699,12 @@
     if (langToggle) langToggle.addEventListener("click", function () { applyLocale(appState.locale === "en" ? "zh-Hans" : "en"); });
 
     var cmdInput = document.getElementById("cmd-input");
-    if (cmdInput) cmdInput.addEventListener("input", function (ev) { renderCommandPalette(ev.target.value); });
+    if (cmdInput) {
+      cmdInput.addEventListener("input", onCommandInput);
+      cmdInput.addEventListener("compositionend", function () {
+        if (pendingCmdComposition && isCmdModalOpen()) renderCommandPalette(cmdInput.value);
+      });
+    }
 
     document.querySelectorAll("#top-view-tabs [data-view]").forEach(function (btn) {
       btn.addEventListener("click", function () {
@@ -16139,6 +16195,30 @@
       });
     });
 
+    // The opaque Android phone sheet hides the map while the keyboard
+    // animates. Keep viewport controls live but size the canvas only once
+    // the sheet closes, including dismissals by Escape or a result jump.
+    function deferCoveredMapResize() {
+      const modal = getCmdModalEl();
+      if (window.StarMapAndroidBridge && isMobileViewport() && isCmdModalOpen() &&
+          modal.classList.contains("android-search") && typeof MutationObserver === "function") {
+        if (!coveredMapObserver) {
+          coveredMapObserver = new MutationObserver(function () {
+            if (isCmdModalOpen()) return;
+            coveredMapObserver.disconnect();
+            coveredMapObserver = null;
+            if (map && appState.view === "map") handleViewportResize();
+          });
+          coveredMapObserver.observe(modal, { attributes: true, attributeFilter: ["class"] });
+        }
+        return true;
+      }
+      // A rotation to a wider layout can expose the map before dismissal.
+      coveredMapObserver?.disconnect();
+      coveredMapObserver = null;
+      return false;
+    }
+
     function handleViewportResize() {
       var wasMobileDetail = detailLayout === "mobile";
       var wasParked = window.StarMapAndroidBridge && lastKnownMobileViewport && !appState.railOpen;
@@ -16153,7 +16233,7 @@
       syncTopChromeOffset();
       if (appState.view==="table" && !document.querySelector(".cell-input") &&
           el("pro-table-body").closest("table").titleWidth!==tableColumns()[0].size) renderTable();
-      if (map && appState.view==="map") {
+      if (map && appState.view==="map" && !deferCoveredMapResize()) {
         map.resize();
         if (wasMobileDetail && detailLayout === "mobile" && map.getPadding && map.setPadding) {
           var padding = getCameraPadding();

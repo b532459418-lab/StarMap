@@ -123,6 +123,90 @@ test('a closed Android drawer rebuilds current data on open and on return to a w
   assert.doesNotMatch(labels.textContent + places.textContent, /电影与建筑|重庆大厦/)
 })
 
+test('the first blank Android menu paints in one frame and never overwrites a paste or a closed sheet', async () => {
+  const { window, app, workspace, document } = await bootMapHost()
+  const { layer, entries } = buildFilmLayerAndEntries()
+  await workspace.save([layer], entries)
+  app.applyWorkspace()
+  window.StarMapAndroidBridge = {}
+  const frames = []
+  window.requestAnimationFrame = cb => frames.push(cb)
+  // Deliver even cancelled frames to exercise the generation guard.
+  window.cancelAnimationFrame = () => {}
+  const panel = document.getElementById('cmd-results')
+  const input = document.getElementById('cmd-input')
+  const open = () => {
+    app.openCommandPalette('')
+    assert.ok(!panel.querySelector('[data-cmd-act]'))
+    return frames.at(-1)
+  }
+  const closed = open()
+  document.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {} })
+  closed()
+  assert.ok(!panel.querySelector('[data-cmd-act]'))
+  const pending = open()
+  input.value = '片名一'
+  input.dispatchEvent({ type: 'input', target: input })
+  const hit = panel.querySelector('[data-cmd-jump-entry]')
+  assert.ok(hit)
+  pending()
+  assert.ok(panel.querySelector('[data-cmd-jump-entry]') === hit)
+  assert.ok(!panel.querySelector('[data-cmd-empty-query]'))
+  app.openCommandPalette('')
+  assert.ok(!panel.querySelector('[data-cmd-jump-entry]'))
+  document.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {} })
+  app.applyWorkspace()
+  const blank = open()
+  blank()
+  assert.ok(panel.querySelector('[data-cmd-empty-query]'))
+  assert.ok(panel.querySelector('[data-cmd-act="new_record"]'))
+})
+
+test('Android composition scans the latest spelling per frame, flushes commits and respects revocation', async () => {
+  const { window, document, app, workspace } = await bootMapHost()
+  const { layer, entries } = buildFilmLayerAndEntries()
+  await workspace.save([layer], entries)
+  app.applyWorkspace()
+  window.StarMapAndroidBridge = {}
+  const frames = []
+  window.requestAnimationFrame = fn => frames.push(fn)
+  window.cancelAnimationFrame = () => {}
+  const panel = document.getElementById('cmd-results')
+  const input = document.getElementById('cmd-input')
+  function type(value, isComposing = true) {
+    input.value = value
+    input.dispatchEvent({ type: 'input', target: input, isComposing })
+  }
+  app.openCommandPalette('片名一')
+  assert.ok(panel.querySelector('[data-cmd-jump-entry]'))
+  type('p')
+  const waited = app.whenCommandSearchIdle()
+  type('pian')
+  type('片名')
+  assert.equal(frames.length, 1)
+  assert.ok(!panel.querySelector('[data-cmd-jump-entry]'))
+  assert.ok(app.getCommandPaletteState().scanning)
+  frames.shift()()
+  assert.equal((await waited).query, '片名')
+  type('片名一')
+  input.dispatchEvent({ type: 'compositionend', target: input })
+  assert.equal(app.getCommandPaletteState().totalHits, 2)
+  type('不存在', false)
+  frames.shift()()
+  assert.equal((await app.whenCommandSearchIdle()).totalHits, 0)
+  type('片名一')
+  const pending = app.whenCommandSearchIdle()
+  app.revokeLayerAccess(layer.layerId)
+  frames.shift()()
+  assert.equal((await pending).totalHits, 0)
+  assert.ok(!panel.querySelector('[data-cmd-jump-entry]'))
+  type('继续')
+  const closed = app.whenCommandSearchIdle()
+  document.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {} })
+  frames.at(-1)()
+  assert.ok(!(await closed).open)
+})
+
 test('Android can replace a cold preview or revoke its layer before the next scan', async () => {
   const { window, app, workspace, document } = await bootMapHost()
   const { layer, entries } = buildFilmLayerAndEntries('shared:preview')
