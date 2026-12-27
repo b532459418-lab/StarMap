@@ -123,6 +123,45 @@ test('a closed Android drawer rebuilds current data on open and on return to a w
   assert.doesNotMatch(labels.textContent + places.textContent, /电影与建筑|重庆大厦/)
 })
 
+test('the first blank Android menu paints in one frame and never overwrites a paste or a closed sheet', async () => {
+  const { window, app, workspace, document } = await bootMapHost()
+  const { layer, entries } = buildFilmLayerAndEntries()
+  await workspace.save([layer], entries)
+  app.applyWorkspace()
+  window.StarMapAndroidBridge = {}
+  const frames = []
+  window.requestAnimationFrame = cb => frames.push(cb)
+  // Deliver even cancelled frames to exercise the generation guard.
+  window.cancelAnimationFrame = () => {}
+  const panel = document.getElementById('cmd-results')
+  const input = document.getElementById('cmd-input')
+  const open = () => {
+    app.openCommandPalette('')
+    assert.ok(!panel.querySelector('[data-cmd-act]'))
+    return frames.at(-1)
+  }
+  const closed = open()
+  document.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {} })
+  closed()
+  assert.ok(!panel.querySelector('[data-cmd-act]'))
+  const pending = open()
+  input.value = '片名一'
+  input.dispatchEvent({ type: 'input', target: input })
+  const hit = panel.querySelector('[data-cmd-jump-entry]')
+  assert.ok(hit)
+  pending()
+  assert.ok(panel.querySelector('[data-cmd-jump-entry]') === hit)
+  assert.ok(!panel.querySelector('[data-cmd-empty-query]'))
+  app.openCommandPalette('')
+  assert.ok(!panel.querySelector('[data-cmd-jump-entry]'))
+  document.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault() {} })
+  app.applyWorkspace()
+  const blank = open()
+  blank()
+  assert.ok(panel.querySelector('[data-cmd-empty-query]'))
+  assert.ok(panel.querySelector('[data-cmd-act="new_record"]'))
+})
+
 test('Android can replace a cold preview or revoke its layer before the next scan', async () => {
   const { window, app, workspace, document } = await bootMapHost()
   const { layer, entries } = buildFilmLayerAndEntries('shared:preview')

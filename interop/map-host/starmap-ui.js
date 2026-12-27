@@ -1133,7 +1133,21 @@
     if (typeof prefill === "string") inp.value = prefill;
     m.classList.toggle("android-search", Boolean(window.StarMapAndroidBridge));
     m.classList.add("open");
-    renderCommandPalette(inp.value || "");
+    // With an empty Android sheet, let focus/IME layout measure the input
+    // without laying out eight shortcuts first. An immediate paste cancels
+    // this frame and renders matches directly. Clear existing hits synchronously.
+    if (window.StarMapAndroidBridge && !inp.value && !getCmdResultsEl()?.childNodes.length &&
+        typeof requestAnimationFrame === "function") {
+      cancelPendingCommandSearch();
+      const token = cmdSearchSeq;
+      cmdSearchRaf = requestAnimationFrame(function () {
+        if (token !== cmdSearchSeq) return;
+        cmdSearchRaf = null;
+        if (m.classList.contains("open")) renderCommandPalette(inp.value || "");
+      });
+    } else {
+      renderCommandPalette(inp.value || "");
+    }
     var openedQuery = inp.value;
     setTimeout(function () {
       // Do not steal the caret or select a word typed during a slow open.

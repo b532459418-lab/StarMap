@@ -1519,6 +1519,139 @@
     const hints = useFastRawPath && !matchingTagKeys && options.summary;
     const queryMask = hints ? includeText(0, foldedTerm) : UNKNOWN_BATCH;
 
+    // Keep the raw scanner independent of display formatting and filtering.
+    // Resolve field keys once for the entire query, including later slices.
+    const scanRaw = useFastRawPath ? prepareRawScan() : null;
+    function prepareRawScan() {
+      const combinedRe = matchStr.combinedRe;
+      const verifyMatch = matchStr.verify;
+      const k0 = plainLen > 0 ? plainKeys[0] : null;
+      const k1 = plainLen > 1 ? plainKeys[1] : null;
+      const k2 = plainLen > 2 ? plainKeys[2] : null;
+      const sc0 = selectLen === 1 ? selectCols[0] : null;
+      const sc0Key = sc0 ? sc0.key : null;
+      const sc0MatchIds = sc0 ? sc0.matchIds : null;
+      const sc0AllIds = sc0 ? sc0.allIds : null;
+      return function scanRange(begin, end, outRows) {
+        for (let i = begin; i < end; i++) {
+          if (queryMask !== UNKNOWN_BATCH && (i === begin || i % SUMMARY_ROWS === 0) &&
+              (hints[Math.floor(i / SUMMARY_ROWS)] & queryMask) !== queryMask) {
+            i += SUMMARY_ROWS - 1 - (i % SUMMARY_ROWS);
+            continue;
+          }
+          const row = list[i];
+          const v = row.values;
+          if (!v) continue;
+          if (sTitle) {
+            const t = v.f_title;
+            if (t != null) {
+              if (typeof t === 'string') {
+                if (t && combinedRe.test(t) && verifyMatch(t)) { outRows.push(row); continue; }
+              } else if (matchStr(String(t))) { outRows.push(row); continue; }
+            }
+          }
+          if (k0 !== null) {
+            const v0 = v[k0];
+            if (v0 != null) {
+              if (typeof v0 === 'string') {
+                if (v0 && combinedRe.test(v0) && verifyMatch(v0)) { outRows.push(row); continue; }
+              } else if (matchDynamicVal(v0)) { outRows.push(row); continue; }
+            }
+          }
+          if (k1 !== null) {
+            const v1 = v[k1];
+            if (v1 != null) {
+              if (typeof v1 === 'string') {
+                if (v1 && combinedRe.test(v1) && verifyMatch(v1)) { outRows.push(row); continue; }
+              } else if (matchDynamicVal(v1)) { outRows.push(row); continue; }
+            }
+          }
+          if (k2 !== null) {
+            const v2 = v[k2];
+            if (v2 != null) {
+              if (typeof v2 === 'string') {
+                if (v2 && combinedRe.test(v2) && verifyMatch(v2)) { outRows.push(row); continue; }
+              } else if (matchDynamicVal(v2)) { outRows.push(row); continue; }
+            }
+          }
+          if (plainLen > 3) {
+            let hitExtra = false;
+            for (let k = 3; k < plainLen; k++) {
+              const vx = v[plainKeys[k]];
+              if (vx != null) {
+                if (typeof vx === 'string') {
+                  if (vx && combinedRe.test(vx) && verifyMatch(vx)) { hitExtra = true; break; }
+                } else if (matchDynamicVal(vx)) { hitExtra = true; break; }
+              }
+            }
+            if (hitExtra) { outRows.push(row); continue; }
+          }
+          if (sc0 !== null) {
+            const sv = v[sc0Key];
+            if (sv != null) {
+              if (typeof sv === 'string') {
+                if (sc0MatchIds && sc0MatchIds.has(sv)) { outRows.push(row); continue; }
+                if (!sc0AllIds.has(sv) && sv && combinedRe.test(sv) && verifyMatch(sv)) { outRows.push(row); continue; }
+              } else if (matchSelectVal(sc0, sv)) { outRows.push(row); continue; }
+            }
+          } else if (selectLen > 1) {
+            let hitSel = false;
+            for (let k = 0; k < selectLen; k++) {
+              const sc = selectCols[k], sv = v[sc.key];
+              if (sv != null && matchSelectVal(sc, sv)) { hitSel = true; break; }
+            }
+            if (hitSel) { outRows.push(row); continue; }
+          }
+          if (sNote) {
+            const n = v.f_note;
+            if (n != null && n !== '') {
+              if (typeof n === 'string') {
+                if (combinedRe.test(n) && verifyMatch(n)) { outRows.push(row); continue; }
+              } else if (matchDynamicVal(n)) { outRows.push(row); continue; }
+            }
+          }
+          if (sCity) {
+            const c = v.f_city;
+            if (c != null && c !== '') {
+              if (typeof c === 'string') {
+                if (combinedRe.test(c) && verifyMatch(c)) { outRows.push(row); continue; }
+              } else if (matchDynamicVal(c)) { outRows.push(row); continue; }
+            }
+          }
+          if (sMaterial) {
+            const m = v.f_material;
+            if (m != null && m !== '') {
+              if (typeof m === 'string') {
+                if (matchingTagKeys && matchingTagKeys.has(m)) { outRows.push(row); continue; }
+                if (!(nonMatchKnownTagKeys && nonMatchKnownTagKeys.has(m))) {
+                  if ((combinedRe.test(m) && verifyMatch(m)) || (matchingTagKeys && matchingTagKeys.has(m.trim().toLowerCase()))) { outRows.push(row); continue; }
+                }
+              } else if (matchDynamicVal(m)) { outRows.push(row); continue; }
+            }
+          }
+          if (sStatus) {
+            const st = v.f_status;
+            if (st != null && st !== 'visited' && !(nonMatchStdStatuses && nonMatchStdStatuses.has(st)) && matchDynamicVal(st)) {
+              outRows.push(row); continue;
+            }
+          }
+          if (sYear) {
+            const y = v.f_year;
+            if (y != null && y !== '') {
+              if (typeof y === 'number') {
+                if (mayMatchNumeric || !Number.isFinite(y)) {
+                  const ys = String(y);
+                  if (combinedRe.test(ys) && verifyMatch(ys)) { outRows.push(row); continue; }
+                }
+              } else if (matchDynamicVal(y)) { outRows.push(row); continue; }
+            }
+          }
+          if (sDate && v.f_date != null && v.f_date !== '' && matchDynamicVal(v.f_date)) { outRows.push(row); continue; }
+          if (canSearchPreserved && v._preservedRaw && matchPreserved(v._preservedRaw)) { outRows.push(row); continue; }
+        }
+      };
+    }
+
     let cursor = 0;
     return {
       total,
@@ -1550,132 +1683,8 @@
           return { processed: end - begin, scanned: cursor, total, done: cursor >= total };
         }
 
-        if (useFastRawPath) {
-          const combinedRe = matchStr.combinedRe;
-          const verifyMatch = matchStr.verify;
-          const k0 = plainLen > 0 ? plainKeys[0] : null;
-          const k1 = plainLen > 1 ? plainKeys[1] : null;
-          const k2 = plainLen > 2 ? plainKeys[2] : null;
-          const sc0 = selectLen === 1 ? selectCols[0] : null;
-          const sc0Key = sc0 ? sc0.key : null;
-          const sc0MatchIds = sc0 ? sc0.matchIds : null;
-          const sc0AllIds = sc0 ? sc0.allIds : null;
-          for (let i = begin; i < end; i++) {
-            if (queryMask !== UNKNOWN_BATCH && (i === begin || i % SUMMARY_ROWS === 0) &&
-                (hints[Math.floor(i / SUMMARY_ROWS)] & queryMask) !== queryMask) {
-              i += SUMMARY_ROWS - 1 - (i % SUMMARY_ROWS);
-              continue;
-            }
-            const row = list[i];
-            const v = row.values;
-            if (!v) continue;
-            if (sTitle) {
-              const t = v.f_title;
-              if (t != null) {
-                if (typeof t === 'string') {
-                  if (t && combinedRe.test(t) && verifyMatch(t)) { outRows.push(row); continue; }
-                } else if (matchStr(String(t))) { outRows.push(row); continue; }
-              }
-            }
-            if (k0 !== null) {
-              const v0 = v[k0];
-              if (v0 != null) {
-                if (typeof v0 === 'string') {
-                  if (v0 && combinedRe.test(v0) && verifyMatch(v0)) { outRows.push(row); continue; }
-                } else if (matchDynamicVal(v0)) { outRows.push(row); continue; }
-              }
-            }
-            if (k1 !== null) {
-              const v1 = v[k1];
-              if (v1 != null) {
-                if (typeof v1 === 'string') {
-                  if (v1 && combinedRe.test(v1) && verifyMatch(v1)) { outRows.push(row); continue; }
-                } else if (matchDynamicVal(v1)) { outRows.push(row); continue; }
-              }
-            }
-            if (k2 !== null) {
-              const v2 = v[k2];
-              if (v2 != null) {
-                if (typeof v2 === 'string') {
-                  if (v2 && combinedRe.test(v2) && verifyMatch(v2)) { outRows.push(row); continue; }
-                } else if (matchDynamicVal(v2)) { outRows.push(row); continue; }
-              }
-            }
-            if (plainLen > 3) {
-              let hitExtra = false;
-              for (let k = 3; k < plainLen; k++) {
-                const vx = v[plainKeys[k]];
-                if (vx != null) {
-                  if (typeof vx === 'string') {
-                    if (vx && combinedRe.test(vx) && verifyMatch(vx)) { hitExtra = true; break; }
-                  } else if (matchDynamicVal(vx)) { hitExtra = true; break; }
-                }
-              }
-              if (hitExtra) { outRows.push(row); continue; }
-            }
-            if (sc0 !== null) {
-              const sv = v[sc0Key];
-              if (sv != null) {
-                if (typeof sv === 'string') {
-                  if (sc0MatchIds && sc0MatchIds.has(sv)) { outRows.push(row); continue; }
-                  if (!sc0AllIds.has(sv) && sv && combinedRe.test(sv) && verifyMatch(sv)) { outRows.push(row); continue; }
-                } else if (matchSelectVal(sc0, sv)) { outRows.push(row); continue; }
-              }
-            } else if (selectLen > 1) {
-              let hitSel = false;
-              for (let k = 0; k < selectLen; k++) {
-                const sc = selectCols[k], sv = v[sc.key];
-                if (sv != null && matchSelectVal(sc, sv)) { hitSel = true; break; }
-              }
-              if (hitSel) { outRows.push(row); continue; }
-            }
-            if (sNote) {
-              const n = v.f_note;
-              if (n != null && n !== '') {
-                if (typeof n === 'string') {
-                  if (combinedRe.test(n) && verifyMatch(n)) { outRows.push(row); continue; }
-                } else if (matchDynamicVal(n)) { outRows.push(row); continue; }
-              }
-            }
-            if (sCity) {
-              const c = v.f_city;
-              if (c != null && c !== '') {
-                if (typeof c === 'string') {
-                  if (combinedRe.test(c) && verifyMatch(c)) { outRows.push(row); continue; }
-                } else if (matchDynamicVal(c)) { outRows.push(row); continue; }
-              }
-            }
-            if (sMaterial) {
-              const m = v.f_material;
-              if (m != null && m !== '') {
-                if (typeof m === 'string') {
-                  if (matchingTagKeys && matchingTagKeys.has(m)) { outRows.push(row); continue; }
-                  if (!(nonMatchKnownTagKeys && nonMatchKnownTagKeys.has(m))) {
-                    if ((combinedRe.test(m) && verifyMatch(m)) || (matchingTagKeys && matchingTagKeys.has(m.trim().toLowerCase()))) { outRows.push(row); continue; }
-                  }
-                } else if (matchDynamicVal(m)) { outRows.push(row); continue; }
-              }
-            }
-            if (sStatus) {
-              const st = v.f_status;
-              if (st != null && st !== 'visited' && !(nonMatchStdStatuses && nonMatchStdStatuses.has(st)) && matchDynamicVal(st)) {
-                outRows.push(row); continue;
-              }
-            }
-            if (sYear) {
-              const y = v.f_year;
-              if (y != null && y !== '') {
-                if (typeof y === 'number') {
-                  if (mayMatchNumeric || !Number.isFinite(y)) {
-                    const ys = String(y);
-                    if (combinedRe.test(ys) && verifyMatch(ys)) { outRows.push(row); continue; }
-                  }
-                } else if (matchDynamicVal(y)) { outRows.push(row); continue; }
-              }
-            }
-            if (sDate && v.f_date != null && v.f_date !== '' && matchDynamicVal(v.f_date)) { outRows.push(row); continue; }
-            if (canSearchPreserved && v._preservedRaw && matchPreserved(v._preservedRaw)) { outRows.push(row); continue; }
-          }
+        if (scanRaw) {
+          scanRaw(begin, end, outRows);
           return { processed: end - begin, scanned: cursor, total, done: cursor >= total };
         }
 
