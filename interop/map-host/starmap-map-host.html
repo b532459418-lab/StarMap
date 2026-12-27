@@ -1287,6 +1287,17 @@
 
       <!-- Import Tab 3: Local Export & Backup -->
       <div id="imp-pane-backup" class="place-tab-pane" role="tabpanel" aria-labelledby="imp-tab-backup" hidden>
+        <section id="imp-offline-readiness" class="imp-offline-card" role="region" aria-labelledby="imp-offline-title">
+          <div class="imp-offline-head">
+            <div style="min-width:0;">
+              <h3 id="imp-offline-title" class="settings-sec-title" style="margin:0;" data-i18n="offlineCheckTitle">离线出发前资料核对</h3>
+              <div id="offline-check-scope" class="imp-offline-scope" role="status" aria-live="polite" aria-atomic="true"></div>
+            </div>
+            <button id="btn-offline-recheck" class="mini-action-btn" type="button" data-i18n="offlineRecheckBtn">重新核对</button>
+          </div>
+          <div id="offline-check-body" class="imp-offline-rows"></div>
+          <input id="import-offline-reselect-input" type="file" accept="image/*" multiple style="display:none;" />
+        </section>
         <div class="backup-grid">
           <div class="settings-panel-box">
             <div class="settings-sec-title">导出当前图层（标准开放格式）</div>
