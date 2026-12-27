@@ -49,3 +49,13 @@ test('R1/R17: Windows, Android, and map-host do not auto-seed 3 demo buildings o
   assert.match(androidMap, /pauseTimers\(\)/,
     'Android MapCanvasScreen must pause WebView timers while fullscreen native table dialog is open')
 })
+
+test('AC_AND Track 3 responsive CSS: open rail offsets onboarding into canvas corridor and short landscape stays collision-free', async () => {
+  const uiCss = await readFile(path.join(REPO_ROOT, 'interop/map-host/starmap-ui.css'), 'utf8')
+  assert.match(uiCss, /body\.layout-hybrid:not\(\.rail-is-collapsed\)\s*\.empty-onboarding/,
+    'Open hybrid/docked left rail must offset .empty-onboarding into the open map canvas corridor')
+  assert.match(uiCss, /@media\s*\(max-height:\s*540px\)\s*\{[\s\S]*?\.empty-onboarding\s*\{[^}]*max-height:\s*calc\(100dvh - 116px\);/,
+    'Short landscape viewports (<=540px height) must constrain .empty-onboarding height with internal scroll')
+  assert.match(uiCss, /@media\s*\(max-height:\s*540px\)\s*\{[\s\S]*?\.map-readout\s*\{\s*display:\s*none\s*!important;/,
+    'Short landscape viewports must hide .map-readout to avoid onboarding overlap')
+})

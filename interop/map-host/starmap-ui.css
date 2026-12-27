@@ -6408,6 +6408,15 @@ body.theme-light #modal-csv-export-warn :focus-visible {
     flex-wrap: wrap;
     justify-content: flex-end;
   }
+  body.layout-hybrid .map-readout,
+  body.layout-docked .map-readout {
+    max-width: calc(100vw - 404px);
+  }
+  body.layout-hybrid:not(.rail-is-collapsed) .empty-onboarding,
+  body.layout-docked:not(.rail-is-collapsed) .empty-onboarding {
+    left: calc(50% + 130px);
+    width: min(468px, calc(100vw - 416px));
+  }
 }
 
 @media (min-width: 721px) and (max-width: 920px) {
@@ -6681,5 +6690,42 @@ body.theme-light #modal-csv-export-warn :focus-visible {
     padding: 14px;
     gap: 10px;
     max-height: calc(100dvh - 16px);
+  }
+  .empty-onboarding {
+    padding: 12px 14px;
+    gap: 8px;
+    border-radius: 16px;
+    max-height: calc(100dvh - 116px);
+    overflow-y: auto;
+  }
+  .onb-title {
+    font-size: 14.5px;
+  }
+  .onb-sub {
+    margin-top: 2px;
+    font-size: 11px;
+    line-height: 1.35;
+  }
+  .onb-grid {
+    gap: 7px;
+  }
+  .onb-card {
+    padding: 8px 10px;
+    border-radius: 10px;
+    gap: 2px;
+  }
+  .onb-card strong {
+    font-size: 12px;
+  }
+  .onb-card span {
+    font-size: 10.5px;
+    line-height: 1.32;
+  }
+  .map-readout {
+    display: none !important;
+  }
+  body.layout-hybrid .map-display-bar,
+  body.layout-docked .map-display-bar {
+    bottom: 10px;
   }
 }
