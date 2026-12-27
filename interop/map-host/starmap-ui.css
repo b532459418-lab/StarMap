@@ -2424,14 +2424,14 @@ body.theme-light .brand-orb {
   background: color-mix(in srgb, var(--accent) 10%, var(--input-bg));
 }
 .onb-card-primary strong { font-size: 13.5px; }
-.onb-kicker {
+.onb-card .onb-kicker {
   display: inline-flex;
   align-self: flex-start;
   padding: 2px 7px;
   border-radius: 999px;
   font-size: 10px;
   font-weight: 650;
-  color: var(--accent-sky, var(--accent));
+  color: var(--ink);
   background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .onb-secondary-wrap {
