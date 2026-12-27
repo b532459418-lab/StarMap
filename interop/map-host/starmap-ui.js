@@ -1184,6 +1184,10 @@
     return out;
   }
 
+  function searchInputPending(session) {
+    return session.androidProgressive && window.navigator?.scheduling?.isInputPending?.();
+  }
+
   function stepProgressiveLibrarySearch(session, softBudgetMs, hardBudgetMs, minFirstHits) {
     var tStart = performance.now();
     var infinite = softBudgetMs === Infinity;
@@ -1236,7 +1240,8 @@
         if (chunk.done || chunk.processed === 0) break;
         if (!infinite) {
           var elapsed = performance.now() - tStart;
-          if ((elapsed >= softBudgetMs && session.totalHits >= minFirstHits) || elapsed >= hardBudgetMs) {
+          if ((elapsed >= softBudgetMs && session.totalHits >= minFirstHits) || elapsed >= hardBudgetMs ||
+              (elapsed >= ANDROID_FIRST_HIT_MS && searchInputPending(session))) {
             return false;
           }
         }
@@ -1253,7 +1258,8 @@
       }
       if (!infinite) {
         var afterLayerElapsed = performance.now() - tStart;
-        if ((afterLayerElapsed >= softBudgetMs && session.totalHits >= minFirstHits) || afterLayerElapsed >= hardBudgetMs) {
+        if ((afterLayerElapsed >= softBudgetMs && session.totalHits >= minFirstHits) || afterLayerElapsed >= hardBudgetMs ||
+            (afterLayerElapsed >= ANDROID_FIRST_HIT_MS && searchInputPending(session))) {
           break;
         }
       }
@@ -1276,6 +1282,18 @@
     return setTimeout(fn, 0);
   }
 
+  function afterCommandPaint(session, resume) {
+    // Leave the result frame free for layout and compositing, even when
+    // the first rAF runs in the same frame as the input event.
+    cmdSearchRaf = requestAnimationFrame(function () {
+      cmdSearchRaf = requestAnimationFrame(function () {
+        cmdSearchRaf = null;
+        if (cmdSearchSession !== session || session.token !== cmdSearchSeq) return;
+        cmdSearchTimer = setTimeout(resume, 0);
+      });
+    });
+  }
+
   function scheduleCommandSearchTick(session) {
     if (cmdSearchTimer !== null) {
       clearTimeout(cmdSearchTimer);
@@ -1286,8 +1304,8 @@
       cmdSearchRaf = null;
     }
     var runTick = function () {
-      cmdSearchTimer = null;
       if (!cmdSearchSession || cmdSearchSession !== session) return;
+      cmdSearchTimer = null;
       if (session.token !== cmdSearchSeq || session.epoch !== accessState.epoch || !isCmdModalOpen()) {
         resolveSessionWaiters(session);
         return;
@@ -1385,12 +1403,22 @@
         scheduleCommandSearchTick(session);
       }
     };
-    // When no hits are visible yet, yield via MessageChannel (0ms clamp) to locate
-    // first results promptly while staying interruptible. Once hits are in the DOM,
-    // wait until the current frame paints before running background chunks so the
-    // visible results commit without main-thread contention.
+    // Give the next keystroke a turn. Otherwise prioritize just the first
+    // continuation of an Android miss. The normal slice budgets still apply.
     if (session.totalHits === 0) {
-      cmdSearchTimer = scheduleMacrotask(runTick, true);
+      if (searchInputPending(session)) {
+        cmdSearchTimer = setTimeout(runTick, 0);
+      } else if (session.androidProgressive && !session.prioritized && window.scheduler?.postTask) {
+        session.prioritized = true;
+        window.scheduler.postTask(runTick, { priority: "user-blocking" });
+      } else {
+        cmdSearchTimer = scheduleMacrotask(runTick, true);
+      }
+    } else if (session.androidProgressive && !session.previewYielded && typeof requestAnimationFrame === "function") {
+      // No-hit queries still run immediately. Yield only on the first
+      // actual hit so a slow continuation cannot hold up its presentation.
+      session.previewYielded = true;
+      afterCommandPaint(session, runTick);
     } else if (typeof requestAnimationFrame === "function") {
       cmdSearchRaf = requestAnimationFrame(function () {
         cmdSearchRaf = null;
@@ -1466,15 +1494,7 @@
       resolveSessionWaiters(session);
     };
     if (isFirst && typeof requestAnimationFrame === "function") {
-      // Wait for two animation frames so the visible result frame finishes committing
-      // and presenting without main-thread contention before raw-row index hydration.
-      cmdSearchRaf = requestAnimationFrame(function () {
-        cmdSearchRaf = requestAnimationFrame(function () {
-          cmdSearchRaf = null;
-          if (!cmdSearchSession || cmdSearchSession !== session || session.token !== cmdSearchSeq) return;
-          cmdSearchTimer = setTimeout(runWarm, 0);
-        });
-      });
+      afterCommandPaint(session, runWarm);
     } else {
       cmdSearchTimer = setTimeout(runWarm, 0);
     }
@@ -1491,7 +1511,7 @@
       hits.className = "cmd-matches";
       renderedShortcuts.set(hits, shortcuts);
       host.replaceChildren(hits);
-      if (shortcuts) host.insertAdjacentHTML("beforeend", shortcuts);
+      if (shortcuts) host.insertAdjacentHTML("beforeend", '<div class="cmd-shortcuts">' + shortcuts + '</div>');
     }
     hits.innerHTML = html;
   }
@@ -3968,6 +3988,10 @@
     return appState.railOpen && (detailLayout !== "compact" || showRailWithCompactDetail);
   }
 
+  function isParkedAndroidDrawer() {
+    return window.StarMapAndroidBridge && isMobileViewport() && !appState.railOpen;
+  }
+
   function syncDetailLayoutOffsets(open) {
     var tools = document.getElementById("map-tools");
     var displayBar = document.getElementById("map-display-bar");
@@ -4068,6 +4092,12 @@
     if (badgeEl) badgeEl.title = appState.runtimeTooltip;
 
     var pillsWrap = document.getElementById("layer-pills");
+    // A phone starts with its drawer closed. Drop old labels immediately on
+    // an access change, but build the button tree only when it can be used.
+    if (isParkedAndroidDrawer()) {
+      pillsWrap.replaceChildren();
+      return;
+    }
     var creations = [];
     var overlays = [];
     appState.layers.forEach(function (layer, idx) {
@@ -4250,6 +4280,11 @@
   }
 
   function renderPlaceList(scrollOnly=false) {
+    if (isParkedAndroidDrawer()) {
+      cancelPendingRailSearch();
+      el("place-list").replaceChildren();
+      return;
+    }
     var railVisible = appState.view === "map" ||
       (isMobileViewport() && appState.railOpen) ||
       (appState.view !== "plaza" && !isMobileViewport() && appState.layoutMode !== "floating");
@@ -16106,9 +16141,14 @@
 
     function handleViewportResize() {
       var wasMobileDetail = detailLayout === "mobile";
+      var wasParked = window.StarMapAndroidBridge && lastKnownMobileViewport && !appState.railOpen;
       handleViewportWidthChange();
       syncRailVisibility();
       syncWorkspaceChrome();
+      if (wasParked && !lastKnownMobileViewport && appState.view !== "plaza") {
+        renderRailStatsAndLayers();
+        renderPlaceList();
+      }
       syncDetailLayoutOffsets(document.getElementById("detail-card").classList.contains("open"));
       syncTopChromeOffset();
       if (appState.view==="table" && !document.querySelector(".cell-input") &&
