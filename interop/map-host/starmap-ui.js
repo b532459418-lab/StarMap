@@ -692,6 +692,7 @@
       navSearch: "全局搜索 (Ctrl+K)", navNewLayer: "新建图层与模板", navSettings: "外观、布局与偏好设置",
       searchPlaceholder: "搜索记录或字段值…", scopeLayer: "当前层", scopeView: "当前视图", scopeAll: "全部资料",
       viewMap: "地图", viewTable: "表格", viewGallery: "画廊", viewKanban: "看板", viewCalendar: "日历", viewTimeline: "时间线",
+      mapUnavailable: "地图未能加载。你仍可在表格中查看和编辑地点。", openTableFallback: "打开表格",
       proj3d: "3D 地球", proj2d: "2D 平面", baseLight: "浅色", baseDark: "深色", baseSat: "卫星", memberBadge: "会员", baseOffline: "离线",
       btnNewShort: "新建", btnNewRecord: "+ 新建记录", btnNewLayer: "+ 新建",
       mobProj: "视图投影", mobBase: "底图风格", mobQuickNav: "快捷导航", mobNavLayers: "我的图层与列表",
@@ -783,6 +784,7 @@
       navSearch: "Global Search (Ctrl+K)", navNewLayer: "New Layer & Templates", navSettings: "Appearance, Layout & Settings",
       searchPlaceholder: "Search places or fields…", scopeLayer: "This Layer", scopeView: "This View", scopeAll: "All Library",
       viewMap: "Map", viewTable: "Table", viewGallery: "Gallery", viewKanban: "Kanban", viewCalendar: "Calendar", viewTimeline: "Timeline",
+      mapUnavailable: "The map couldn't load. You can still view and edit places in the table.", openTableFallback: "Open table",
       proj3d: "3D Globe", proj2d: "2D Map", baseLight: "Light", baseDark: "Dark", baseSat: "Satellite", memberBadge: "Member", baseOffline: "Offline",
       btnNewShort: "New", btnNewRecord: "+ New Record", btnNewLayer: "+ New",
       mobProj: "Projection", mobBase: "Basemap", mobQuickNav: "Quick Actions", mobNavLayers: "Layers & Places",
@@ -1816,6 +1818,9 @@
       appState.layers.forEach(function (l) { totalEntries += layerRecordCount(l.layerId); });
       var nextOnbVisible = isMap && totalEntries === 0 && !appState.onboardingDismissed && !isShareLandingRoute();
       onb.classList.toggle("visible", nextOnbVisible);
+      var fallback = document.getElementById("map-unavailable");
+      if (fallback) fallback.hidden = !isMap || nextOnbVisible || isShareLandingRoute() ||
+        !document.body.classList.contains("map-unavailable");
       if (wasOnbVisible && !nextOnbVisible && isNodeInside(onb, document.activeElement) && !getTopmostImportDialog()) {
         restoreFocusAfterDialogClose(null, null);
       }
@@ -2883,12 +2888,22 @@
     return style;
   }
 
-  function initMap() {
-    if (typeof maplibregl === "undefined") {
-      updateReadout("MapLibre 引擎未加载");
-      return;
+  function startMap() {
+    if (typeof maplibregl !== "undefined") {
+      try {
+        initMap();
+        document.body.classList.remove("map-unavailable");
+        return;
+      } catch (_) {
+        // A missing WebGL context must not block local storage or the table.
+        try { map?.remove(); } catch (_) {}
+        map = null;
+      }
     }
+    document.body.classList.add("map-unavailable");
+  }
 
+  function initMap() {
     ensurePmtilesProtocol();
     map = new maplibregl.Map({
       container: "map",
@@ -7154,13 +7169,7 @@
     await engineReady;
     // Avoid GPU/worker startup competing with SQLite and index construction
     // on Android. Initialize before publishing the workspace to the user.
-    if (window.StarMapAndroidBridge && !map && typeof maplibregl!=="undefined") {
-      try { initMap(); }
-      catch (_) {
-        // WebGL can be unavailable. Local edits must remain usable.
-        showToast("地图初始化失败，请先使用表格");
-      }
-    }
+    if (window.StarMapAndroidBridge && !map) startMap();
     appState.nativeHydrated = isNativeHost;
     appState.runtimeLabel = isNativeHost ? "SQLite · 离线可用" : "本地资料库";
     appState.runtimeTooltip = local ? "仅本机" : "独立账号资料库";
@@ -15592,6 +15601,10 @@
     }
 
     // Cold-Start Empty Onboarding Buttons
+    document.getElementById("btn-fallback-table")?.addEventListener("click", function () {
+      setView("table");
+      document.getElementById("btn-table-new")?.focus({ preventScroll: true });
+    });
     var btnDismissOnb = document.getElementById("btn-dismiss-onboarding");
     if (btnDismissOnb) btnDismissOnb.addEventListener("click", function () { appState.onboardingDismissed = true; syncWorkspaceChrome(); });
     var onbNewLayer = document.getElementById("onb-new-layer");
@@ -16258,7 +16271,7 @@
     postToHost({type:"ready", viewport: getCurrentViewport()});
     ready = openWorkspace();
     ready.catch(e=>{ failedWrite(e); document.body.inert=true; });
-    if (!window.StarMapAndroidBridge && typeof maplibregl!=="undefined") initMap();
+    if (!window.StarMapAndroidBridge) startMap();
   }
 
   // This script follows all the host markup. On Android start the first
