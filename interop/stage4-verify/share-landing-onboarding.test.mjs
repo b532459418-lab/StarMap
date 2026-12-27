@@ -2,6 +2,44 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { bootMapHost } from './map-host-test-harness.mjs'
 
+test('Slow map assets do not hold the workspace or reset the selected view on failure', async () => {
+  const loads = []
+  const { app, document } = await bootMapHost({
+    beforeScripts(doc) {
+      const template = doc.createElement('template')
+      template.setAttribute('id', 'map-engine-scripts')
+      template.content = doc.createElement('div')
+      for (const src of ['vendor/maplibre-gl.js', 'vendor/pmtiles.js']) {
+        const script = doc.createElement('script')
+        script.setAttribute('src', src)
+        template.content.appendChild(script)
+      }
+      doc.body.appendChild(template)
+      doc.head = { appendChild(script) { loads.push(script) } }
+    },
+  })
+  assert.deepEqual(loads.map(s => s.src), ['vendor/maplibre-gl.js', 'vendor/pmtiles.js'])
+  assert.ok(loads.every(s => s.async === false))
+  assert.equal(document.body.inert, false)
+  assert.ok(app.getActiveLayer()?.layerId)
+  const pending = document.getElementById('map-engine-pending')
+  const failed = document.getElementById('map-unavailable')
+  assert.equal(pending.hidden, true)
+  document.getElementById('btn-dismiss-onboarding').click()
+  assert.equal(pending.hidden, false)
+  assert.equal(failed.hidden, true)
+  app.setView('table')
+  assert.equal(pending.hidden, true)
+  loads[0].onerror()
+  loads[1].onload()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.ok(document.body.classList.contains('view-table'))
+  assert.equal(failed.hidden, true)
+  app.setView('map')
+  assert.equal(pending.hidden, true)
+  assert.equal(failed.hidden, false)
+})
+
 test('A missing renderer offers the table after onboarding without covering a shared page', async () => {
   const { document, app } = await bootMapHost({ pathname: '/' })
   const fallback = document.getElementById('map-unavailable')
