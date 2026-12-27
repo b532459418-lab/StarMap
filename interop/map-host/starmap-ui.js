@@ -2981,17 +2981,6 @@
     Promise.all(downloads).then(() => {
       mapEnginePending = false;
       startMap();
-      // Avoid re-blurring the moving canvas while the browser builds its
-      // first tiles. A stalled source must not keep this mode on indefinitely.
-      if (map && appState.view === "map" && typeof map.once === "function") {
-        document.body.classList.add("map-starting");
-        const restore = function () {
-          clearTimeout(deadline);
-          document.body.classList.remove("map-starting");
-        };
-        const deadline = setTimeout(restore, 3500);
-        map.once("idle", restore);
-      }
       syncWorkspaceChrome();
     });
   }

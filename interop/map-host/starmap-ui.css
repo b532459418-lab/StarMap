@@ -1900,8 +1900,6 @@ textarea:focus-visible,
 body.view-table #map { visibility:hidden; }
 body.view-table .toast { top:auto; bottom:96px; }
 body.view-table .top-floating .glass,
-body.map-starting:not(.view-overlay) .top-floating .glass,
-body.map-starting:not(.view-overlay) :is(#left-rail, #map-tools, #map-readout, #empty-onboarding, .bottom-dock).glass,
 body.view-table .bottom-dock.glass { backdrop-filter:none; -webkit-backdrop-filter:none; background:var(--glass-strong); }
 .place-list { min-height:0; }
 .pro-table tr[data-entry-id] td:nth-child(2), .pro-table th:nth-child(2) {
