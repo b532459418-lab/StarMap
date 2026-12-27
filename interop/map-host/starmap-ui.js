@@ -1303,7 +1303,9 @@
       // Once a result is visible, yield in small slices for typing and paging.
       var budget = session.totalHits === 0 ? COLD_FIRST_MAX_BUDGET_MS : COLD_VISIBLE_TICK_BUDGET_MS;
       if (session.androidProgressive && !prevTotal) {
-        stepProgressiveLibrarySearch(session, ANDROID_FIRST_HIT_MS, ANDROID_EMPTY_SLICE_MS, 1);
+        // The input handler already yielded once. On a miss, let background
+        // slices scan up to the usual limit, still yielding on the first hit.
+        stepProgressiveLibrarySearch(session, ANDROID_FIRST_HIT_MS, budget, 1);
       } else {
         stepProgressiveLibrarySearch(session, budget, budget, Infinity);
       }
@@ -1342,6 +1344,17 @@
         }
         finishCommandSearchPhase1(session);
       } else {
+        if (session.androidProgressive && !session.totalHits) {
+          // Repainting a changing count on every empty slice can hold up
+          // the next scan on a software renderer. Never delay actual hits or
+          // the final empty state.
+          var now = performance.now();
+          if (now - session.progressAt < 100) {
+            scheduleCommandSearchTick(session);
+            return;
+          }
+          session.progressAt = now;
+        }
         if (hadFullPreview || prevTotal === session.totalHits) {
           // Scans only append hits. Keep existing buttons (and keyboard focus)
           // intact when this slice only advances the progress indicator.
@@ -1697,6 +1710,7 @@
       // post-paint indexing. Warm these too, or every new term scans again.
       session.needsWarmHydration = true;
       session.chunkRows = ANDROID_SEARCH_CHUNK;
+      session.progressAt = performance.now();
       stepProgressiveLibrarySearch(session, ANDROID_FIRST_HIT_MS, ANDROID_EMPTY_SLICE_MS, 1);
     } else if (unindexedRows <= COLD_SYNC_THRESHOLD) {
       stepProgressiveLibrarySearch(session, Infinity, Infinity, Infinity);

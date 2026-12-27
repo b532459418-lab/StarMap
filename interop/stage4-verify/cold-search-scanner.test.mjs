@@ -458,8 +458,15 @@ test('Android cold search can paint a sparse hit, cancel a query and finish an e
   assert.equal(preview.totalHits, 1)
   assert.ok(preview.scannedRows < 10000)
   const cancelled = app.whenCommandSearchIdle()
+  app.openCommandPalette('Unavailable cinema')
+  const pendingMiss = app.getCommandPaletteState()
+  assert.equal(pendingMiss.scanning, true)
+  assert.equal(pendingMiss.totalHits, 0)
+  assert.equal(document.querySelectorAll('#cmd-results button[data-cmd-jump-entry]').length, 0)
+  const superseded = app.whenCommandSearchIdle()
   app.openCommandPalette('Last cinema')
   await cancelled
+  await superseded
   const last = await app.whenCommandSearchIdle()
   assert.equal(last.totalHits, 1)
   assert.equal(last.scanning, false)
@@ -486,7 +493,11 @@ test('Android cold search can paint a sparse hit, cancel a query and finish an e
   assert.equal((await app.whenCommandSearchIdle()).totalHits, 2)
   app.setReadableFields(layerId, ['f_title'])
   app.openCommandPalette('Old port')
-  assert.equal((await app.whenCommandSearchIdle()).totalHits, 0)
+  const revoked = await app.whenCommandSearchIdle()
+  assert.equal(revoked.totalHits, 0)
+  assert.equal(revoked.scanning, false)
+  assert.equal(revoked.scannedRows, revoked.totalRows)
+  assert.equal(document.getElementById('cmd-results').dataset.cmdScanning, '0')
 })
 
 test('a stale idle callback cannot restore a prior field grant or hide a reloaded edit', async () => {
