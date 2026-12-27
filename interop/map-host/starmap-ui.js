@@ -181,7 +181,9 @@
       pendingBasemapStyleSync = false;
       rebuildMapStylePreserveCamera();
     } else {
-      pendingBasemapStyleSync = true;
+      // A future constructor reads this config directly. Only an existing
+      // map can have started loading an older style.
+      pendingBasemapStyleSync = Boolean(map);
     }
     updateReadout();
     if (typeof refreshOfflineReadinessPanel === "function" &&
