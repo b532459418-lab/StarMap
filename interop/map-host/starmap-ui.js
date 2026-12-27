@@ -2963,20 +2963,33 @@
     document.body.classList.add("map-unavailable");
   }
 
+  function emptyMapCamera() {
+    return { center: [118, 31], zoom: isMobileViewport() ? 1.8 : 2.45 };
+  }
+
   function initMap() {
     ensurePmtilesProtocol();
+    const initial = isNativeHost
+      ? { center: [122, 31], zoom: isMobileViewport() ? 1.85 : 2.55 }
+      : emptyMapCamera();
     map = new maplibregl.Map({
       container: "map",
       // Resize on visible map changes only. A keyboard can resize the table every frame.
       trackResize: false,
       style: buildMapStyle(appState.basemap, appState.projection, appState.theme === "light"),
-      center: [122, 31],
-      zoom: isMobileViewport() ? 1.85 : 2.55,
+      center: initial.center,
+      zoom: initial.zoom,
       pitch: 14,
       attributionControl: false,
       antialias: true
     });
     map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
+
+    // A first drag can start after the canvas appears but before the last
+    // source loads. Do not interrupt it with the initial camera fit.
+    if (!isNativeHost) map.once?.("dragstart", function () {
+      if (!appState.mapReady && appState.view === "map") appState.hasAutoFitted = true;
+    });
 
     map.on("load", function () {
       appState.mapReady = true;
@@ -3847,7 +3860,12 @@
     pendingCameraRestoreLayerId = null;
     var placed = getActiveRecords().filter(isPlaced);
     if (placed.length === 0) {
-      map.easeTo({ center: [118, 31], zoom: isMobileViewport() ? 1.8 : 2.45, duration: animate ? 800 : 0 });
+      const target = emptyMapCamera();
+      // A zero-duration ease still invalidates tiles and triggers moveend.
+      const atTarget = !animate && !isNativeHost && map.getZoom?.() === target.zoom &&
+        Math.abs(map.getCenter().lng - target.center[0]) < 1e-7 &&
+        Math.abs(map.getCenter().lat - target.center[1]) < 1e-7;
+      if (!atTarget) map.easeTo({ ...target, duration: animate ? 800 : 0 });
       if (!animate) syncActiveLayerCameraSnapshot();
       return;
     }

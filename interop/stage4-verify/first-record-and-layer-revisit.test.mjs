@@ -53,7 +53,7 @@ function createFakeMapLibre(initialCamera = {}) {
       this._pitch = Number(initialCamera.pitch ?? opts.pitch ?? 14)
       this.calls = { jumpTo: [], easeTo: [], flyTo: [], fitBounds: [], stop: 0 }
       createdMaps.push(this)
-      queueMicrotask(() => this._emit('load', {}))
+      if (!initialCamera.deferLoad) queueMicrotask(() => this._emit('load', {}))
     }
 
     on(type, layerOrFn, maybeFn) {
@@ -259,6 +259,7 @@ async function bootMapHostWithFakeMap(opts = {}) {
   const sandbox = {
     ...freshBase.window,
     document: freshDoc,
+    innerWidth: opts.viewportWidth ?? freshBase.window.innerWidth,
     maplibregl: fakeMap.maplibregl,
     setTimeout: trackedSetTimeout,
     clearTimeout: trackedClearTimeout,
@@ -323,6 +324,37 @@ async function bootMapHostWithFakeMap(opts = {}) {
     },
   }
 }
+
+test('an empty browser map starts at the fitted camera without moving twice', async t => {
+  for (const [viewportWidth, zoom] of [[1366, 2.45], [390, 1.8]]) {
+    const host = await bootMapHostWithFakeMap({ viewportWidth })
+    t.after(() => host.dispose())
+    const { map, app } = host
+    assert.equal(map.getCenter().lng, 118)
+    assert.equal(map.getCenter().lat, 31)
+    assert.equal(map.getZoom(), zoom)
+    assert.equal(map.calls.easeTo.length, 0)
+    map._applyCamera({ center: [114, 32], zoom: 4 })
+    app.fitAll()
+    assert.equal(map.calls.easeTo.length, 1)
+    assert.equal(map.getCenter().lng, 118)
+    assert.equal(map.getZoom(), zoom)
+  }
+})
+
+test('a drag during first load is preserved until the user explicitly refits', async t => {
+  const host = await bootMapHostWithFakeMap({ initialCamera: { deferLoad: true } })
+  t.after(() => host.dispose())
+  const { map, app } = host
+  map._emit('dragstart')
+  map._applyCamera({ center: [110, 28] })
+  map._emit('load')
+  assert.equal(map.getCenter().lng, 110)
+  assert.equal(map.calls.easeTo.length, 0)
+  map._emit('moveend')
+  app.fitAll()
+  assert.equal(map.getCenter().lng, 118)
+})
 
 test('Cold-start onboarding highlights primary entry actions in zh-Hans/en and saves name + note without account or location', async () => {
   const idbBacking = createFakeIndexedDbBacking()
