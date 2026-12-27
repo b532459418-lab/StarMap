@@ -49,6 +49,55 @@
   const LABEL_STYLE_FORM_SET = new Set(LABEL_STYLE_FORMS);
 
   const ALLOWED_ACTION_STEPS = new Set(['set_field', 'increment_number', 'append_repeatable_record', 'stamp_now']);
+  const BUILTIN_FIELD_KEYS = new Set(['f_title', 'f_material', 'f_year', 'f_status', 'f_note', 'f_city', 'f_art_key', 'f_point']);
+
+  function normalizeOwnerId(rawOwner) {
+    return typeof rawOwner === 'string' && rawOwner.trim() ? rawOwner.trim() : null;
+  }
+
+  function toAuthorizedSet(authorizedLayerIds) {
+    if (authorizedLayerIds == null) return null;
+    return authorizedLayerIds instanceof Set
+      ? authorizedLayerIds
+      : new Set(Array.from(authorizedLayerIds, String));
+  }
+
+  function toReadableFieldSet(readableFieldsByLayer, layerId) {
+    if (!readableFieldsByLayer || !layerId) return null;
+    const raw = readableFieldsByLayer instanceof Map
+      ? readableFieldsByLayer.get(layerId)
+      : readableFieldsByLayer[layerId];
+    if (raw == null) return null;
+    return raw instanceof Set ? raw : new Set(Array.from(raw, String));
+  }
+
+  function isLayerWritableByOwner(layer, actorId) {
+    if (!layer || layer.readOnly || layer.editable === false) return false;
+    if (layer.role && layer.role !== 'owner') return false;
+    if (layer.actorRole && layer.actorRole !== 'owner') return false;
+    if (layer.accessRole && layer.accessRole !== 'owner') return false;
+    if (layer.permission && layer.permission !== 'owner') return false;
+    if (!layer.ownerId) return false;
+    if (actorId !== undefined) {
+      return normalizeOwnerId(actorId) === layer.ownerId;
+    }
+    return true;
+  }
+
+  function isEntryOwned(layer, rec, actorId) {
+    if (!layer || !rec) return false;
+    if (rec.readOnly || layer.readOnly || layer.editable === false) return false;
+    if (layer.role && layer.role !== 'owner') return false;
+    if (layer.actorRole && layer.actorRole !== 'owner') return false;
+    if (layer.accessRole && layer.accessRole !== 'owner') return false;
+    if (layer.permission && layer.permission !== 'owner') return false;
+    if (!layer.ownerId || !rec.ownerId) return false;
+    if (rec.ownerId !== layer.ownerId) return false;
+    if (actorId !== undefined) {
+      return normalizeOwnerId(actorId) === rec.ownerId;
+    }
+    return true;
+  }
 
   function isValidFieldType(type) {
     return FIELD_TYPE_SET.has(String(type || ''));
@@ -84,9 +133,17 @@
   }
 
   function registerLayer(rt, raw) {
+    const hasExplicitOwner = Object.prototype.hasOwnProperty.call(raw, 'ownerId');
+    const ownerId = hasExplicitOwner ? normalizeOwnerId(raw.ownerId) : 'local';
     const def = {
       layerId: raw.layerId,
-      ownerId: raw.ownerId || 'local',
+      ownerId,
+      readOnly: Boolean(raw.readOnly),
+      editable: raw.editable !== false,
+      role: raw.role || null,
+      actorRole: raw.actorRole || null,
+      accessRole: raw.accessRole || null,
+      permission: raw.permission || null,
       displayName: raw.displayName || raw.layerId,
       templateKey: raw.templateKey || 'blank',
       templateVersion: raw.templateVersion || 1,
@@ -114,11 +171,16 @@
     if (!layer) throw Error('STARMAP_LAYER_NOT_FOUND');
     const key = entryKey(raw.layerId, raw.entryId);
     const prev = rt.entries.get(key);
+    const hasExplicitOwner = Object.prototype.hasOwnProperty.call(raw, 'ownerId');
+    const ownerId = hasExplicitOwner
+      ? normalizeOwnerId(raw.ownerId)
+      : (prev ? prev.ownerId : layer.ownerId);
     const rec = {
       entryId: raw.entryId,
       layerId: raw.layerId,
       publicPlaceId: raw.publicPlaceId ?? prev?.publicPlaceId ?? null,
-      ownerId: raw.ownerId || layer.ownerId,
+      ownerId,
+      readOnly: raw.readOnly !== undefined ? Boolean(raw.readOnly) : Boolean(prev?.readOnly),
       values: copy(raw.values || prev?.values || {}),
       blocks: copy(raw.blocks || prev?.blocks || []),
       repeatableRecords: copy(raw.repeatableRecords || prev?.repeatableRecords || []),
@@ -317,18 +379,75 @@
 
   /**
    * N9: Copy a content block into another entry as a static snapshot (never linked).
+   * Enforces ownership & authorization on both source and target without forging owners.
    */
-  function copyBlockToEntry(rt, { fromLayerId, fromEntryId, blockId, toLayerId, toEntryId }) {
+  function copyBlockToEntry(rt, {
+    fromLayerId,
+    fromEntryId,
+    blockId,
+    toLayerId,
+    toEntryId,
+    actorId = undefined,
+    authorizedLayerIds = null,
+    readableFieldsByLayer = null,
+  } = {}) {
+    const allowed = toAuthorizedSet(authorizedLayerIds);
+    if (allowed && (!allowed.has(String(fromLayerId || '')) || !allowed.has(String(toLayerId || '')))) {
+      return { ok: false, errorCode: 'STARMAP_UNAUTHORIZED_LAYER_ACCESS' };
+    }
+    const srcLayer = rt.layers.get(fromLayerId);
+    const dstLayer = rt.layers.get(toLayerId);
     const src = getEntry(rt, fromLayerId, fromEntryId);
     const dst = getEntry(rt, toLayerId, toEntryId);
-    if (!src || !dst) return { ok: false, errorCode: 'STARMAP_ENTRY_NOT_FOUND' };
-    const block = src.blocks.find(b => b.blockId === blockId);
+    if (!srcLayer || !dstLayer || !src || !dst) {
+      return { ok: false, errorCode: 'STARMAP_ENTRY_NOT_FOUND' };
+    }
+    if (!isEntryOwned(srcLayer, src, actorId) || !isEntryOwned(dstLayer, dst, actorId) || src.ownerId !== dst.ownerId) {
+      return { ok: false, errorCode: 'STARMAP_COPY_BLOCK_FORBIDDEN' };
+    }
+    const srcBlocks = Array.isArray(src.blocks) ? src.blocks : [];
+    const block = srcBlocks.find(b => b && (b.blockId === blockId || b.id === blockId));
     if (!block) return { ok: false, errorCode: 'STARMAP_BLOCK_NOT_FOUND' };
+
+    const srcReadable = toReadableFieldSet(readableFieldsByLayer, fromLayerId);
+    if (srcReadable) {
+      if (!srcReadable.has('_blocks')) {
+        return { ok: false, errorCode: 'STARMAP_UNAUTHORIZED_BLOCK_ACCESS' };
+      }
+      if (block.type === 'field_block' && block.fieldKey && !srcReadable.has(block.fieldKey)) {
+        return { ok: false, errorCode: 'STARMAP_UNAUTHORIZED_BLOCK_ACCESS' };
+      }
+    }
+
+    const usedIds = new Set();
+    for (const b of srcBlocks) {
+      if (b?.blockId) usedIds.add(String(b.blockId));
+      if (b?.id) usedIds.add(String(b.id));
+    }
+    for (const b of dst.blocks || []) {
+      if (b?.blockId) usedIds.add(String(b.blockId));
+      if (b?.id) usedIds.add(String(b.id));
+    }
+    let nextId = `blk-${rt.nextSeq++}`;
+    while (usedIds.has(nextId)) nextId = `blk-${rt.nextSeq++}`;
+
     const cloned = copy(block);
-    cloned.blockId = `blk-${rt.nextSeq++}`;
+    cloned.blockId = nextId;
+    if (Object.prototype.hasOwnProperty.call(cloned, 'id')) {
+      cloned.id = nextId;
+    }
+    delete cloned.sharedLinkId;
+    delete cloned.linkedTo;
+    dst.blocks = Array.isArray(dst.blocks) ? dst.blocks : [];
     dst.blocks.push(cloned);
     dst.revision += 1;
-    return { ok: true, copiedBlock: copy(cloned) };
+    return {
+      ok: true,
+      copiedBlock: copy(cloned),
+      independent: true,
+      consumesLayerSlot: false,
+      layerCount: rt.layers.size,
+    };
   }
 
   /**
@@ -437,51 +556,138 @@
   /**
    * N11: Preview a layer template upgrade before applying (added fields, preserved instance fields, conflicts).
    */
-  function previewTemplateUpgrade(rt, { layerId, nextTemplate }) {
+  function previewTemplateUpgrade(rt, {
+    layerId,
+    nextTemplate,
+    actorId = undefined,
+    authorizedLayerIds = null,
+  } = {}) {
+    const allowed = toAuthorizedSet(authorizedLayerIds);
+    if (allowed && !allowed.has(String(layerId || ''))) {
+      return { ok: false, errorCode: 'STARMAP_UNAUTHORIZED_LAYER_ACCESS' };
+    }
     const layer = rt.layers.get(layerId);
     if (!layer) return { ok: false, errorCode: 'STARMAP_LAYER_NOT_FOUND' };
-    const existingByKey = new Map(layer.fields.map(f => [f.key, f]));
-    const nextByKey = new Map((nextTemplate.fields || []).map(f => [f.key, f]));
+    if (!isLayerWritableByOwner(layer, actorId)) {
+      return { ok: false, errorCode: 'STARMAP_TEMPLATE_UPGRADE_FORBIDDEN' };
+    }
+    if (!nextTemplate || typeof nextTemplate !== 'object') {
+      return { ok: false, errorCode: 'STARMAP_INVALID_TEMPLATE' };
+    }
+    const incomingFields = Array.isArray(nextTemplate.fields) ? nextTemplate.fields : [];
+    const existingByKey = new Map((layer.fields || []).map(f => [f.key, f]));
+    const nextByKey = new Map(incomingFields.map(f => [f.key, f]));
 
     const addedFields = [];
+    const addedFieldDefs = [];
+    const seenAdded = new Set();
     const conflicts = [];
-    for (const nf of nextTemplate.fields || []) {
+    for (const nf of incomingFields) {
+      if (!nf || !nf.key) continue;
       const cur = existingByKey.get(nf.key);
-      if (!cur) addedFields.push(nf.key);
-      else if (cur.type !== nf.type) conflicts.push({ fieldKey: nf.key, currentType: cur.type, incomingType: nf.type });
+      if (!cur) {
+        if (!seenAdded.has(nf.key)) {
+          seenAdded.add(nf.key);
+          addedFields.push(nf.key);
+          addedFieldDefs.push(copy(nf));
+        }
+      } else if (cur.type !== nf.type) {
+        conflicts.push({ fieldKey: nf.key, currentType: cur.type, incomingType: nf.type });
+      }
     }
-    const preservedInstanceFields = layer.fields.filter(f => !nextByKey.has(f.key)).map(f => f.key);
-    let affectedEntryCount = 0;
+    const preservedInstanceFields = (layer.fields || []).filter(f => !nextByKey.has(f.key)).map(f => f.key);
+    const affectedEntryIds = [];
+    let entriesWithBlocksCount = 0;
+    let totalPreservedBlocks = 0;
     for (const rec of rt.entries.values()) {
-      if (rec.layerId === layerId) affectedEntryCount += 1;
+      if (rec.layerId !== layerId) continue;
+      affectedEntryIds.push(rec.entryId);
+      const blkCount = Array.isArray(rec.blocks) && rec.blocks.length
+        ? rec.blocks.length
+        : (Array.isArray(rec.values?._blocks) ? rec.values._blocks.length : 0);
+      if (blkCount > 0) {
+        entriesWithBlocksCount += 1;
+        totalPreservedBlocks += blkCount;
+      }
     }
+    const curVersion = Number(layer.templateVersion) || 1;
+    const reqVersion = Number(nextTemplate.templateVersion);
+    const toVersion = Number.isFinite(reqVersion) && reqVersion > curVersion ? reqVersion : curVersion + 1;
+    const unaffectedLayerCount = Math.max(0, rt.layers.size - 1);
 
     return {
       ok: true,
       layerId,
-      fromVersion: layer.templateVersion,
-      toVersion: nextTemplate.templateVersion || layer.templateVersion + 1,
+      layerName: layer.displayName,
+      scope: 'single_layer',
+      fromVersion: curVersion,
+      toVersion,
+      templateName: nextTemplate.name || nextTemplate.title || nextTemplate.templateKey || null,
+      templateKey: nextTemplate.templateKey || null,
       addedFields,
+      addedFieldDefs,
       preservedInstanceFields,
       conflicts,
-      affectedEntryCount,
+      affectedEntryCount: affectedEntryIds.length,
+      affectedEntryIds,
+      entriesWithBlocksCount,
+      totalPreservedBlocks,
+      unaffectedLayerCount,
+      preservesExistingFields: true,
+      preservesExistingValues: true,
+      preservesExistingBlocks: true,
+      crossLayerIsolated: true,
       committed: false,
     };
   }
 
-  function applyTemplateUpgrade(rt, { layerId, nextTemplate, confirmed = false }) {
-    const preview = previewTemplateUpgrade(rt, { layerId, nextTemplate });
+  function applyTemplateUpgrade(rt, {
+    layerId,
+    nextTemplate,
+    confirmed = false,
+    actorId = undefined,
+    authorizedLayerIds = null,
+  } = {}) {
+    const preview = previewTemplateUpgrade(rt, { layerId, nextTemplate, actorId, authorizedLayerIds });
     if (!preview.ok) return preview;
-    if (!confirmed) {
+    if (confirmed !== true) {
       return { ok: false, cancelled: true, errorCode: 'STARMAP_TEMPLATE_UPGRADE_CANCELLED', preview };
     }
     const layer = rt.layers.get(layerId);
-    const existingByKey = new Map(layer.fields.map(f => [f.key, f]));
-    for (const nf of nextTemplate.fields || []) {
+    const existingByKey = new Map((layer.fields || []).map(f => [f.key, f]));
+    const addedKeys = [];
+    for (const nf of Array.isArray(nextTemplate.fields) ? nextTemplate.fields : []) {
+      if (!nf || !nf.key) continue;
       if (!existingByKey.has(nf.key)) {
-        layer.fields.push(copy(nf));
+        const clonedField = copy(nf);
+        layer.fields.push(clonedField);
+        existingByKey.set(nf.key, clonedField);
+        addedKeys.push(nf.key);
       }
-      // Never silently overwrite conflicting field types or existing record values
+      // Never silently overwrite conflicting field types or existing record values/blocks
+    }
+    if (addedKeys.length && Array.isArray(layer.panels)) {
+      const placePanel = layer.panels.find(p => p && p.id === 'place' && Array.isArray(p.fieldKeys));
+      if (placePanel) {
+        for (const key of addedKeys) {
+          if (!BUILTIN_FIELD_KEYS.has(key) && !placePanel.fieldKeys.includes(key)) {
+            placePanel.fieldKeys.push(key);
+          }
+        }
+      }
+    }
+    if (addedKeys.length && Array.isArray(layer.views)) {
+      const tableView = layer.views.find(v => v && v.id === 'table' && Array.isArray(v.columns));
+      if (tableView) {
+        for (const key of addedKeys) {
+          if (!tableView.columns.includes(key)) {
+            tableView.columns.push(key);
+          }
+        }
+      }
+    }
+    if (nextTemplate.templateKey) {
+      layer.templateKey = nextTemplate.templateKey;
     }
     layer.templateVersion = preview.toVersion;
     layer.definitionRevision += 1;
@@ -489,10 +695,17 @@
       ok: true,
       applied: true,
       layerId,
+      layerName: layer.displayName,
+      scope: 'single_layer',
+      templateKey: layer.templateKey,
       templateVersion: layer.templateVersion,
       definitionRevision: layer.definitionRevision,
+      affectedEntryCount: preview.affectedEntryCount,
       preservedInstanceFields: preview.preservedInstanceFields,
+      preservedBlockCount: preview.totalPreservedBlocks,
       addedFields: preview.addedFields,
+      conflicts: preview.conflicts,
+      unaffectedLayerCount: preview.unaffectedLayerCount,
     };
   }
 
