@@ -1148,10 +1148,29 @@
     return { state: status.key, text: parts.join("\n") };
   }
 
+  function isRelationField(field) {
+    return field && (field.type === "relation" || field.type === "bidirectional_relation");
+  }
+
+  function mayUseLinkedTitle(field, forSearch) {
+    const id = field.targetLayerId;
+    if (!id || !isLayerAccessible(id)) return false;
+    const layer = appState.layers.find(l => l.layerId === id);
+    if (!layer) return false;
+    // Legacy layers can use the built-in title without a field declaration.
+    const title = (layer.fields || []).find(f => f.key === "f_title") || { key: "f_title" };
+    return forSearch ? isFieldSearchableOnLayer(layer, title) : isFieldVisibleOnLayer(layer, title);
+  }
+
+  function searchLabel(field, value) {
+    if (isRelationField(field) && !mayUseLinkedTitle(field, true)) return "";
+    return displayedValue(field, value);
+  }
+
   function displayedValue(field,value) {
     if (value==null) return "";
-    if ((field.type==="relation" || field.type==="bidirectional_relation") && field.targetLayerId) {
-      if (!isLayerAccessible(field.targetLayerId)) return "关联记录不可用";
+    if (isRelationField(field)) {
+      if (!mayUseLinkedTitle(field, false)) return "关联记录不可用";
       const resolveOne = id => {
         const linked = workspace?.rows.entries.get(id);
         return linked?.layerId===field.targetLayerId ? (linked.values.f_title || "未命名记录") : "关联记录不可用";
@@ -1170,8 +1189,9 @@
     const baseSig = model && typeof model.searchPolicySignature === "function"
       ? model.searchPolicySignature(layerDef, readable)
       : String(layerDef?.layerId || "");
-    const hasRelation = (layerDef?.fields || []).some(f => f && (f.type === "relation" || f.type === "bidirectional_relation"));
-    return baseSig + "|ep:" + accessState.epoch + (hasRelation ? ("|v:" + (workspace?.version || 0)) : "");
+    const links = (layerDef?.fields || []).filter(isRelationField);
+    const eligibility = links.map(f => mayUseLinkedTitle(f, true) ? "1" : "0").join("");
+    return baseSig + "|ep:" + accessState.epoch + (links.length ? "|v:" + (workspace?.version || 0) + "|links:" + eligibility : "");
   }
 
   function getIndexForLayer(layerId) {
@@ -1194,7 +1214,7 @@
       nextIdx = preparedIndex;
       preparedIndex = null;
     } else {
-      nextIdx = new model.LayerIndex(layerDef, rows, describeRecord, displayedValue, { readableFields: readable });
+      nextIdx = new model.LayerIndex(layerDef, rows, describeRecord, searchLabel, { readableFields: readable });
     }
     crossLayerIndexes.set(layerId, { index: nextIdx, rows: rows, sig: sig });
     if (layerId === appState.activeLayerId) index = nextIdx;
@@ -3879,7 +3899,11 @@
       clearTimeout(viewportTimer);
       clearTimeout(declutterTimer);
       map?.stop();
-      const pages=model.nativeLayerPages(source,source.rows.layers.get(layer.layerId),getActiveRecords(),TAG_LABEL_MAP);
+      const epoch = accessState.epoch;
+      const pages=model.nativeLayerPages(source,source.rows.layers.get(layer.layerId),getActiveRecords(),TAG_LABEL_MAP,{
+        canUseTitle: mayUseLinkedTitle,
+        valid: () => epoch === accessState.epoch && source === workspace
+      });
       const result=await nativeRequest({type:"native_table",scope:"local",layerId:layer.layerId,projection:pages.header,
         version,search:appState.search,filter:appState.filter,name:layer.displayName,
         light:appState.theme==="light",tags:TAG_LABEL_MAP},pages);
@@ -4539,6 +4563,14 @@
     }
   }
 
+  function refreshCommandMatches() {
+    if (el("modal-cmd")?.classList.contains("open")) {
+      renderCommandPalette(el("cmd-input")?.value || "");
+    } else if (el("cmd-results")) {
+      el("cmd-results").innerHTML = "";
+    }
+  }
+
   function clearAllStaleDomSurfaces(opts) {
     var options = opts && typeof opts === "object" ? opts : {};
     var fullReset = Boolean(options.fullAccountReset);
@@ -4582,12 +4614,7 @@
       if (el("modal-cmd")) el("modal-cmd").classList.remove("open");
       if (el("cmd-results")) el("cmd-results").innerHTML = "";
     } else {
-      var cmdModal = el("modal-cmd");
-      if (cmdModal && cmdModal.classList.contains("open")) {
-        renderCommandPalette((el("cmd-input") && el("cmd-input").value) || "");
-      } else if (el("cmd-results")) {
-        el("cmd-results").innerHTML = "";
-      }
+      refreshCommandMatches();
     }
     if (!appState.placeFullEntryId || !getRecordById(appState.placeFullEntryId)) {
       clearPlaceFullPageDom();
@@ -4746,9 +4773,9 @@
           for (const [id,entries] of prepared.buckets) {
             if (entries.length<16384) continue;
             const def=layers.get(id);
-            if (def.fields.some(field=>field.type==="relation")) continue;
+            if (def.fields.some(isRelationField)) continue;
             prepared.layerId=id;
-            prepared.index=new model.LayerIndex(def,[],describeRecord,displayedValue);
+            prepared.index=new model.LayerIndex(def,[],describeRecord,searchLabel);
             break;
           }
         }
@@ -4908,6 +4935,7 @@
     def.definitionRevision = (def.definitionRevision || 1) + 1;
     Object.assign(l, def);
     clearAllIndexes();
+    refreshCommandMatches();
     await persist([l], [], searchable ? "字段已开启搜索" : "字段已关闭搜索");
     renderAll();
     return true;
@@ -4984,7 +5012,7 @@
     input.dataset.fieldKey=f.key;
     input.dataset.initial=val || "";
     input.required=!!f.required;
-    const rows=recordsFor(f.targetLayerId);
+    const rows=mayUseLinkedTitle(f, false) ? recordsFor(f.targetLayerId) : [];
     let page=0, chosen=val || "";
     function paint() {
       const start=page*80;
