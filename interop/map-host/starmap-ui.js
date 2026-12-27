@@ -292,8 +292,13 @@
 
   const narrowScreen = window.matchMedia("(max-width: 720px)");
   function isMobileViewport() {
+    if (typeof window !== "undefined" && typeof window.innerWidth === "number" && window.innerWidth > 0) {
+      return narrowScreen.matches || window.innerWidth <= 720;
+    }
     return narrowScreen.matches;
   }
+  var lastKnownMobileViewport = isMobileViewport();
+  var railAutoCollapsedOnNarrow = false;
 
   var localPhotos = Object.create(null), localFavs = {};
   var pendingPhotoTarget = null; /* "new_record" or entryId */
@@ -1000,9 +1005,14 @@
     }
     var onb = document.getElementById("empty-onboarding");
     if (onb) {
+      var wasOnbVisible = onb.classList.contains("visible");
       var totalEntries = 0;
       appState.layers.forEach(function (l) { totalEntries += recordsFor(l.layerId).length; });
-      onb.classList.toggle("visible", isMap && totalEntries === 0 && !appState.onboardingDismissed && !isShareLandingRoute());
+      var nextOnbVisible = isMap && totalEntries === 0 && !appState.onboardingDismissed && !isShareLandingRoute();
+      onb.classList.toggle("visible", nextOnbVisible);
+      if (wasOnbVisible && !nextOnbVisible && isNodeInside(onb, document.activeElement) && !getTopmostImportDialog()) {
+        restoreFocusAfterDialogClose(null, null);
+      }
     }
   }
 
@@ -2579,8 +2589,28 @@
     var scrim = document.getElementById("mobile-scrim");
     rail.classList.toggle("collapsed", !appState.railOpen);
     document.body.classList.toggle("rail-is-collapsed", !appState.railOpen);
-    if (btn) btn.classList.toggle("active", appState.railOpen);
+    if (btn) {
+      btn.classList.toggle("active", appState.railOpen);
+      btn.setAttribute("aria-expanded", String(Boolean(appState.railOpen)));
+    }
     if (scrim) scrim.classList.toggle("open", isMobileViewport() && appState.railOpen && appState.view === "map");
+  }
+
+  function handleViewportWidthChange() {
+    var nowMobile = isMobileViewport();
+    if (!lastKnownMobileViewport && nowMobile) {
+      if (appState.railOpen) {
+        appState.railOpen = false;
+        railAutoCollapsedOnNarrow = true;
+      }
+      closeMobileMenu();
+    } else if (lastKnownMobileViewport && !nowMobile) {
+      if (railAutoCollapsedOnNarrow) {
+        appState.railOpen = true;
+        railAutoCollapsedOnNarrow = false;
+      }
+    }
+    lastKnownMobileViewport = nowMobile;
   }
 
   function renderAll() {
@@ -5287,6 +5317,12 @@
     document.querySelectorAll("form input, form button, form select, form textarea").forEach(el=>el.disabled=true);
     if (el("btn-imp-file-commit")) el("btn-imp-file-commit").disabled = true;
     if (el("btn-imp-photos-commit")) el("btn-imp-photos-commit").disabled = true;
+    if (el("btn-bak-restore-commit")) el("btn-bak-restore-commit").disabled = true;
+    if (el("modal-import") && el("modal-import").classList.contains("open")) {
+      renderImportPreviewForKind("file");
+      renderImportPreviewForKind("photos");
+      syncBackupRestoreButtonA11y();
+    }
     if (appState.view==="map") renderRailStatsAndLayers();
     if (appState.view==="table" && el("select-results")) updateSelection();
     showToast("未保存 · "+err.message);
@@ -5331,7 +5367,7 @@
     if (el("modal-share-local")) el("modal-share-local").classList.remove("open");
     if (el("share-preview-box")) el("share-preview-box").innerHTML = "";
     if (el("share-layer-sub")) el("share-layer-sub").textContent = "";
-    if (el("modal-csv-export-warn")) el("modal-csv-export-warn").classList.remove("open");
+    if (el("modal-csv-export-warn")) closeCsvExportWarningModal("reset", { restoreFocus: false });
     if (el("csv-warn-summary")) el("csv-warn-summary").textContent = "";
     if (el("csv-warn-list")) el("csv-warn-list").innerHTML = "";
     if (el("toast")) {
@@ -6914,6 +6950,497 @@
   var pendingCsvExportLayerId = null;
   var committedImportBatchKeys = new Set();
 
+  /* ========================================================================
+     Import / Backup & Nested Dialog Focus Trap + Screen Reader Accessibility
+     ======================================================================== */
+  var importDialogStack = [];
+  var lastFocusedInImportDialog = null;
+  var csvWarnOpenSeq = 0;
+
+  function isNodeInside(container, node) {
+    if (!container || !node) return false;
+    if (typeof container.contains === "function") return container.contains(node);
+    var cur = node;
+    while (cur) {
+      if (cur === container) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function isDialogElementOpen(dialogEl) {
+    if (!dialogEl || dialogEl.isConnected === false) return false;
+    if (dialogEl.hidden || dialogEl.hasAttribute("hidden") || dialogEl.getAttribute("aria-hidden") === "true") return false;
+    if (dialogEl.style && (dialogEl.style.display === "none" || dialogEl.style.visibility === "hidden" || dialogEl.style.visibility === "collapse")) return false;
+    if (dialogEl.classList && dialogEl.classList.contains("modal-backdrop")) {
+      return dialogEl.classList.contains("open");
+    }
+    if (dialogEl.tagName === "DIALOG") {
+      return Boolean(dialogEl.open || dialogEl.hasAttribute("open"));
+    }
+    if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+      var cs = window.getComputedStyle(dialogEl);
+      if (cs && (cs.display === "none" || cs.visibility === "hidden" || cs.visibility === "collapse")) return false;
+    }
+    return true;
+  }
+
+  function isElementHiddenForFocus(node, stopAt) {
+    if (!node || node.nodeType !== 1 || node.isConnected === false) return true;
+    var cur = node;
+    while (cur && cur.nodeType === 1) {
+      if (cur.hidden || cur.hasAttribute("hidden")) return true;
+      if (cur.inert || cur.hasAttribute("inert")) return true;
+      if (cur.getAttribute("aria-hidden") === "true") return true;
+      if (cur.style && (cur.style.display === "none" || cur.style.visibility === "hidden" || cur.style.visibility === "collapse")) return true;
+      if (cur.classList) {
+        if (cur.classList.contains("place-tab-pane") && !cur.classList.contains("active")) return true;
+        if (cur.classList.contains("modal-backdrop") && !cur.classList.contains("open")) return true;
+        if (cur.classList.contains("empty-onboarding") && !cur.classList.contains("visible")) return true;
+      }
+      if (cur.tagName === "DIALOG" && !cur.open && !cur.hasAttribute("open")) return true;
+      if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+        var cs = window.getComputedStyle(cur);
+        if (cs && (cs.display === "none" || cs.visibility === "hidden" || cs.visibility === "collapse")) return true;
+      }
+      if (cur === stopAt) break;
+      cur = cur.parentElement;
+    }
+    if (typeof node.getClientRects === "function" && node.getClientRects().length === 0) {
+      return true;
+    }
+    return false;
+  }
+
+  function isDisabledForFocus(node, stopAt) {
+    if (!node || node.nodeType !== 1) return true;
+    if (node.disabled || node.hasAttribute("disabled")) return true;
+    var cur = node.parentElement;
+    while (cur && cur.nodeType === 1) {
+      if (cur.tagName === "FIELDSET" && (cur.disabled || cur.hasAttribute("disabled"))) return true;
+      if (cur === stopAt) break;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function isElementTabFocusable(node, dialogRoot) {
+    if (!node || node.nodeType !== 1 || node.isConnected === false) return false;
+    if (isDisabledForFocus(node, dialogRoot)) return false;
+    if (isElementHiddenForFocus(node, dialogRoot)) return false;
+    if (node.hasAttribute("tabindex")) {
+      var ti = parseInt(node.getAttribute("tabindex"), 10);
+      return !isNaN(ti) && ti >= 0;
+    }
+    var tag = node.tagName;
+    if (tag === "BUTTON" || tag === "SELECT" || tag === "TEXTAREA" || tag === "SUMMARY" || tag === "IFRAME") return true;
+    if (tag === "INPUT") return String(node.type || "").toLowerCase() !== "hidden";
+    if (tag === "A" || tag === "AREA") return node.hasAttribute("href");
+    if (tag === "AUDIO" || tag === "VIDEO") return node.hasAttribute("controls");
+    var ce = node.getAttribute("contenteditable");
+    if (ce === "" || ce === "true") return true;
+    return false;
+  }
+
+  function getFocusableElements(dialogRoot) {
+    if (!dialogRoot) return [];
+    var candidates = dialogRoot.querySelectorAll(
+      'a[href], area[href], button, input, select, textarea, summary, iframe, audio[controls], video[controls], [tabindex], [contenteditable=""], [contenteditable="true"]'
+    );
+    var ordered = [];
+    var seenRadioGroups = new Map();
+    for (var i = 0; i < candidates.length; i++) {
+      var node = candidates[i];
+      if (!isElementTabFocusable(node, dialogRoot)) continue;
+      if (node.tagName === "INPUT" && String(node.type || "").toLowerCase() === "radio" && node.name) {
+        var groupName = node.name;
+        if (!seenRadioGroups.has(groupName)) {
+          var radios = dialogRoot.querySelectorAll('input[type="radio"][name="' + groupName.replace(/"/g, '\\"') + '"]');
+          var chosen = null;
+          for (var r = 0; r < radios.length; r++) {
+            if (radios[r].checked && isElementTabFocusable(radios[r], dialogRoot)) { chosen = radios[r]; break; }
+          }
+          if (!chosen) chosen = node;
+          seenRadioGroups.set(groupName, chosen);
+        }
+        if (seenRadioGroups.get(groupName) !== node) continue;
+      }
+      ordered.push(node);
+    }
+    var hasPositive = ordered.some(function (n) {
+      var v = parseInt(n.getAttribute("tabindex"), 10);
+      return !isNaN(v) && v > 0;
+    });
+    if (hasPositive) {
+      ordered = ordered
+        .map(function (n, idx) {
+          var v = parseInt(n.getAttribute("tabindex"), 10);
+          return { n: n, idx: idx, tab: (!isNaN(v) && v > 0) ? v : 0 };
+        })
+        .sort(function (a, b) {
+          if (a.tab === b.tab) return a.idx - b.idx;
+          if (a.tab === 0) return 1;
+          if (b.tab === 0) return -1;
+          return a.tab - b.tab;
+        })
+        .map(function (item) { return item.n; });
+    }
+    return ordered;
+  }
+
+  function findNestedOpenSubDialog(parentDialog) {
+    if (!parentDialog) return null;
+    var nested = parentDialog.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog, .modal-backdrop.open');
+    var deepest = null;
+    for (var i = 0; i < nested.length; i++) {
+      var cand = nested[i];
+      if (cand === parentDialog) continue;
+      if (isDialogElementOpen(cand) && !isElementHiddenForFocus(cand, parentDialog)) {
+        deepest = cand;
+      }
+    }
+    return deepest;
+  }
+
+  function pruneClosedImportDialogStack() {
+    for (var i = importDialogStack.length - 1; i >= 0; i--) {
+      if (!isDialogElementOpen(importDialogStack[i].element)) {
+        importDialogStack.splice(i, 1);
+      }
+    }
+  }
+
+  function getTopmostImportDialog() {
+    pruneClosedImportDialogStack();
+    if (!importDialogStack.length) return null;
+    var topEntry = importDialogStack[importDialogStack.length - 1];
+    // 1. Check for any dynamic nested sub-dialog opened inside the topmost managed dialog
+    var nested = findNestedOpenSubDialog(topEntry.element);
+    if (nested) {
+      var deeper = findNestedOpenSubDialog(nested);
+      while (deeper) {
+        nested = deeper;
+        deeper = findNestedOpenSubDialog(nested);
+      }
+      return {
+        element: nested,
+        id: nested.id || "",
+        isDynamicNested: true,
+        parentEntry: topEntry
+      };
+    }
+    // 2. Check if another sibling .modal-backdrop.open or <dialog open> sits above topEntry in DOM
+    var siblingDialogs = document.querySelectorAll(".modal-backdrop.open, dialog[open]");
+    var stackedIds = new Set(importDialogStack.map(function (it) { return it.element; }));
+    var lastUnstacked = null;
+    for (var j = 0; j < siblingDialogs.length; j++) {
+      var sib = siblingDialogs[j];
+      if (!stackedIds.has(sib) && isDialogElementOpen(sib)) {
+        lastUnstacked = sib;
+      }
+    }
+    if (lastUnstacked) {
+      return {
+        element: lastUnstacked,
+        id: lastUnstacked.id || "",
+        isDynamicNested: true,
+        parentEntry: topEntry
+      };
+    }
+    return topEntry;
+  }
+
+  function focusDialogContainer(dialogEl) {
+    if (!dialogEl) return;
+    if (!dialogEl.hasAttribute("tabindex")) dialogEl.setAttribute("tabindex", "-1");
+    if (typeof dialogEl.focus === "function") dialogEl.focus();
+  }
+
+  function focusInitialInDialog(dialogEl, preferredSelector) {
+    if (!dialogEl) return;
+    if (preferredSelector) {
+      var pref = dialogEl.querySelector(preferredSelector);
+      if (pref && isElementTabFocusable(pref, dialogEl) && typeof pref.focus === "function") {
+        pref.focus();
+        return;
+      }
+    }
+    var focusables = getFocusableElements(dialogEl);
+    if (focusables.length && typeof focusables[0].focus === "function") {
+      focusables[0].focus();
+      return;
+    }
+    focusDialogContainer(dialogEl);
+  }
+
+  function isElementFocusableNow(node) {
+    if (!node || node.nodeType !== 1 || node.isConnected === false) return false;
+    if (node === document.body || node === document.documentElement) return false;
+    if (typeof node.focus !== "function") return false;
+    if (isDisabledForFocus(node)) return false;
+    if (isElementHiddenForFocus(node)) return false;
+    if (node.hasAttribute("tabindex")) return true;
+    return isElementTabFocusable(node);
+  }
+
+  function resolveDialogOpener(opts, dialogEl) {
+    var explicit = opts && opts.triggerEl ? opts.triggerEl : null;
+    if (explicit && !isNodeInside(dialogEl, explicit)) return explicit;
+    var active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && !isNodeInside(dialogEl, active)) {
+      return active;
+    }
+    return null;
+  }
+
+  function restoreFocusAfterDialogClose(opener, parentEntry) {
+    if (parentEntry && isDialogElementOpen(parentEntry.element)) {
+      if (opener && isNodeInside(parentEntry.element, opener) && isElementFocusableNow(opener)) {
+        opener.focus();
+        return;
+      }
+      focusInitialInDialog(parentEntry.element, parentEntry.preferredFocusSelector);
+      return;
+    }
+    if (opener && isElementFocusableNow(opener)) {
+      opener.focus();
+      return;
+    }
+    var fallbackIds = ["rail-btn-import", "btn-table-import", "btn-toggle-rail", "btn-top-settings", "btn-active-layer-picker", "search-input"];
+    for (var i = 0; i < fallbackIds.length; i++) {
+      var cand = el(fallbackIds[i]);
+      if (isElementFocusableNow(cand)) {
+        cand.focus();
+        return;
+      }
+    }
+  }
+
+  function pushManagedImportDialog(entry) {
+    pruneClosedImportDialogStack();
+    for (var i = importDialogStack.length - 1; i >= 0; i--) {
+      if (importDialogStack[i].element === entry.element) {
+        if (!entry.opener && importDialogStack[i].opener) entry.opener = importDialogStack[i].opener;
+        importDialogStack.splice(i, 1);
+      }
+    }
+    importDialogStack.push(entry);
+  }
+
+  function popManagedImportDialog(dialogEl) {
+    var removed = null;
+    for (var i = importDialogStack.length - 1; i >= 0; i--) {
+      if (importDialogStack[i].element === dialogEl) {
+        removed = importDialogStack.splice(i, 1)[0];
+        break;
+      }
+    }
+    pruneClosedImportDialogStack();
+    return removed;
+  }
+
+  function closeDynamicNestedSubDialog(subEl, parentEntry) {
+    if (!subEl) return;
+    if (subEl.id === "modal-csv-export-warn") {
+      closeCsvExportWarningModal("escape");
+      return;
+    }
+    if (subEl.tagName === "DIALOG" && typeof subEl.close === "function") {
+      subEl.close("escape");
+    } else {
+      var closeBtn = subEl.querySelector("[data-close-modal], [data-close-dialog], [data-dialog-close]");
+      if (closeBtn && !isDisabledForFocus(closeBtn, subEl) && !isElementHiddenForFocus(closeBtn, subEl)) {
+        closeBtn.click();
+      }
+      if (isDialogElementOpen(subEl)) {
+        if (subEl.classList && subEl.classList.contains("open")) {
+          subEl.classList.remove("open");
+        } else {
+          subEl.hidden = true;
+        }
+      }
+    }
+    var restoreTarget = (lastFocusedInImportDialog && parentEntry && isNodeInside(parentEntry.element, lastFocusedInImportDialog) && isElementFocusableNow(lastFocusedInImportDialog))
+      ? lastFocusedInImportDialog
+      : null;
+    restoreFocusAfterDialogClose(restoreTarget, parentEntry);
+  }
+
+  function handleImportDialogKeydown(ev) {
+    if (!ev || ev.isComposing) return;
+    var top = getTopmostImportDialog();
+    if (!top) return;
+
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+      ev._starmapDialogHandled = true;
+      if (top.isDynamicNested) {
+        closeDynamicNestedSubDialog(top.element, top.parentEntry);
+      } else if (typeof top.onClose === "function") {
+        top.onClose("escape");
+      } else {
+        if (top.element.classList) top.element.classList.remove("open");
+        var popped = popManagedImportDialog(top.element);
+        var nextTop = importDialogStack.length ? importDialogStack[importDialogStack.length - 1] : null;
+        restoreFocusAfterDialogClose(popped && popped.opener, nextTop);
+      }
+      return;
+    }
+
+    if (ev.key === "Tab" && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev._starmapDialogHandled = true;
+      var focusables = getFocusableElements(top.element);
+      if (!focusables.length) {
+        focusDialogContainer(top.element);
+        return;
+      }
+      var active = document.activeElement;
+      var idx = focusables.indexOf(active);
+      if (idx >= 0) {
+        var nextIdx = (idx + (ev.shiftKey ? -1 : 1) + focusables.length) % focusables.length;
+        focusables[nextIdx].focus();
+        return;
+      }
+      if (active && isNodeInside(top.element, active) && active !== top.element && typeof active.compareDocumentPosition === "function") {
+        if (ev.shiftKey) {
+          for (var p = focusables.length - 1; p >= 0; p--) {
+            if (active.compareDocumentPosition(focusables[p]) & 2) {
+              focusables[p].focus();
+              return;
+            }
+          }
+          focusables[focusables.length - 1].focus();
+          return;
+        }
+        for (var n = 0; n < focusables.length; n++) {
+          if (active.compareDocumentPosition(focusables[n]) & 4) {
+            focusables[n].focus();
+            return;
+          }
+        }
+        focusables[0].focus();
+        return;
+      }
+      (ev.shiftKey ? focusables[focusables.length - 1] : focusables[0]).focus();
+    }
+  }
+
+  function handleImportDialogFocusIn(ev) {
+    var top = getTopmostImportDialog();
+    if (!top) return;
+    var target = (ev && ev.target) || document.activeElement;
+    if (!target || target === document || target === window) return;
+    if (isNodeInside(top.element, target)) {
+      if (!top.isDynamicNested && top.id === "modal-import" && target !== top.element) {
+        lastFocusedInImportDialog = target;
+      }
+      return;
+    }
+    focusInitialInDialog(top.element, top.preferredFocusSelector);
+  }
+
+  function sanitizeImportErrorMessage(rawMessage) {
+    var text = String(rawMessage || "").trim();
+    if (!text) return "";
+    var isEn = appState.locale === "en";
+    if (text.indexOf("备份 JSON 解析失败") === 0) {
+      return isEn
+        ? "Backup JSON parse failed. Check the .starmap.json file syntax and retry."
+        : "备份 JSON 解析失败，请检查 .starmap.json 文件语法后重试。";
+    }
+    if (text.indexOf("不支持的备份文件格式") === 0) {
+      return isEn
+        ? "Unsupported backup file format. Choose a valid StarMap backup file."
+        : "不支持的备份文件格式，请确认文件为有效的 StarMap 备份。";
+    }
+    if (text.indexOf("JSON 格式解析失败") === 0 || /is not valid JSON/i.test(text)) {
+      return isEn
+        ? "JSON parse failed. Check the file or text syntax and retry."
+        : "JSON 格式解析失败，请检查文件或文本语法后重试。";
+    }
+    // Strip raw cell fragments from CSV structural error notices so failed sources are not echoed
+    text = text.replace(/存在非空值「[^」]*」/g, "存在非空值");
+    return text;
+  }
+
+  function clearImportLiveRegions(opts) {
+    var options = opts && typeof opts === "object" ? opts : {};
+    var alertNode = el("imp-live-alert");
+    var politeNode = el("imp-live-polite");
+    if (alertNode && options.alert !== false) alertNode.textContent = "";
+    if (politeNode && options.polite !== false) politeNode.textContent = "";
+  }
+
+  function announceImportStatus(message, isAlert) {
+    var raw = String(message || "").trim();
+    var text = isAlert ? sanitizeImportErrorMessage(raw) : raw;
+    var alertNode = el("imp-live-alert");
+    var politeNode = el("imp-live-polite");
+    if (isAlert) {
+      if (politeNode) politeNode.textContent = "";
+      if (alertNode) alertNode.textContent = text;
+    } else {
+      if (alertNode) alertNode.textContent = "";
+      if (politeNode) politeNode.textContent = text;
+    }
+  }
+
+  function syncImportA11yLocale() {
+    var isEn = appState.locale === "en";
+    var closeImp = el("btn-imp-close");
+    if (closeImp) closeImp.setAttribute("aria-label", isEn ? "Close import and backup dialog" : "关闭导入与备份弹窗");
+    var closeCsv = el("btn-csv-warn-close");
+    if (closeCsv) closeCsv.setAttribute("aria-label", isEn ? "Close CSV export notice dialog" : "关闭 CSV 导出前说明");
+    var tabs = el("import-tabs");
+    if (tabs) tabs.setAttribute("aria-label", isEn ? "Import and backup modes" : "导入与备份方式");
+    var targetSel = el("imp-target-layer");
+    if (targetSel) targetSel.setAttribute("aria-label", isEn ? "Target import layer" : "导入目标图层");
+    var cols = el("imp-file-columns");
+    if (cols) cols.setAttribute("aria-label", isEn ? "CSV column import destinations" : "CSV 列导入去向设置");
+    var pdfPanel = el("imp-pdf-panel");
+    if (pdfPanel) pdfPanel.setAttribute("aria-label", isEn ? "PDF parse result" : "PDF 解析结果");
+    var recPanel = el("imp-photo-recovery");
+    if (recPanel) recPanel.setAttribute("aria-label", isEn ? "Pending photo media recovery list" : "待补照片恢复清单");
+    var photoPrev = el("imp-photo-preview");
+    if (photoPrev) photoPrev.setAttribute("aria-label", isEn ? "Parsed photo preview list" : "待导入照片预览列表");
+    var filePrev = el("imp-file-preview");
+    if (filePrev) filePrev.setAttribute("aria-label", isEn ? "Parsed records preview list" : "待导入记录预览列表");
+  }
+
+  function syncBackupRestoreButtonA11y() {
+    var btn = el("btn-bak-restore-commit");
+    var reasonEl = el("imp-backup-restore-reason");
+    if (!btn) return;
+    var isEn = appState.locale === "en";
+    var reason = "";
+    if (failed) {
+      reason = isEn
+        ? "Local storage writes are locked; reopen the library before restoring a backup."
+        : "本机存储写入已锁定，暂无法恢复备份，请重新打开资料库核对。";
+    } else if (backupRestoreDraft && backupRestoreDraft.status === "committing") {
+      reason = isEn ? "Backup restore is currently running." : "正在执行无损恢复，请稍候。";
+    } else if (!backupRestoreDraft || backupRestoreDraft.status !== "ready") {
+      reason = isEn
+        ? "Choose and validate a .starmap.json backup file first to enable restore."
+        : "请先选择并校验有效的 .starmap.json 备份文件后再确认恢复。";
+    }
+    if (reasonEl) {
+      reasonEl.hidden = !reason;
+      reasonEl.textContent = reason;
+    }
+    if (btn.disabled && reason) {
+      btn.setAttribute("aria-describedby", "imp-backup-restore-reason");
+      btn.title = reason;
+    } else {
+      btn.setAttribute("aria-describedby", "imp-backup-restore-summary");
+      btn.title = "";
+    }
+  }
+
   function createEmptyImportBatch(kind) {
     return {
       kind: kind,
@@ -7036,15 +7563,37 @@
   function setImportStatusBanner(kind, message, level) {
     var node = el(kind === "photos" ? "imp-photo-status" : "imp-file-status");
     if (!node) return;
+    var isError = level === "error";
+    var pasteEl = kind === "file" ? el("import-data-paste") : null;
     if (!message) {
       node.hidden = true;
       node.textContent = "";
       node.classList.remove("error");
+      node.setAttribute("role", "status");
+      node.setAttribute("aria-live", "polite");
+      if (pasteEl) {
+        pasteEl.removeAttribute("aria-invalid");
+        pasteEl.removeAttribute("aria-describedby");
+      }
+      clearImportLiveRegions({ alert: true, polite: false });
       return;
     }
+    var safeMsg = isError ? sanitizeImportErrorMessage(message) : String(message);
     node.hidden = false;
-    node.textContent = message;
-    node.classList.toggle("error", level === "error");
+    node.textContent = safeMsg;
+    node.classList.toggle("error", isError);
+    node.setAttribute("role", isError ? "alert" : "status");
+    node.setAttribute("aria-live", isError ? "assertive" : "polite");
+    if (pasteEl) {
+      if (isError) {
+        pasteEl.setAttribute("aria-invalid", "true");
+        pasteEl.setAttribute("aria-describedby", "imp-file-status");
+      } else {
+        pasteEl.removeAttribute("aria-invalid");
+        pasteEl.setAttribute("aria-describedby", "imp-file-status");
+      }
+    }
+    announceImportStatus(safeMsg, isError);
   }
 
   function clearImportFileColumnsUi() {
@@ -7162,8 +7711,18 @@
         '<span>' + plan.length + (isEn ? " cols" : " 列") + '</span>' +
       '</div>';
 
-    var rowsHtml = plan.map(function (item) {
+    var activeColFocus = null;
+    var activeEl = document.activeElement;
+    if (activeEl && isNodeInside(box, activeEl)) {
+      if (activeEl.hasAttribute("data-imp-col")) activeColFocus = { attr: "data-imp-col", val: activeEl.getAttribute("data-imp-col") };
+      else if (activeEl.hasAttribute("data-imp-col-mode")) activeColFocus = { attr: "data-imp-col-mode", val: activeEl.getAttribute("data-imp-col-mode") };
+      else if (activeEl.hasAttribute("data-imp-col-target")) activeColFocus = { attr: "data-imp-col-target", val: activeEl.getAttribute("data-imp-col-target") };
+      else if (activeEl.hasAttribute("data-imp-col-type")) activeColFocus = { attr: "data-imp-col-type", val: activeEl.getAttribute("data-imp-col-type") };
+    }
+
+    var rowsHtml = plan.map(function (item, idx) {
       var col = item.column;
+      var descId = "imp-col-desc-" + idx;
       var activeChecked = item.mode !== "ignore" ? " checked" : "";
       var hasErr = Boolean(item.error || item.mode === "unassigned");
       var sampleHint = Array.isArray(item.samples) && item.samples.length
@@ -7183,10 +7742,10 @@
               return '<option value="' + escapeHtml(t.key) + '">' + escapeHtml(t.label + " (" + t.key + ")") + '</option>';
             }).join("")
           : '<option value="">无同类型已有字段</option>';
-        extraCtrl = '<select class="imp-col-select" data-imp-col-target="' + escapeHtml(col) + '" aria-label="目标字段">' + targetOpts + '</select>';
+        extraCtrl = '<select class="imp-col-select" data-imp-col-target="' + escapeHtml(col) + '" aria-label="' + escapeHtml(isEn ? ("Target field for column " + col) : ("列「" + col + "」目标字段")) + '" aria-describedby="' + descId + '"' + (hasErr ? ' aria-invalid="true"' : '') + '>' + targetOpts + '</select>';
       } else if (item.mode === "create") {
         extraCtrl =
-          '<select class="imp-col-select" data-imp-col-type="' + escapeHtml(col) + '" aria-label="新建字段类型">' +
+          '<select class="imp-col-select" data-imp-col-type="' + escapeHtml(col) + '" aria-label="' + escapeHtml(isEn ? ("New field type for column " + col) : ("列「" + col + "」新建字段类型")) + '" aria-describedby="' + descId + '">' +
             creatableTypes.map(function (pair) {
               return '<option value="' + pair[0] + '">' + pair[1] + '</option>';
             }).join("") +
@@ -7195,16 +7754,16 @@
       var descText = item.error ? ("⚠ " + item.error) : (item.explanation || "");
       return (
         '<div class="imp-col-row' + (hasErr ? ' has-error' : '') + '" data-imp-col-row="' + escapeHtml(col) + '" data-imp-col-mode-state="' + escapeHtml(item.mode) + '">' +
-          '<input type="checkbox" data-imp-col="' + escapeHtml(col) + '"' + activeChecked + ' />' +
+          '<input type="checkbox" data-imp-col="' + escapeHtml(col) + '" aria-label="' + escapeHtml(isEn ? ("Include column " + col) : ("包含列「" + col + "」")) + '" aria-describedby="' + descId + '"' + activeChecked + ' />' +
           '<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' +
             '<strong>' + escapeHtml(col) + '</strong>' +
             '<span style="color:var(--ink-muted);font-size:10.5px;">' + escapeHtml(sampleHint) + '</span>' +
           '</div>' +
           '<div class="imp-col-controls">' +
-            '<select class="imp-col-select" data-imp-col-mode="' + escapeHtml(col) + '" aria-label="列去向">' + modeOpts + '</select>' +
+            '<select class="imp-col-select" data-imp-col-mode="' + escapeHtml(col) + '" aria-label="' + escapeHtml(isEn ? ("Destination for column " + col) : ("列「" + col + "」导入去向")) + '" aria-describedby="' + descId + '"' + (hasErr ? ' aria-invalid="true"' : '') + '>' + modeOpts + '</select>' +
             extraCtrl +
           '</div>' +
-          '<div class="imp-col-desc' + (hasErr ? ' error' : '') + '" data-imp-col-desc="' + escapeHtml(col) + '">' + escapeHtml(descText) + '</div>' +
+          '<div id="' + descId + '" class="imp-col-desc' + (hasErr ? ' error' : '') + '" data-imp-col-desc="' + escapeHtml(col) + '"' + (hasErr ? ' role="alert"' : '') + '>' + escapeHtml(descText) + '</div>' +
         '</div>'
       );
     }).join("");
@@ -7251,6 +7810,13 @@
         };
       }
     });
+
+    if (activeColFocus) {
+      var escapedVal = String(activeColFocus.val || "").replace(/"/g, '\\"');
+      var restoredCtrl = box.querySelector('[' + activeColFocus.attr + '="' + escapedVal + '"]') ||
+        box.querySelector('[data-imp-col-mode="' + escapedVal + '"]');
+      if (restoredCtrl && typeof restoredCtrl.focus === "function") restoredCtrl.focus();
+    }
   }
 
   function syncLegacyPendingArrays(kind) {
@@ -7302,9 +7868,22 @@
     syncImportTargetLayerSelect();
     fileReadSeq++;
     photoReadSeq++;
+    var hadAnyBatch = importState.file.items.length > 0 || importState.photos.items.length > 0;
     invalidateImportBatch("file", reason || "layer_changed");
     invalidateImportBatch("photos", reason || "layer_changed");
     renderBackupExportNotice();
+    var modal = el("modal-import");
+    if (modal && modal.classList.contains("open")) {
+      var targetLayer = getImportTargetLayer();
+      var targetName = (targetLayer && targetLayer.displayName) || "";
+      if (targetName) {
+        var isEn = appState.locale === "en";
+        var msg = isEn
+          ? ("Import target layer set to \"" + targetName + "\"" + (hadAnyBatch ? ". Previous preview invalidated; re-parse before importing." : "."))
+          : ("已切换导入目标图层为「" + targetName + "」" + (hadAnyBatch ? "，旧预览批次已作废，请重新解析预览。" : "。"));
+        announceImportStatus(msg, false);
+      }
+    }
   }
 
   function onWorkspaceAppliedForImport() {
@@ -7330,15 +7909,23 @@
   function setBackupStatusBanner(message, level) {
     var node = el("imp-backup-status");
     if (!node) return;
+    var isError = level === "error";
     if (!message) {
       node.hidden = true;
       node.textContent = "";
       node.classList.remove("error");
+      node.setAttribute("role", "status");
+      node.setAttribute("aria-live", "polite");
+      clearImportLiveRegions({ alert: true, polite: false });
       return;
     }
+    var safeMsg = isError ? sanitizeImportErrorMessage(message) : String(message);
     node.hidden = false;
-    node.textContent = message;
-    node.classList.toggle("error", level === "error");
+    node.textContent = safeMsg;
+    node.classList.toggle("error", isError);
+    node.setAttribute("role", isError ? "alert" : "status");
+    node.setAttribute("aria-live", isError ? "assertive" : "polite");
+    announceImportStatus(safeMsg, isError);
   }
 
   function clearBackupRestoreDraft(message, level) {
@@ -7351,10 +7938,32 @@
     if (btn) btn.disabled = true;
     if (el("import-backup-file")) el("import-backup-file").value = "";
     setBackupStatusBanner(message || "", level);
+    syncBackupRestoreButtonA11y();
   }
 
-  function closeImportModal(reason) {
+  function closeCsvExportWarningModal(reason, opts) {
+    var options = opts && typeof opts === "object" ? opts : {};
+    csvWarnOpenSeq++;
+    pendingCsvExportLayerId = null;
+    var m = el("modal-csv-export-warn");
+    var wasOpen = Boolean(m && m.classList.contains("open"));
+    if (m) m.classList.remove("open");
+    var popped = popManagedImportDialog(m);
+    if (wasOpen && options.restoreFocus !== false) {
+      var nextTop = importDialogStack.length ? importDialogStack[importDialogStack.length - 1] : null;
+      restoreFocusAfterDialogClose(popped && popped.opener, nextTop);
+    }
+    return reason || "closed";
+  }
+
+  function closeImportModal(reason, opts) {
+    var options = opts && typeof opts === "object" ? opts : {};
     var modal = el("modal-import");
+    var wasOpen = Boolean(modal && modal.classList.contains("open"));
+    // If the CSV warning sub-dialog is stacked above #modal-import, clear it silently first
+    if (el("modal-csv-export-warn") && el("modal-csv-export-warn").classList.contains("open")) {
+      closeCsvExportWarningModal("parent_closed", { restoreFocus: false });
+    }
     importSessionId++;
     fileReadSeq++;
     photoReadSeq++;
@@ -7366,7 +7975,14 @@
     clearImportSourceInputs();
     invalidateImportBatch("file", "session_closed");
     invalidateImportBatch("photos", "session_closed");
+    clearImportLiveRegions();
     if (modal) modal.classList.remove("open");
+    var popped = popManagedImportDialog(modal);
+    lastFocusedInImportDialog = null;
+    if (wasOpen && options.restoreFocus !== false) {
+      var nextTop = importDialogStack.length ? importDialogStack[importDialogStack.length - 1] : null;
+      restoreFocusAfterDialogClose(popped && popped.opener, nextTop);
+    }
     return reason || "closed";
   }
 
@@ -7418,9 +8034,14 @@
     node.textContent = "导出前说明：" + report.summary;
   }
 
-  async function openCsvExportWarningModal(layerId) {
+  async function openCsvExportWarningModal(layerId, opts) {
+    var m = el("modal-csv-export-warn");
+    var opener = resolveDialogOpener(opts, m);
+    var myOpenSeq = ++csvWarnOpenSeq;
     pendingCsvExportLayerId = layerId || appState.activeLayerId;
     var report = await inspectCsvExportAsync(pendingCsvExportLayerId);
+    if (myOpenSeq !== csvWarnOpenSeq) return report;
+    syncImportA11yLocale();
     var sumEl = el("csv-warn-summary");
     var listEl = el("csv-warn-list");
     if (sumEl && report) sumEl.textContent = report.summary;
@@ -7429,8 +8050,17 @@
         return '<li><strong>' + escapeHtml(item.label) + '</strong>：' + escapeHtml(item.detail) + '</li>';
       }).join("");
     }
-    var m = el("modal-csv-export-warn");
-    if (m) m.classList.add("open");
+    if (m) {
+      m.classList.add("open");
+      pushManagedImportDialog({
+        element: m,
+        id: "modal-csv-export-warn",
+        opener: opener,
+        preferredFocusSelector: "#btn-csv-warn-cancel",
+        onClose: function (reason) { closeCsvExportWarningModal(reason); }
+      });
+      focusInitialInDialog(m, "#btn-csv-warn-cancel");
+    }
     return report;
   }
 
@@ -7550,8 +8180,9 @@
     var wsRef = ctx ? ctx.workspaceRef : workspace;
     var parsed = localIO.parseWorkspaceBackupJson(text);
     if (!parsed.ok) {
-      clearBackupRestoreDraft(parsed.error || "无效的备份文件", "error");
-      showToast(parsed.error || "无效的备份文件");
+      var safeBakErr = sanitizeImportErrorMessage(parsed.error || "无效的备份文件");
+      clearBackupRestoreDraft(safeBakErr, "error");
+      showToast(safeBakErr);
       return parsed;
     }
     backupRestoreDraft = {
@@ -7577,6 +8208,8 @@
     }
     if (btn) btn.disabled = failed;
     setBackupStatusBanner("");
+    syncBackupRestoreButtonA11y();
+    if (summary && summary.textContent) announceImportStatus(summary.textContent, false);
     return parsed;
   }
 
@@ -7707,6 +8340,7 @@
     var parsed = backupRestoreDraft.parsed;
     backupRestoreDraft.status = "committing";
     if (el("btn-bak-restore-commit")) el("btn-bak-restore-commit").disabled = true;
+    syncBackupRestoreButtonA11y();
     try {
       var report = await restoreParsedBackup(parsed);
       closeImportModal("committed");
@@ -7730,9 +8364,10 @@
     return commitBackupRestore();
   }
 
-  function openImportModal(tab) {
+  function openImportModal(tab, opts) {
     var modal = el("modal-import");
     var wasOpen = Boolean(modal && modal.classList.contains("open"));
+    var opener = wasOpen ? null : resolveDialogOpener(opts, modal);
     if (!wasOpen) {
       importSessionId++;
       fileReadSeq++;
@@ -7745,12 +8380,27 @@
       clearImportSourceInputs();
       invalidateImportBatch("file", "clear");
       invalidateImportBatch("photos", "clear");
+      clearImportLiveRegions();
     }
+    syncImportA11yLocale();
     syncImportTargetLayerSelect();
     setImportTab(tab || "photos");
     renderPhotoRecoveryPanel();
     renderBackupExportNotice();
-    if (modal) modal.classList.add("open");
+    syncBackupRestoreButtonA11y();
+    if (modal) {
+      modal.classList.add("open");
+      if (!wasOpen) {
+        pushManagedImportDialog({
+          element: modal,
+          id: "modal-import",
+          opener: opener,
+          preferredFocusSelector: "#import-tabs [data-imp-tab].active",
+          onClose: function (reason) { closeImportModal(reason); }
+        });
+      }
+      focusInitialInDialog(modal, "#import-tabs [data-imp-tab].active");
+    }
   }
 
   function setImportTab(tabKey) {
@@ -7758,6 +8408,7 @@
     var prevBtn = document.querySelector("#import-tabs [data-imp-tab].active");
     var prevKey = prevBtn ? prevBtn.getAttribute("data-imp-tab") : null;
     if (prevKey && prevKey !== k) {
+      clearImportLiveRegions();
       if (prevKey === "file" && importState.file.status !== "empty") {
         fileReadSeq++;
         invalidateImportBatch("file", "source_switched");
@@ -7770,15 +8421,26 @@
       }
     }
     document.querySelectorAll("#import-tabs [data-imp-tab]").forEach(function (b) {
-      b.classList.toggle("active", b.getAttribute("data-imp-tab") === k);
+      var isActive = b.getAttribute("data-imp-tab") === k;
+      b.classList.toggle("active", isActive);
+      b.setAttribute("aria-selected", isActive ? "true" : "false");
     });
     ["photos", "file", "backup"].forEach(function (pane) {
       var node = el("imp-pane-" + pane);
-      if (node) node.classList.toggle("active", pane === k);
+      if (node) {
+        var isPaneActive = pane === k;
+        node.classList.toggle("active", isPaneActive);
+        node.hidden = !isPaneActive;
+      }
     });
     var targetBar = el("imp-target-bar");
     if (targetBar) targetBar.hidden = k === "backup";
-    if (k === "backup") renderBackupExportNotice();
+    if (k === "backup") {
+      renderBackupExportNotice();
+      syncBackupRestoreButtonA11y();
+    } else {
+      renderImportPreviewForKind(k);
+    }
   }
 
   function normalizeImportCompareTitle(raw) {
@@ -7900,6 +8562,49 @@
     };
   }
 
+  function describeImportCommitReason(kind, batch, stats) {
+    var isEn = appState.locale === "en";
+    if (failed) {
+      return isEn
+        ? "Local storage writes are locked. Reopen the library to verify before importing."
+        : "本机存储写入已锁定，暂无法确认导入，请重新打开资料库核对。";
+    }
+    if (importCommitInFlight || (batch && batch.status === "committing")) {
+      return isEn
+        ? "Saving this import batch; please wait."
+        : "正在保存当前导入批次，请稍候。";
+    }
+    if (batch && batch.status === "receipt_unknown") {
+      return isEn
+        ? "Storage receipt unconfirmed. Activate Verify Receipt to check disk rows read-only without duplicating records."
+        : "上次写入回执不明，点击「核对写入状态」将先只读检查已落盘记录，避免重复写入。";
+    }
+    if (batch && batch.status === "failed") {
+      return isEn
+        ? "Previous write failed. Activate Retry Import to reuse the same batch IDs without duplicating records."
+        : "上次保存未成功，可点击「重试导入」沿用原批次 ID 安全重试，不会重复入库。";
+    }
+    if (!batch || !batch.items || !batch.items.length) {
+      if (batch && batch.status === "invalidated" && batch.invalidReason) {
+        return describeInvalidReason(batch.invalidReason);
+      }
+      if (kind === "photos") {
+        return isEn
+          ? "No photos parsed yet. Choose photos or a photo folder to enable import."
+          : "尚未选择并解析照片，请先选择照片或文件夹后再确认导入。";
+      }
+      return isEn
+        ? "No parsed preview ready. Choose a file or paste text and click Parse & Preview first."
+        : "尚未解析可导入记录，请先选择文件或粘贴文本并点击「解析并预览」。";
+    }
+    if (stats.selected === 0) {
+      return isEn
+        ? "0 items selected. Check at least one record to enable import."
+        : "当前已选 0 条记录，请至少勾选 1 条后再确认导入。";
+    }
+    return "";
+  }
+
   function renderImportPreviewForKind(kind) {
     var batch = importState[kind];
     var isPhoto = kind === "photos";
@@ -7910,6 +8615,11 @@
     var prevBtn = el(isPhoto ? "btn-imp-photo-prev" : "btn-imp-file-prev");
     var nextBtn = el(isPhoto ? "btn-imp-photo-next" : "btn-imp-file-next");
     var pageInfoEl = el(isPhoto ? "imp-photo-page-info" : "imp-file-page-info");
+    var reasonEl = el(isPhoto ? "imp-photos-commit-reason" : "imp-file-commit-reason");
+    var statusId = isPhoto ? "imp-photo-status" : "imp-file-status";
+    var statusEl = el(statusId);
+    var reasonId = isPhoto ? "imp-photos-commit-reason" : "imp-file-commit-reason";
+    var summaryId = isPhoto ? "imp-photo-summary" : "imp-file-summary";
     if (!listEl || !btn) return;
 
     var items = batch && Array.isArray(batch.items) ? batch.items : [];
@@ -7918,15 +8628,32 @@
     var targetLayer = getImportTargetLayer(batch.targetLayerId || getImportTargetLayerId());
     var targetName = (targetLayer && targetLayer.displayName) || "";
 
+    var activeRowIdx = null;
+    var activeElBefore = document.activeElement;
+    if (activeElBefore && isNodeInside(listEl, activeElBefore) && activeElBefore.hasAttribute("data-imp-idx")) {
+      activeRowIdx = activeElBefore.getAttribute("data-imp-idx");
+    }
+
     if (!items.length) {
       if (sumEl) { sumEl.hidden = true; sumEl.textContent = ""; }
       if (ctrlEl) ctrlEl.hidden = true;
       listEl.innerHTML = "";
-      if (prevBtn) prevBtn.disabled = true;
-      if (nextBtn) nextBtn.disabled = true;
+      if (prevBtn) { prevBtn.disabled = true; prevBtn.title = ""; }
+      if (nextBtn) { nextBtn.disabled = true; nextBtn.title = ""; }
       if (pageInfoEl) pageInfoEl.textContent = "";
       btn.disabled = true;
       btn.textContent = tr("impCommitBtn", isEn ? "Import into Active Layer" : "确认导入到当前图层");
+      var emptyReason = describeImportCommitReason(kind, batch, stats);
+      if (reasonEl) {
+        reasonEl.hidden = !emptyReason;
+        reasonEl.textContent = emptyReason;
+      }
+      var emptyDescIds = [];
+      if (emptyReason && reasonEl) emptyDescIds.push(reasonId);
+      if (statusEl && !statusEl.hidden && statusEl.textContent) emptyDescIds.push(statusId);
+      if (emptyDescIds.length) btn.setAttribute("aria-describedby", emptyDescIds.join(" "));
+      else btn.removeAttribute("aria-describedby");
+      btn.title = emptyReason || "";
       return;
     }
 
@@ -7963,8 +8690,16 @@
     }
 
     if (ctrlEl) ctrlEl.hidden = false;
-    if (prevBtn) prevBtn.disabled = batch.page <= 0;
-    if (nextBtn) nextBtn.disabled = batch.page >= totalPages - 1;
+    var atFirstPage = batch.page <= 0;
+    var atLastPage = batch.page >= totalPages - 1;
+    if (prevBtn) {
+      prevBtn.disabled = atFirstPage;
+      prevBtn.title = atFirstPage ? (isEn ? "Already on first page" : "当前已是第 1 页") : "";
+    }
+    if (nextBtn) {
+      nextBtn.disabled = atLastPage;
+      nextBtn.title = atLastPage ? (isEn ? "Already on last page" : "当前已是最后一页") : "";
+    }
     if (pageInfoEl) {
       pageInfoEl.textContent = isEn
         ? ("Page " + (batch.page + 1) + "/" + totalPages + " (" + (start + 1) + "–" + end + " of " + items.length + ")")
@@ -7984,9 +8719,12 @@
         ? ('<span class="imp-review-badge" title="' + escapeHtml(it.reviewReasons.join("；")) + '">' +
             escapeHtml(isEn ? "Review" : "需核对") + '</span>')
         : "";
+      var rowAriaLabel = (isEn ? ("Select item #" + (globalIdx + 1) + ": ") : ("选择第 #" + (globalIdx + 1) + " 条：")) +
+        (it.title || "") + "，" + coordStr +
+        (it.needsReview && Array.isArray(it.reviewReasons) && it.reviewReasons.length ? ("；" + it.reviewReasons[0]) : "");
       return (
         '<div class="imp-preview-row" data-imp-row="' + globalIdx + '"' + (it.needsReview ? ' data-imp-review="1"' : '') + '>' +
-          '<input type="checkbox" data-imp-idx="' + globalIdx + '" ' + (it.selected !== false ? "checked" : "") + ' />' +
+          '<input type="checkbox" data-imp-idx="' + globalIdx + '" aria-label="' + escapeHtml(rowAriaLabel) + '" ' + (it.selected !== false ? "checked" : "") + ' />' +
           '<span class="imp-row-num">#' + (globalIdx + 1) + '</span>' +
           '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>' + escapeHtml(it.title) + '</strong>' +
             (metaBadge ? (' <span style="color:var(--ink-muted);font-size:11px;">' + escapeHtml(metaBadge) + '</span>') : '') +
@@ -8010,8 +8748,15 @@
         batch.preparedRecords = null;
         batch.commitKey = null;
         renderImportPreviewForKind(kind);
+        var nextSum = el(summaryId);
+        if (nextSum && nextSum.textContent) announceImportStatus(nextSum.textContent, false);
       };
     });
+
+    if (activeRowIdx !== null) {
+      var restoredCb = listEl.querySelector('input[data-imp-idx="' + activeRowIdx + '"]');
+      if (restoredCb && typeof restoredCb.focus === "function") restoredCb.focus();
+    }
 
     var canCommit = !failed && !importCommitInFlight && stats.selected > 0 &&
       (batch.status === "ready" || batch.status === "receipt_unknown" || batch.status === "failed");
@@ -8028,6 +8773,23 @@
         : ("确认导入 " + stats.selected + " 条到当前图层");
     } else {
       btn.textContent = tr("impCommitBtn", isEn ? "Import into Active Layer" : "确认导入到当前图层");
+    }
+
+    var commitReason = describeImportCommitReason(kind, batch, stats);
+    if (reasonEl) {
+      reasonEl.hidden = !commitReason;
+      reasonEl.textContent = commitReason;
+    }
+    var descIds = [];
+    if (statusEl && !statusEl.hidden && statusEl.textContent) descIds.push(statusId);
+    if (commitReason && reasonEl) descIds.push(reasonId);
+    if (sumEl && !sumEl.hidden && sumEl.textContent) descIds.push(summaryId);
+    if (descIds.length) btn.setAttribute("aria-describedby", descIds.join(" "));
+    else btn.removeAttribute("aria-describedby");
+    btn.title = (!canCommit && commitReason) ? commitReason : "";
+
+    if (sumEl && sumEl.textContent && (batch.status === "ready" || batch.status === "empty")) {
+      announceImportStatus(sumEl.textContent, false);
     }
   }
 
@@ -8047,6 +8809,8 @@
     batch.preparedRecords = null;
     batch.commitKey = null;
     renderImportPreviewForKind(kind);
+    var sumEl = el(kind === "photos" ? "imp-photo-summary" : "imp-file-summary");
+    if (sumEl && sumEl.textContent) announceImportStatus(sumEl.textContent, false);
   }
 
   function stepImportPreviewPage(kind, delta) {
@@ -8056,8 +8820,16 @@
     var totalPages = Math.max(1, Math.ceil(batch.items.length / pageSize));
     var nextPage = Math.max(0, Math.min(totalPages - 1, batch.page + delta));
     if (nextPage === batch.page) return;
+    var prevBtn = el(kind === "photos" ? "btn-imp-photo-prev" : "btn-imp-file-prev");
+    var nextBtn = el(kind === "photos" ? "btn-imp-photo-next" : "btn-imp-file-next");
+    var wasPrevFocused = document.activeElement === prevBtn;
+    var wasNextFocused = document.activeElement === nextBtn;
     batch.page = nextPage;
     renderImportPreviewForKind(kind);
+    if (wasPrevFocused && prevBtn && prevBtn.disabled && nextBtn && !nextBtn.disabled) nextBtn.focus();
+    else if (wasNextFocused && nextBtn && nextBtn.disabled && prevBtn && !prevBtn.disabled) prevBtn.focus();
+    var pageInfoEl = el(kind === "photos" ? "imp-photo-page-info" : "imp-file-page-info");
+    if (pageInfoEl && pageInfoEl.textContent) announceImportStatus(pageInfoEl.textContent, false);
   }
 
   function bytesToHex(bytes) {
@@ -8298,7 +9070,7 @@
         '<div class="imp-recovery-row" data-recovery-entry="' + escapeHtml(it.entryId) + '">' +
           '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>' + escapeHtml(it.fileName || it.title) + '</strong></span>' +
           '<span class="mono" style="font-size:10.5px;color:var(--ink-muted);">' + escapeHtml(stLabel) + '</span>' +
-          '<span style="font-size:10.5px;color:var(--amber);">' + escapeHtml(handleTag) + '</span>' +
+          '<span class="imp-recovery-handle-tag">' + escapeHtml(handleTag) + '</span>' +
         '</div>'
       );
     }).join("") + (photoMediaRecoveryItems.length > 30
@@ -8310,13 +9082,13 @@
       '<div class="imp-recovery-head">' +
         '<strong>' + (isEn ? ("Pending Photo Media Recovery (" + photoMediaRecoveryItems.length + ")") : ("待补照片持久化清单（" + photoMediaRecoveryItems.length + " 项）")) + '</strong>' +
         '<div class="imp-recovery-actions">' +
-          '<button id="btn-imp-recovery-retry" class="mini-action-btn" type="button">' + (isEn ? "Retry Missing" : "重试待补项") + '</button>' +
-          '<button id="btn-imp-recovery-reselect" class="btn-primary" type="button" style="height:28px;padding:0 10px;font-size:11.5px;">' + (isEn ? "Reselect Missing Photos" : "重新选择待补照片") + '</button>' +
+          '<button id="btn-imp-recovery-retry" class="mini-action-btn" type="button" aria-describedby="imp-recovery-hint">' + (isEn ? "Retry Missing" : "重试待补项") + '</button>' +
+          '<button id="btn-imp-recovery-reselect" class="btn-primary" type="button" aria-describedby="imp-recovery-hint" style="height:28px;padding:0 10px;font-size:11.5px;">' + (isEn ? "Reselect Missing Photos" : "重新选择待补照片") + '</button>' +
           '<button id="btn-imp-recovery-clear" class="mini-action-btn" type="button">' + (isEn ? "Dismiss List" : "忽略清单") + '</button>' +
         '</div>' +
       '</div>' +
       reportLine +
-      '<div style="font-size:11.5px;color:var(--ink-secondary);line-height:1.5;">' + escapeHtml(extraNotice || handleHint) + '</div>' +
+      '<div id="imp-recovery-hint" role="status" aria-live="polite" style="font-size:11.5px;color:var(--ink-secondary);line-height:1.5;">' + escapeHtml(extraNotice || handleHint) + '</div>' +
       '<div class="imp-recovery-list">' + rowsHtml + '</div>';
 
     var retryBtn = el("btn-imp-recovery-retry");
@@ -9150,13 +9922,17 @@
 
     if (!parsed || !parsed.ok) {
       var keepCols = Boolean(fileColumnDraft && parsed && Array.isArray(parsed.headers) && parsed.headers.length);
+      var safeParseErr = sanitizeImportErrorMessage((parsed && parsed.error) || (appState.locale === "en" ? "Parse failed" : "解析失败"));
+      if (internalCtx && internalCtx.sourceKind === "file" && el("import-data-paste")) {
+        el("import-data-paste").value = "";
+      }
       invalidateImportBatch("file", "parse_failed", {
         keepColumnsUi: keepCols,
         keepColumnDraft: keepCols,
-        statusMessage: (parsed && parsed.error) || (appState.locale === "en" ? "Parse failed" : "解析失败")
+        statusMessage: safeParseErr
       });
       if (keepCols) renderImportFileColumns(fileColumnDraft.headers, fileColumnDraft.selectedColumns, fileColumnDraft.plan);
-      showToast((parsed && parsed.error) || (appState.locale === "en" ? "Parse failed" : "解析失败"));
+      showToast(safeParseErr);
       return parsed;
     }
 
@@ -9628,6 +10404,12 @@
       showToast(errText);
       importCommitInFlight = false;
       renderImportPreviewForKind(kind);
+      var retryCommitBtn = el(kind === "photos" ? "btn-imp-photos-commit" : "btn-imp-file-commit");
+      var impModalErr = el("modal-import");
+      if (impModalErr && impModalErr.classList.contains("open") && retryCommitBtn && !retryCommitBtn.disabled &&
+          !isNodeInside(impModalErr, document.activeElement)) {
+        retryCommitBtn.focus();
+      }
       return 0;
     }
 
@@ -9664,6 +10446,11 @@
             setImportStatusBanner("photos", summaryText, "error");
             renderPhotoRecoveryPanel();
             showToast(summaryText);
+            var impModalRec = el("modal-import");
+            if (impModalRec && impModalRec.classList.contains("open") && !isNodeInside(impModalRec, document.activeElement)) {
+              var recFocusBtn = el("btn-imp-recovery-retry") || el("btn-imp-recovery-reselect");
+              if (recFocusBtn && typeof recFocusBtn.focus === "function") recFocusBtn.focus();
+            }
           }
           renderAll();
           if (appState.view === "map") fitGlobeToPlaced(true);
@@ -10265,7 +11052,7 @@
     var railBtnCompare = document.getElementById("rail-btn-compare");
     if (railBtnCompare) railBtnCompare.addEventListener("click", function () { openCompareModal(); });
     var railBtnImport = document.getElementById("rail-btn-import");
-    if (railBtnImport) railBtnImport.addEventListener("click", function () { openImportModal("photos"); });
+    if (railBtnImport) railBtnImport.addEventListener("click", function () { openImportModal("photos", { triggerEl: railBtnImport }); });
     var railBtnSettings = document.getElementById("rail-btn-settings");
     if (railBtnSettings) railBtnSettings.addEventListener("click", openSettingsModal);
     var btnTopShare = el("btn-top-share");
@@ -10522,7 +11309,7 @@
     var btnTblLs = el("btn-table-layer-settings");
     if (btnTblLs) btnTblLs.addEventListener("click", function () { openLayerSettingsModal(); });
     var btnTblImp = el("btn-table-import");
-    if (btnTblImp) btnTblImp.addEventListener("click", function () { openImportModal("file"); });
+    if (btnTblImp) btnTblImp.addEventListener("click", function () { openImportModal("file", { triggerEl: btnTblImp }); });
     var btnTblExp = el("btn-table-export");
     var expPop = el("export-layer-popover");
     if (btnTblExp && expPop) btnTblExp.addEventListener("click", function (ev) {
@@ -10532,7 +11319,7 @@
       expPop.style.top = (rect.bottom + 6) + "px";
       expPop.classList.toggle("open");
     });
-    if (el("exp-layer-csv")) el("exp-layer-csv").onclick = function () { expPop.classList.remove("open"); openCsvExportWarningModal(); };
+    if (el("exp-layer-csv")) el("exp-layer-csv").onclick = function () { expPop.classList.remove("open"); openCsvExportWarningModal(undefined, { triggerEl: btnTblExp }); };
     if (el("exp-layer-geojson")) el("exp-layer-geojson").onclick = function () { expPop.classList.remove("open"); exportActiveLayer("geojson"); };
     if (el("exp-workspace-json")) el("exp-workspace-json").onclick = function () { expPop.classList.remove("open"); exportFullBackup(); };
 
@@ -10544,11 +11331,11 @@
     if (el("ctx-export-layer")) el("ctx-export-layer").onclick = function () {
       el("layer-ctx-menu").classList.remove("open");
       if (pendingLayerCtxId) selectLayer(pendingLayerCtxId);
-      openImportModal("backup");
+      openImportModal("backup", { triggerEl: el("btn-active-layer-picker") || el("rail-btn-import") });
     };
     if (el("btn-settings-open-import")) el("btn-settings-open-import").onclick = function () {
       el("modal-settings").classList.remove("open");
-      openImportModal("photos");
+      openImportModal("photos", { triggerEl: el("btn-top-settings") || el("rail-btn-settings") });
     };
     if (el("btn-settings-open-layer-style")) el("btn-settings-open-layer-style").onclick = function () {
       el("modal-settings").classList.remove("open");
@@ -10570,13 +11357,28 @@
     });
     if (el("ls-summary-field")) el("ls-summary-field").onchange = function () { lsDraft.summaryField = el("ls-summary-field").value; };
     if (el("btn-ls-add-field")) el("btn-ls-add-field").onclick = function () { el("modal-layer-settings").classList.remove("open"); editField(null); };
-    if (el("btn-ls-export-csv")) el("btn-ls-export-csv").onclick = function () { openCsvExportWarningModal(); };
+    if (el("btn-ls-export-csv")) el("btn-ls-export-csv").onclick = function () { openCsvExportWarningModal(undefined, { triggerEl: el("btn-ls-export-csv") }); };
     if (el("btn-ls-export-geojson")) el("btn-ls-export-geojson").onclick = function () { exportActiveLayer("geojson"); };
     if (el("btn-ls-save")) el("btn-ls-save").onclick = saveLayerSettingsModal;
 
     // Import & Backup Modal controls
-    document.querySelectorAll("#import-tabs [data-imp-tab]").forEach(function (btn) {
+    var impTabsList = Array.from(document.querySelectorAll("#import-tabs [data-imp-tab]"));
+    impTabsList.forEach(function (btn, tabIdx) {
       btn.addEventListener("click", function () { setImportTab(btn.getAttribute("data-imp-tab")); });
+      btn.addEventListener("keydown", function (ev) {
+        if (!impTabsList.length) return;
+        var nextIdx = -1;
+        if (ev.key === "ArrowRight") nextIdx = (tabIdx + 1) % impTabsList.length;
+        else if (ev.key === "ArrowLeft") nextIdx = (tabIdx - 1 + impTabsList.length) % impTabsList.length;
+        else if (ev.key === "Home") nextIdx = 0;
+        else if (ev.key === "End") nextIdx = impTabsList.length - 1;
+        if (nextIdx >= 0) {
+          ev.preventDefault();
+          var targetTabBtn = impTabsList[nextIdx];
+          setImportTab(targetTabBtn.getAttribute("data-imp-tab"));
+          if (typeof targetTabBtn.focus === "function") targetTabBtn.focus();
+        }
+      });
     });
     if (el("imp-target-layer")) el("imp-target-layer").onchange = function () {
       var nextLayerId = el("imp-target-layer").value;
@@ -10666,7 +11468,7 @@
     if (el("btn-imp-file-next")) el("btn-imp-file-next").onclick = function () { stepImportPreviewPage("file", 1); };
     if (el("btn-imp-file-cancel")) el("btn-imp-file-cancel").onclick = function () { closeImportModal("cancel"); };
     if (el("btn-imp-file-commit")) el("btn-imp-file-commit").onclick = function () { commitImportBatch("file", false); };
-    if (el("btn-bak-csv")) el("btn-bak-csv").onclick = function () { openCsvExportWarningModal(); };
+    if (el("btn-bak-csv")) el("btn-bak-csv").onclick = function () { openCsvExportWarningModal(undefined, { triggerEl: el("btn-bak-csv") }); };
     if (el("btn-bak-geojson")) el("btn-bak-geojson").onclick = function () { exportActiveLayer("geojson"); };
     if (el("btn-bak-full-export")) el("btn-bak-full-export").onclick = function () { exportFullBackup(); };
     if (el("btn-bak-restore")) el("btn-bak-restore").onclick = function () { el("import-backup-file").value = ""; el("import-backup-file").click(); };
@@ -10679,18 +11481,15 @@
       handleBackupRestoreFile(file);
     };
     if (el("btn-csv-warn-cancel")) el("btn-csv-warn-cancel").onclick = function () {
-      pendingCsvExportLayerId = null;
-      if (el("modal-csv-export-warn")) el("modal-csv-export-warn").classList.remove("open");
+      closeCsvExportWarningModal("cancel");
     };
     if (el("btn-csv-warn-confirm")) el("btn-csv-warn-confirm").onclick = function () {
       var lid = pendingCsvExportLayerId || appState.activeLayerId;
-      pendingCsvExportLayerId = null;
-      if (el("modal-csv-export-warn")) el("modal-csv-export-warn").classList.remove("open");
+      closeCsvExportWarningModal("confirm");
       exportActiveLayer("csv", { layerId: lid, confirmed: true });
     };
     if (el("btn-csv-warn-backup")) el("btn-csv-warn-backup").onclick = function () {
-      pendingCsvExportLayerId = null;
-      if (el("modal-csv-export-warn")) el("modal-csv-export-warn").classList.remove("open");
+      closeCsvExportWarningModal("backup");
       exportFullBackup();
     };
     var topBtnSettings = document.getElementById("btn-top-settings");
@@ -10829,7 +11628,7 @@
     var onbOpenPlaza = document.getElementById("onb-open-plaza");
     if (onbOpenPlaza) onbOpenPlaza.addEventListener("click", function () { setView("plaza"); });
     var onbOpenSettings = document.getElementById("onb-open-settings");
-    if (onbOpenSettings) onbOpenSettings.addEventListener("click", function () { openImportModal("photos"); });
+    if (onbOpenSettings) onbOpenSettings.addEventListener("click", function () { openImportModal("photos", { triggerEl: onbOpenSettings }); });
 
     document.addEventListener("click", function () {
       if (layerPop) layerPop.classList.remove("open");
@@ -10870,12 +11669,14 @@
 
     document.getElementById("btn-toggle-rail").addEventListener("click", function () {
       appState.railOpen = !appState.railOpen;
+      railAutoCollapsedOnNarrow = false;
       closeMobileMenu();
       syncRailVisibility();
     });
 
     document.getElementById("mobile-scrim").addEventListener("click", function () {
       appState.railOpen = false;
+      railAutoCollapsedOnNarrow = false;
       syncRailVisibility();
     });
 
@@ -11067,6 +11868,7 @@
         var id = btn.getAttribute("data-close-modal");
         if (id === "modal-import") { closeImportModal("close"); return; }
         if (id === "modal-checkin") { closeAndResetCheckinModal(false); return; }
+        if (id === "modal-csv-export-warn") { closeCsvExportWarningModal("close"); return; }
         var modal = document.getElementById(id);
         if (modal) modal.classList.remove("open");
       });
@@ -11077,12 +11879,22 @@
         if (ev.target === backdrop) {
           if (backdrop.id === "modal-import") closeImportModal("backdrop");
           else if (backdrop.id === "modal-checkin") closeAndResetCheckinModal(false);
+          else if (backdrop.id === "modal-csv-export-warn") closeCsvExportWarningModal("backdrop");
           else backdrop.classList.remove("open");
         }
       });
     });
 
+    if (narrowScreen && typeof narrowScreen.addEventListener === "function") {
+      narrowScreen.addEventListener("change", function () {
+        handleViewportWidthChange();
+        syncRailVisibility();
+        syncWorkspaceChrome();
+      });
+    }
+
     window.addEventListener("resize", function () {
+      handleViewportWidthChange();
       syncRailVisibility();
       syncWorkspaceChrome();
       if (appState.view==="table" && !document.querySelector(".cell-input") &&
@@ -11093,25 +11905,37 @@
       }
     });
 
+    window.addEventListener("starmap:localechange", syncImportA11yLocale);
+    document.addEventListener("keydown", handleImportDialogKeydown, true);
+    document.addEventListener("focusin", handleImportDialogFocusIn, true);
+
     document.addEventListener("keydown", function (ev) {
+      if (ev.defaultPrevented || ev._starmapDialogHandled) return;
       if (ev.key === "Escape") {
+        var openModals = document.querySelectorAll(".modal-backdrop.open");
+        if (openModals.length) {
+          var topModal = openModals[openModals.length - 1];
+          ev.preventDefault();
+          if (topModal.id === "modal-import") closeImportModal("escape");
+          else if (topModal.id === "modal-csv-export-warn") closeCsvExportWarningModal("escape");
+          else if (topModal.id === "modal-checkin") closeAndResetCheckinModal(false);
+          else topModal.classList.remove("open");
+          return;
+        }
         setPickLocationMode(false);
         closeMobileMenu();
-        document.querySelectorAll(".modal-backdrop.open").forEach(function (m) {
-          if (m.id === "modal-import") closeImportModal("escape");
-          else if (m.id === "modal-checkin") closeAndResetCheckinModal(false);
-          else m.classList.remove("open");
-        });
         var pop = document.getElementById("active-layer-popover");
         if (pop) pop.classList.remove("open");
         var ctx = document.getElementById("layer-ctx-menu");
         if (ctx) ctx.classList.remove("open");
       }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+        if (getTopmostImportDialog()) return;
         ev.preventDefault();
         openCommandPalette(appState.search || "");
       }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z" && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "TEXTAREA") {
+        if (getTopmostImportDialog()) return;
         ev.preventDefault();
         triggerUndo();
       }
