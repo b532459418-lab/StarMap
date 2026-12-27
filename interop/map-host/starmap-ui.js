@@ -49,6 +49,7 @@
   var cmdSearchTimer = null;
   var cmdSearchRaf = null;
   var cmdSearchSession = null;
+  var pendingCmdComposition = null;
   var cmdLastCompleted = null;
   var cmdModalCache = null;
   var cmdInputCache = null;
@@ -1065,6 +1066,10 @@
 
   function cancelPendingCommandSearch() {
     cmdSearchSeq++;
+    if (pendingCmdComposition) {
+      pendingCmdComposition.resolve();
+      pendingCmdComposition = null;
+    }
     if (cmdSearchTimer !== null) {
       clearTimeout(cmdSearchTimer);
       cmdSearchTimer = null;
@@ -1124,6 +1129,30 @@
     if (appState.view !== "map") setView("map");
     selectEntry(entryId, { openDetail: true, fly: true });
     return true;
+  }
+
+  // Android IMEs can send several spellings in the same frame, including
+  // the committed text. Keep live suggestions but scan only the latest one.
+  function onCommandInput(ev) {
+    const input = ev.target;
+    if (!window.StarMapAndroidBridge || !ev.isComposing ||
+        typeof requestAnimationFrame !== "function" || !isCmdModalOpen()) {
+      renderCommandPalette(input.value);
+      return;
+    }
+    if (pendingCmdComposition) return;
+    cancelPendingCommandSearch();
+    // Retire stale jump targets immediately, including any view-all controls.
+    getCmdResultsEl()?.querySelector(".cmd-matches")?.replaceChildren();
+    const pending = {};
+    pending.ready = new Promise(resolve => { pending.resolve = resolve; });
+    pendingCmdComposition = pending;
+    cmdSearchRaf = requestAnimationFrame(function () {
+      if (pendingCmdComposition !== pending) return;
+      cmdSearchRaf = null;
+      if (isCmdModalOpen()) renderCommandPalette(input.value);
+      else cancelPendingCommandSearch();
+    });
   }
 
   function openCommandPalette(prefill) {
@@ -1791,7 +1820,7 @@
         page: 1,
         pageSize: CMD_PAGE_SIZE,
         totalPages: 1,
-        scanning: false,
+        scanning: Boolean(pendingCmdComposition),
         scannedRows: 0,
         totalRows: 0
       };
@@ -1813,6 +1842,7 @@
   }
 
   function whenCommandSearchIdle() {
+    if (pendingCmdComposition) return pendingCmdComposition.ready.then(whenCommandSearchIdle);
     if (!cmdSearchSession || (cmdSearchSession.done && !cmdSearchSession.warming)) {
       return Promise.resolve(getCommandPaletteState());
     }
@@ -15662,7 +15692,12 @@
     if (langToggle) langToggle.addEventListener("click", function () { applyLocale(appState.locale === "en" ? "zh-Hans" : "en"); });
 
     var cmdInput = document.getElementById("cmd-input");
-    if (cmdInput) cmdInput.addEventListener("input", function (ev) { renderCommandPalette(ev.target.value); });
+    if (cmdInput) {
+      cmdInput.addEventListener("input", onCommandInput);
+      cmdInput.addEventListener("compositionend", function () {
+        if (pendingCmdComposition && isCmdModalOpen()) renderCommandPalette(cmdInput.value);
+      });
+    }
 
     document.querySelectorAll("#top-view-tabs [data-view]").forEach(function (btn) {
       btn.addEventListener("click", function () {
