@@ -107,7 +107,13 @@
     return typeof value==='object' ? JSON.stringify(value) : String(value);
   }
 
-  const fold=value=>String(value).normalize('NFKC').toLowerCase();
+  const NEEDS_NFKC_RE=/[^\x00-\x7F\u4E00-\u9FFF\u00B0\u00B7\u3001\u3002\u2013\u2014\u2018\u2019\u201C\u201D\u300A-\u3011]/;
+  const HAS_UPPER_RE=/[A-Z]/;
+  function fold(value) {
+    const s=typeof value==='string' ? value : String(value);
+    if (NEEDS_NFKC_RE.test(s)) return s.normalize('NFKC').toLowerCase();
+    return s.length<=256 && !HAS_UPPER_RE.test(s) ? s : s.toLowerCase();
+  }
   function isFieldVisible(field, readableFields=null) {
     if (!field || !field.key || field.hidden === true) return false;
     if (readableFields) {
@@ -118,6 +124,15 @@
   }
   function isFieldSearchable(field, readableFields=null) {
     return isFieldVisible(field, readableFields) && field.searchable !== false;
+  }
+  function isBuiltinKeyVisible(def, key, readableFields=null) {
+    if (readableFields) {
+      const set = readableFields instanceof Set ? readableFields : new Set(readableFields);
+      if (!set.has(key)) return false;
+    }
+    const decl = (def?.fields || []).find(f => f && f.key === key);
+    if (!decl) return true;
+    return decl.hidden !== true;
   }
   function isBuiltinKeySearchable(def, key, readableFields=null) {
     if (readableFields) {
@@ -140,171 +155,519 @@
   // One layer per index. Only declared, visible, searchable columns contribute text.
   // Missing values, zero and false have distinct display and query semantics.
   const blockSize=128;
-  // 1 KiB per 128 rows. A missing trigram safely rules out the whole
-  // block. Hash collisions, separators and Unicode boundaries are always
-  // resolved by the same exact string check as a small layer.
-  function trigram(text,i) {
-    return (text.charCodeAt(i)*12769 + text.charCodeAt(i+1)*113 + text.charCodeAt(i+2)) & 8191;
+  const STATE_NAMES=['unplaced','visited','wishlist'];
+  function stateToCode(state) {
+    return state==='visited' ? 1 : (state==='wishlist' ? 2 : 0);
   }
-  function refreshBlock(block) {
-    const text=block.text=block.group.map(item=>item.hay).join("\0");
-    const bits=block.bits;
-    bits.fill(0);
-    for (let i=0;i<text.length-2;i++) {
-      const hash=trigram(text,i);
-      bits[hash>>>5] |= 1<<(hash&31);
-    }
+  function filterToCode(filter) {
+    return filter==='visited' ? 1 : (filter==='wishlist' ? 2 : (filter==='unplaced' ? 0 : -1));
+  }
+  function sanitizeRowText(raw) {
+    if (!raw) return '';
+    return raw.indexOf('\0')!==-1 ? raw.replace(/\0/g,' ') : raw;
+  }
+  function buildColumnSpecs(columns) {
+    return columns.map(f=>{
+      let optionLabels=null;
+      if ((f.type==='select' || f.type==='single_select' || f.type==='multi_select') && Array.isArray(f.options)) {
+        optionLabels=new Map();
+        for (let i=0;i<f.options.length;i++) {
+          const o=f.options[i];
+          optionLabels.set(String(optionId(o)),optionLabel(o));
+        }
+      }
+      const isRelation=f.type==='relation' || f.type==='bidirectional_relation';
+      return {field:f,key:f.key,isBoolean:f.type==='boolean',isRelation,optionLabels};
+    });
   }
   class LayerIndex {
     constructor(def,rows,describe,label=valueLabel,options=null) {
       this.def=def || {fields:[]};
       this.label=label;
+      this._useDefaultLabel=label===valueLabel;
+      this._fastNonRelation=this._useDefaultLabel || Boolean(options?.fastNonRelation);
       this.rows=rows;
-      this.byId=new Map();
+      this._byId=null;
       this.recent=[];
       this.readableFields=options?.readableFields ? new Set(options.readableFields) : null;
       this.signature=searchPolicySignature(this.def, this.readableFields);
       this.columns=fields(this.def).filter(f=>isFieldSearchable(f, this.readableFields));
+      this._colSpecs=buildColumnSpecs(this.columns);
       this.nonSearchableKeys=new Set((this.def.fields || []).filter(f=>!isFieldSearchable(f, this.readableFields)).map(f=>f.key));
+      this._canSearchPreserved=!this.readableFields || this.readableFields.has('_preservedRaw');
       this.describe=describe;
-      this.counts={visited:0,wishlist:0,unplaced:0};
-      // Keep search strings in display order. Lookups by ID are for edits;
-      // a keystroke should not perform 100,000 Map lookups.
-      this.ordered=[];
-      this.blocks=[];
-      this.appendRange(0);
+      this._counts={visited:0,wishlist:0,unplaced:0};
+      this._blocks=[];
+      this._indexedCount=0;
+      this._rowCount=0;
+      this._structureDirty=false;
+      this._pendingInsertCount=0;
+      this._lazyPending=Boolean(options?.lazy);
+      this._tmpTexts=new Array(blockSize);
+      this._lastStateCode=0;
+      if (!this._lazyPending) this.appendRange(0);
+    }
+    get counts() {
+      if (this._lazyPending) this.ensureBuilt();
+      return this._counts;
+    }
+    get byId() {
+      if (this._lazyPending) this.ensureBuilt();
+      if (this._structureDirty) this._syncStructure();
+      this._ensureById();
+      return this._byId;
+    }
+    get indexedCount() {
+      return this._indexedCount;
+    }
+    isFullyIndexed() {
+      return !this._lazyPending && !this._structureDirty && this._indexedCount>=this.rows.length;
+    }
+    hasEntry(entryId) {
+      if (!entryId) return false;
+      if (this._lazyPending) this.ensureBuilt();
+      if (this._structureDirty) this._syncStructure();
+      this._ensureById();
+      return this._byId.has(entryId);
     }
     clear() {
       this.rows=[];
-      this.byId.clear();
+      if (this._byId) this._byId.clear();
+      this._byId=null;
       this.recent.length=0;
-      this.ordered=[];
-      this.blocks.length=0;
-      this.counts={visited:0,wishlist:0,unplaced:0};
+      this._blocks.length=0;
+      this._counts={visited:0,wishlist:0,unplaced:0};
       this.columns=[];
+      this._colSpecs=[];
       this.nonSearchableKeys.clear();
+      this._indexedCount=0;
+      this._rowCount=0;
+      this._structureDirty=false;
+      this._pendingInsertCount=0;
+      this._lazyPending=false;
     }
-    // During a cold read the next page is already in flight. Only use
-    // this on the unpublished index, before its first query or edit.
-    appendRange(start) {
-      for (let i=start;i<this.rows.length;i++) {
-        const row=this.rows[i], item=this.describeItem(row);
-        this.byId.set(row.entryId,item);
-        this.counts[item.state]++;
-        this.ordered.push(item);
-      }
-      this.packSearchBlocks();
+    _resetPartial() {
+      this._blocks.length=0;
+      this._counts={visited:0,wishlist:0,unplaced:0};
+      if (this._byId) this._byId.clear();
+      this._byId=null;
+      this.recent.length=0;
+      this._indexedCount=0;
+      this._rowCount=0;
+      this._structureDirty=false;
+      this._pendingInsertCount=0;
     }
-    // Skip entire groups using a native substring scan. Still check matching
-    // rows individually: adjacent values can never make a cross-row match.
-    packSearchBlocks() {
-      if (this.ordered.length<4096) {
-        // A deletion can also move a previously packed layer below the threshold.
-        for (const item of this.ordered) item.block=null;
-        return;
-      }
-      // Extend alongside page reads. Only the final partial group can grow.
-      const tail=this.blocks.at(-1);
-      if (tail && tail.group.length<blockSize) this.blocks.pop();
-      for (let start=this.blocks.length*blockSize;start<this.ordered.length;start+=blockSize) {
-        const group=this.ordered.slice(start,start+blockSize);
-        const block={group,text:null,bits:new Uint32Array(256)};
-        refreshBlock(block);
-        for (const item of group) item.block=block;
-        this.blocks.push(block);
-      }
-    }
-    describeItem(row) {
-      const {state,text}=this.describe(row, this.def, this.readableFields);
-      let hay=text || '';
-      for (const f of this.columns) {
-        const value=row.values?.[f.key];
-        if (value==null) continue;
-        hay+="\n"+this.label(f,value);
-        if (typeof value==='boolean') hay+="\n"+String(value);
-      }
-      const preserved=row.values?._preservedRaw;
-      if (preserved && typeof preserved==='object' && !Array.isArray(preserved) &&
-          (!this.readableFields || this.readableFields.has('_preservedRaw'))) {
-        for (const [k,v] of Object.entries(preserved)) {
-          if (v==null || v==='') continue;
-          if (this.nonSearchableKeys?.has(k)) continue;
-          hay+="\n"+String(v);
+    _ensureById() {
+      if (this._byId) return;
+      const map=new Map();
+      for (let b=0;b<this._blocks.length;b++) {
+        const block=this._blocks[b], bRows=block.rows, bStates=block.states;
+        for (let i=0;i<bRows.length;i++) {
+          const row=bRows[i];
+          map.set(row.entryId,{row,block,stateCode:bStates[i]});
         }
       }
-      return {row,state,hay:fold(hay),block:null};
+      this._byId=map;
+    }
+    _formatColValue(spec,value) {
+      if (this._fastNonRelation && !spec.isRelation) {
+        const t=typeof value;
+        if (t==='string') {
+          const optMap=spec.optionLabels;
+          if (optMap) {
+            const mapped=optMap.get(value);
+            if (mapped!==undefined) return mapped;
+          }
+          return value;
+        }
+        if (t==='number') {
+          const s=String(value);
+          const optMap=spec.optionLabels;
+          if (optMap) {
+            const mapped=optMap.get(s);
+            if (mapped!==undefined) return mapped;
+          }
+          return s;
+        }
+        if (t==='boolean') return value ? '是' : '否';
+        if (Array.isArray(value)) {
+          const optMap=spec.optionLabels;
+          let out='';
+          for (let i=0;i<value.length;i++) {
+            const v=value[i];
+            if (v==null) continue;
+            const s=optMap ? (optMap.get(String(v)) ?? String(v)) : (typeof v==='object' ? JSON.stringify(v) : String(v));
+            if (s) out=out ? (out+', '+s) : s;
+          }
+          return out;
+        }
+        return JSON.stringify(value);
+      }
+      return this.label(spec.field,value,spec.optionLabels);
+    }
+    _describeRowRaw(row) {
+      const desc=this.describe(row,this.def,this.readableFields);
+      this._lastStateCode=stateToCode(desc.state);
+      let raw=desc.text || '';
+      const values=row.values;
+      if (values) {
+        const specs=this._colSpecs;
+        for (let c=0;c<specs.length;c++) {
+          const spec=specs[c];
+          const value=values[spec.key];
+          if (value==null) continue;
+          const formatted=this._formatColValue(spec,value);
+          if (formatted) raw+='\n'+formatted;
+          if (typeof value==='boolean') raw+='\n'+String(value);
+        }
+        if (this._canSearchPreserved) {
+          const preserved=values._preservedRaw;
+          if (preserved && typeof preserved==='object' && !Array.isArray(preserved)) {
+            for (const k in preserved) {
+              if (!own(preserved,k)) continue;
+              const v=preserved[k];
+              if (v==null || v==='') continue;
+              if (this.nonSearchableKeys.has(k)) continue;
+              raw+='\n'+String(v);
+            }
+          }
+        }
+      }
+      return sanitizeRowText(raw);
+    }
+    _buildBlockText(block) {
+      const bRows=block.rows, bStates=block.states, len=bRows.length;
+      const tmp=len<=blockSize ? this._tmpTexts : new Array(len);
+      for (let i=0;i<len;i++) {
+        tmp[i]=this._describeRowRaw(bRows[i]);
+        bStates[i]=this._lastStateCode;
+      }
+      const joined=len===blockSize ? tmp.join('\0') : tmp.slice(0,len).join('\0');
+      block.text=fold(joined);
+      block.dirty=false;
+    }
+    // During a cold read or incremental chunk build, append rows into folded
+    // 128-row blocks in exact display order without per-row hay duplication.
+    appendRange(start,limit=Infinity) {
+      const total=this.rows.length;
+      const begin=Math.max(start || 0, this._indexedCount);
+      if (begin>=total || limit<=0) {
+        if (this._indexedCount>=total) this._lazyPending=false;
+        return {processed:0,indexed:this._indexedCount,total,done:!this._lazyPending};
+      }
+      const end=limit===Infinity ? total : Math.min(total, begin+limit);
+      let cursor=begin;
+      // Top up a partial tail block first so short streaming pages stay dense.
+      if (this._blocks.length) {
+        const tail=this._blocks[this._blocks.length-1];
+        if (tail.rows.length<blockSize) {
+          const take=Math.min(blockSize-tail.rows.length, end-cursor);
+          for (let j=0;j<take;j++) {
+            const row=this.rows[cursor++];
+            this._describeRowRaw(row);
+            const st=this._lastStateCode;
+            tail.rows.push(row);
+            tail.states.push(st);
+            this._counts[STATE_NAMES[st]]++;
+            if (this._byId) this._byId.set(row.entryId,{row,block:tail,stateCode:st});
+          }
+          this._buildBlockText(tail);
+        }
+      }
+      const tmp=this._tmpTexts;
+      while (cursor<end) {
+        const count=Math.min(blockSize, end-cursor);
+        const bRows=new Array(count);
+        const bStates=new Array(count);
+        for (let j=0;j<count;j++) {
+          const row=this.rows[cursor++];
+          tmp[j]=this._describeRowRaw(row);
+          const st=this._lastStateCode;
+          bRows[j]=row;
+          bStates[j]=st;
+          this._counts[STATE_NAMES[st]]++;
+        }
+        const joined=count===blockSize ? tmp.join('\0') : tmp.slice(0,count).join('\0');
+        const block={rows:bRows,states:bStates,text:fold(joined),dirty:false};
+        this._blocks.push(block);
+        if (this._byId) {
+          for (let j=0;j<count;j++) {
+            const row=bRows[j];
+            this._byId.set(row.entryId,{row,block,stateCode:bStates[j]});
+          }
+        }
+      }
+      this._indexedCount=end;
+      this._rowCount=end;
+      if (this._indexedCount>=total) this._lazyPending=false;
+      return {processed:end-begin,indexed:this._indexedCount,total,done:!this._lazyPending};
+    }
+    packSearchBlocks() {
+      for (let b=0;b<this._blocks.length;b++) {
+        const block=this._blocks[b];
+        if (block.dirty || block.text===null) this._buildBlockText(block);
+      }
+    }
+    ensureBuilt() {
+      if (this._lazyPending || this._indexedCount<this.rows.length) {
+        if (this._structureDirty) this._syncStructure();
+        else this.appendRange(this._indexedCount);
+      } else if (this._structureDirty || this._rowCount!==this.rows.length) {
+        this._syncStructure();
+      }
+    }
+    _syncStructure() {
+      const total=this.rows.length;
+      const delta=total-this._rowCount;
+      // Fast O(delta) path for batch prepends (e.g. imports unshifted to front).
+      if (delta>0 && this._pendingInsertCount===delta && this._blocks.length>0 && this._byId &&
+          this.rows[delta]===this._blocks[0].rows[0]) {
+        const lastBlock=this._blocks[this._blocks.length-1];
+        if (this.rows[total-1]===lastBlock.rows[lastBlock.rows.length-1]) {
+          let allPrefixNew=true;
+          for (let i=0;i<delta;i++) {
+            const meta=this._byId.get(this.rows[i].entryId);
+            if (!meta || meta.block!==null) { allPrefixNew=false; break; }
+          }
+          if (allPrefixNew) {
+            const addedBlocks=[];
+            const tmp=this._tmpTexts;
+            let cursor=0;
+            while (cursor<delta) {
+              const count=Math.min(blockSize, delta-cursor);
+              const bRows=new Array(count);
+              const bStates=new Array(count);
+              for (let j=0;j<count;j++) {
+                const row=this.rows[cursor++];
+                tmp[j]=this._describeRowRaw(row);
+                bRows[j]=row;
+                bStates[j]=this._lastStateCode;
+              }
+              const joined=count===blockSize ? tmp.join('\0') : tmp.slice(0,count).join('\0');
+              const block={rows:bRows,states:bStates,text:fold(joined),dirty:false};
+              for (let j=0;j<count;j++) {
+                const meta=this._byId.get(bRows[j].entryId);
+                if (meta) { meta.row=bRows[j]; meta.block=block; meta.stateCode=bStates[j]; }
+              }
+              addedBlocks.push(block);
+            }
+            this._blocks=addedBlocks.concat(this._blocks);
+            this._rowCount=total;
+            this._indexedCount=total;
+            this._structureDirty=false;
+            this._pendingInsertCount=0;
+            this._lazyPending=false;
+            return;
+          }
+        }
+      }
+      // General fallback: cleanly rebuild all blocks from canonical this.rows.
+      this._resetPartial();
+      this._lazyPending=false;
+      this.appendRange(0);
     }
     update(row,remove=false) {
-      const prev=this.byId.get(row.entryId);
-      if (prev) this.counts[prev.state]--;
-      if (remove || !prev) {
-        this.recent.length=0;
-        this.ordered=null;
-        this.blocks=[];
+      if (this._lazyPending) {
+        this._resetPartial();
+        return;
       }
+      this.recent.length=0;
+      this._ensureById();
+      const prev=this._byId.get(row.entryId);
       if (remove) {
-        this.byId.delete(row.entryId);
+        if (!prev) return;
+        this._counts[STATE_NAMES[prev.stateCode]]--;
+        this._byId.delete(row.entryId);
+        this._pendingInsertCount=-1;
+        if (prev.block && !this._structureDirty) {
+          const blk=prev.block;
+          let pos=blk.rows.indexOf(prev.row);
+          if (pos<0) pos=blk.rows.findIndex(r=>r.entryId===row.entryId);
+          if (pos>=0) {
+            blk.rows.splice(pos,1);
+            blk.states.splice(pos,1);
+            blk.dirty=true;
+            blk.text=null;
+            if (!blk.rows.length) {
+              const bIdx=this._blocks.indexOf(blk);
+              if (bIdx>=0) this._blocks.splice(bIdx,1);
+            }
+            this._rowCount--;
+            this._indexedCount=this._rowCount;
+            return;
+          }
+        }
+        this._structureDirty=true;
         return;
       }
-      const item=this.describeItem(row);
-      this.counts[item.state]++;
-      if (!prev) {
-        this.byId.set(row.entryId,item);
+      const nextState=stateToCode(this.describe(row,this.def,this.readableFields).state);
+      if (prev) {
+        this._counts[STATE_NAMES[prev.stateCode]]--;
+        this._counts[STATE_NAMES[nextState]]++;
+        if (prev.block && !this._structureDirty) {
+          const blk=prev.block;
+          let pos=blk.rows.indexOf(prev.row);
+          if (pos<0) pos=blk.rows.findIndex(r=>r.entryId===row.entryId);
+          if (pos>=0) {
+            blk.rows[pos]=row;
+            blk.states[pos]=nextState;
+            blk.dirty=true;
+            blk.text=null;
+            prev.row=row;
+            prev.stateCode=nextState;
+            return;
+          }
+        }
+        prev.row=row;
+        prev.stateCode=nextState;
+        this._structureDirty=true;
+        this._pendingInsertCount=-1;
         return;
       }
-      // Preserve results through unrelated edits, but invalidate every search
-      // whose membership or row reference changes, including an older prefix.
-      for (let i=this.recent.length-1;i>=0;i--) {
-        const {term,filter}=this.recent[i];
-        const matches=x=>(filter==='all'||x.state===filter) && x.hay.includes(term);
-        if (prev.row!==row || matches(prev)!==matches(item)) this.recent.splice(i,1);
+      // Brand new insert
+      this._counts[STATE_NAMES[nextState]]++;
+      if (!this._structureDirty && this.rows.length===this._rowCount+1) {
+        if (this.rows[0]===row) {
+          let blk;
+          if (this._blocks.length && this._blocks[0].rows.length<blockSize) {
+            blk=this._blocks[0];
+            blk.rows.unshift(row);
+            blk.states.unshift(nextState);
+            blk.dirty=true;
+            blk.text=null;
+          } else {
+            blk={rows:[row],states:[nextState],text:null,dirty:true};
+            this._blocks.unshift(blk);
+          }
+          this._rowCount++;
+          this._indexedCount=this._rowCount;
+          this._byId.set(row.entryId,{row,block:blk,stateCode:nextState});
+          return;
+        }
+        if (this.rows[this.rows.length-1]===row) {
+          let blk;
+          if (this._blocks.length && this._blocks[this._blocks.length-1].rows.length<blockSize) {
+            blk=this._blocks[this._blocks.length-1];
+            blk.rows.push(row);
+            blk.states.push(nextState);
+            blk.dirty=true;
+            blk.text=null;
+          } else {
+            blk={rows:[row],states:[nextState],text:null,dirty:true};
+            this._blocks.push(blk);
+          }
+          this._rowCount++;
+          this._indexedCount=this._rowCount;
+          this._byId.set(row.entryId,{row,block:blk,stateCode:nextState});
+          return;
+        }
       }
-      if (prev.block && item.hay!==prev.hay) prev.block.text=null;
-      // The packed group owns prev. Keep its link across every edit.
-      item.block=prev.block;
-      Object.assign(prev,item);
+      this._byId.set(row.entryId,{row,block:null,stateCode:nextState});
+      if (this._pendingInsertCount>=0) this._pendingInsertCount++;
+      this._structureDirty=true;
     }
-    query(search,filter) {
-      const term=fold(search.trim());
-      if (!term && filter==='all') return this.rows;
+    _queryBlock(block,term,filterCode,outRows,minRowIdx=0) {
+      if (block.dirty || block.text===null) this._buildBlockText(block);
+      const bRows=block.rows, bStates=block.states;
+      if (!term) {
+        let hit=false;
+        for (let i=minRowIdx;i<bRows.length;i++) {
+          if (filterCode===-1 || bStates[i]===filterCode) {
+            outRows.push(bRows[i]);
+            hit=true;
+          }
+        }
+        return hit;
+      }
+      const bt=block.text;
+      let pos=bt.indexOf(term);
+      if (pos===-1) return false;
+      let rowIdx=0, sepPos=0, hit=false;
+      while (pos!==-1) {
+        while (true) {
+          const nextSep=bt.indexOf('\0',sepPos);
+          if (nextSep===-1 || nextSep>pos) break;
+          rowIdx++;
+          sepPos=nextSep+1;
+        }
+        if (rowIdx>=minRowIdx && (filterCode===-1 || bStates[rowIdx]===filterCode)) {
+          outRows.push(bRows[rowIdx]);
+          hit=true;
+        }
+        const endOfRow=bt.indexOf('\0',pos);
+        if (endOfRow===-1) break;
+        rowIdx++;
+        sepPos=endOfRow+1;
+        pos=bt.indexOf(term,sepPos);
+      }
+      return hit;
+    }
+    // Query only already-indexed blocks without triggering a full synchronous build.
+    queryBuiltBlocks(search,filter='all') {
+      if (!this._lazyPending && this._structureDirty) this._syncStructure();
+      const term=fold(String(search || '').trim());
+      const filterCode=filterToCode(filter);
+      const out=[];
+      if (term.indexOf('\0')!==-1) return {rows:out,scanned:this._indexedCount};
+      for (let b=0;b<this._blocks.length;b++) {
+        this._queryBlock(this._blocks[b],term,filterCode,out,0);
+      }
+      return {rows:out,scanned:this._indexedCount};
+    }
+    // Progressively index up to maxRows unindexed rows and return matches from only
+    // the newly indexed slice in exact display order.
+    indexAndQueryChunk(search,filter='all',maxRows=2048) {
+      const term=fold(String(search || '').trim());
+      const filterCode=filterToCode(filter);
+      const prevBlockCount=this._blocks.length;
+      const prevTailLen=prevBlockCount ? this._blocks[prevBlockCount-1].rows.length : 0;
+      const tailWasPartial=prevBlockCount>0 && prevTailLen<blockSize;
+      const progress=this.appendRange(this._indexedCount,maxRows);
+      const out=[];
+      if (progress.processed>0 && term.indexOf('\0')===-1) {
+        let startBlock=prevBlockCount;
+        if (tailWasPartial) {
+          this._queryBlock(this._blocks[prevBlockCount-1],term,filterCode,out,prevTailLen);
+        }
+        for (let b=startBlock;b<this._blocks.length;b++) {
+          this._queryBlock(this._blocks[b],term,filterCode,out,0);
+        }
+      }
+      return {rows:out,processed:progress.processed,indexed:progress.indexed,total:progress.total,done:progress.done};
+    }
+    query(search,filter='all') {
+      const term=fold(String(search || '').trim());
+      const filterCode=filterToCode(filter);
+      if (!term && filterCode===-1) return this.rows;
+      if (this._lazyPending || this._indexedCount<this.rows.length || this._structureDirty || this._rowCount!==this.rows.length) {
+        this.ensureBuilt();
+      }
+      if (term.indexOf('\0')!==-1) return [];
       let narrow=null;
-      for (const hit of this.recent) {
+      for (let i=0;i<this.recent.length;i++) {
+        const hit=this.recent[i];
         if (hit.filter!==filter) continue;
         if (hit.term===term) return hit.rows;
-        if (hit.rows.length<=16384 && term.includes(hit.term) &&
-            (!narrow || hit.rows.length<narrow.length)) narrow=hit.rows;
-      }
-      if (!this.ordered) {
-        this.ordered=this.rows.map(row=>this.byId.get(row.entryId));
-        this.packSearchBlocks();
+        if (hit.term && term.includes(hit.term) && hit.blocks &&
+            hit.blocks.length<this._blocks.length &&
+            (!narrow || hit.blocks.length<narrow.blocks.length)) {
+          narrow=hit;
+        }
       }
       const rows=[];
-      const collect=items=>{
-        for (const item of items) {
-          if (filter!=='all' && item.state!==filter) continue;
-          if (!term || item.hay.includes(term)) rows.push(item.row);
+      const candidates=narrow ? narrow.blocks : this._blocks;
+      const trackBlocks=Boolean(term);
+      const matchedBlocks=trackBlocks ? [] : null;
+      for (let b=0;b<candidates.length;b++) {
+        const blk=candidates[b];
+        if (this._queryBlock(blk,term,filterCode,rows,0) && trackBlocks) {
+          matchedBlocks.push(blk);
         }
-      };
-      if (narrow) {
-        for (const row of narrow) {
-          if (this.byId.get(row.entryId).hay.includes(term)) rows.push(row);
-        }
-      } else if (term && this.blocks.length) {
-        // Probe the suffix first. Cap work even for a pasted paragraph.
-        const probes=[];
-        for (let i=term.length-3;i>=0 && probes.length<8;i--) probes.push(trigram(term,i));
-        blocks: for (const block of this.blocks) {
-          if (block.text===null) refreshBlock(block);
-          for (const hash of probes) {
-            if (!(block.bits[hash>>>5] & (1<<(hash&31)))) continue blocks;
-          }
-          if (block.text.includes(term)) collect(block.group);
-        }
-      } else collect(this.ordered);
+      }
       // Keep common prefixes for backspace and retyping. Bound both the
       // number of keys and total retained row references, except for the
       // current result which the view itself needs.
-      this.recent.unshift({term,filter,rows});
+      this.recent.unshift({term,filter,rows,blocks:matchedBlocks});
       let retained=rows.length;
       for (let i=1;i<this.recent.length;i++) {
         retained+=this.recent[i].rows.length;
@@ -435,10 +798,20 @@
     });
     const nonSearchableKeys=new Set((def.fields || []).filter(f=>!isFieldSearchable(f)).map(f=>f.key));
     const statusSearchable=isBuiltinKeySearchable(def,'f_status');
-    const targets=new Set(columns.filter(f=>f.type==='relation').map(f=>f.targetLayerId));
-    function related(field,key) {
-      const item=snapshot.entries.get(key);
-      return item?.layerId===field.targetLayerId ? item.values.f_title || '未命名记录' : '关联记录不可用';
+    const targets=new Set(columns.filter(f=>f.type==='relation' || f.type==='bidirectional_relation').map(f=>f.targetLayerId));
+    function related(field,key,forSearch=false) {
+      const targetDef=snapshot.layers.get(field.targetLayerId);
+      if (targetDef) {
+        if (forSearch && !isBuiltinKeySearchable(targetDef,'f_title')) return '';
+        if (!forSearch && !isBuiltinKeyVisible(targetDef,'f_title')) return '关联记录不可用';
+      }
+      const resolveOne=id=>{
+        const item=snapshot.entries.get(id);
+        if (item?.layerId!==field.targetLayerId) return forSearch ? '' : '关联记录不可用';
+        return item.values.f_title || (forSearch ? '' : '未命名记录');
+      };
+      if (Array.isArray(key)) return key.map(resolveOne).filter(Boolean).join(', ');
+      return resolveOne(key);
     }
     function describe(values, state, raw) {
       let text=statusSearchable
@@ -448,11 +821,11 @@
         const v=values[f.key];
         if (v==null) continue;
         let part;
-        if (f.type==='relation') part=related(f,v);
+        if (f.type==='relation' || f.type==='bidirectional_relation') part=related(f,v,true);
         else if (f.key==='f_point') part=v.lat+', '+v.lon;
         else if (f.labels.size) part=f.labels.get(String(v)) ?? valueLabel(f,v);
         else part=valueLabel(f,v);
-        text+='\n'+part;
+        if (part) text+='\n'+part;
         if (f.type==='boolean') text+='\n'+v;
         if (f.key==='f_material') text+='\n'+(Object.hasOwn(tags,v)?tags[v]:'');
       }
@@ -477,7 +850,10 @@
         yield ['r',entry.entryId,entry.entityId??'',entry.revision,v.f_title??'',state,describe(v,state,raw),JSON.stringify(v)];
       }
       if (targets.size) for (const item of snapshot.entries.values()) {
-        if (targets.has(item.layerId)) yield ['l',item.layerId,item.entryId,item.values.f_title||'未命名记录'];
+        if (!targets.has(item.layerId)) continue;
+        const tDef=snapshot.layers.get(item.layerId);
+        const visibleTitle=!tDef || isBuiltinKeyVisible(tDef,'f_title');
+        yield ['l',item.layerId,item.entryId,visibleTitle ? (item.values.f_title||'未命名记录') : '关联记录不可用'];
       }
     }
     const it=project();
@@ -788,5 +1164,5 @@
     return hits;
   }
 
-  root.StarMapWorkspace = {nativeLayerPages, instantiate, instantiateLayers, optionId, optionLabel, valueLabel, isFieldVisible, isFieldSearchable, isBuiltinKeySearchable, searchPolicySignature, LayerIndex, searchLayers, batchTargets, windowRange, Workspace, fields, layer, entry, display, name, builtin, writeDocument};
+  root.StarMapWorkspace = {nativeLayerPages, instantiate, instantiateLayers, optionId, optionLabel, valueLabel, foldSearchText: fold, isFieldVisible, isFieldSearchable, isBuiltinKeyVisible, isBuiltinKeySearchable, searchPolicySignature, LayerIndex, searchLayers, batchTargets, windowRange, Workspace, fields, layer, entry, display, name, builtin, writeDocument};
 })(typeof window === 'object' ? window : globalThis);
