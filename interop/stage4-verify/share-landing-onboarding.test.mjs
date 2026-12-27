@@ -2,6 +2,21 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { bootMapHost } from './map-host-test-harness.mjs'
 
+test('A missing renderer offers the table after onboarding without covering a shared page', async () => {
+  const { document, app } = await bootMapHost({ pathname: '/' })
+  const fallback = document.getElementById('map-unavailable')
+  assert.equal(fallback.hidden, true)
+  document.getElementById('btn-dismiss-onboarding').click()
+  assert.equal(fallback.hidden, false)
+  document.getElementById('btn-fallback-table').click()
+  assert.ok(document.body.classList.contains('view-table'))
+  assert.equal(fallback.hidden, true)
+  app.setView('map')
+  assert.equal(fallback.hidden, false)
+  const share = await bootMapHost({ pathname: '/s/demo' })
+  assert.equal(share.document.getElementById('map-unavailable').hidden, true)
+})
+
 test('Empty library shows onboarding on normal root path and suppresses it on /s/<token> share landing routes', async () => {
   // Normal root route with empty workspace shows #empty-onboarding
   const normalHost = await bootMapHost({ pathname: '/' })
