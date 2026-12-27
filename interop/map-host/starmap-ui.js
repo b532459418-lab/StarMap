@@ -50,7 +50,7 @@
   var cmdSearchRaf = null;
   var cmdSearchSession = null;
   var pendingCmdComposition = null;
-  var coveredMapObserver = null;
+  var commandCover = null;
   var cmdLastCompleted = null;
   var cmdModalCache = null;
   var cmdInputCache = null;
@@ -1128,7 +1128,7 @@
     if (modal) modal.classList.remove("open");
     if (layerId !== appState.activeLayerId) selectLayer(layerId);
     if (appState.view !== "map") setView("map");
-    selectEntry(entryId, { openDetail: true, fly: true, instant: Boolean(coveredMapObserver) });
+    selectEntry(entryId, { openDetail: true, fly: true, instant: Boolean(commandCover?.restore) });
     return true;
   }
 
@@ -1156,6 +1156,44 @@
     });
   }
 
+  // Inert keeps the covered surfaces out of tab order and the accessibility
+  // tree. Only restore surfaces that this sheet actually disabled.
+  function syncCommandCover(mobile = lastKnownMobileViewport) {
+    const modal = getCmdModalEl();
+    if (!modal?.classList.contains("open") || !modal.classList.contains("android-search") || !mobile) {
+      if (!commandCover) return;
+      commandCover.observer.disconnect();
+      for (const node of commandCover.nodes) {
+        node.classList.remove("cmd-covered");
+        node.inert = false;
+      }
+      commandCover = null;
+      return;
+    }
+    if (commandCover || typeof MutationObserver !== "function") return;
+    const nodes = [];
+    if ("inert" in modal) {
+      for (const node of document.body.children) {
+        if (node.inert || !node.matches(
+          "#starfield, #map, .top-floating, .bottom-dock, .dock-bottom-fade, " +
+          "#map-tools, #left-rail, #map-display-bar, #map-readout, #global-app-rail, " +
+          "#empty-onboarding, #detail-card, .page-overlay"
+        )) continue;
+        nodes.push(node);
+        node.inert = true;
+        node.classList.add("cmd-covered");
+      }
+    }
+    const observer = new MutationObserver(function () {
+      if (commandCover?.observer !== observer || isCmdModalOpen()) return;
+      const restore = commandCover.restore;
+      syncCommandCover();
+      if (restore && map && appState.view === "map") restore();
+    });
+    observer.observe(modal, { attributes: true, attributeFilter: ["class"] });
+    commandCover = { nodes, observer, restore: null };
+  }
+
   function openCommandPalette(prefill) {
     var m = getCmdModalEl();
     var inp = getCmdInputEl();
@@ -1163,6 +1201,9 @@
     if (typeof prefill === "string") inp.value = prefill;
     m.classList.toggle("android-search", Boolean(window.StarMapAndroidBridge));
     m.classList.add("open");
+    // Use the tracked breakpoint here. Reading viewport dimensions just
+    // after opening the sheet would force layout before the results arrive.
+    if (window.StarMapAndroidBridge) syncCommandCover();
     // With an empty Android sheet, let focus/IME layout measure the input
     // without laying out eight shortcuts first. An immediate paste cancels
     // this frame and renders matches directly. Clear existing hits synchronously.
@@ -1365,9 +1406,9 @@
       // Once a result is visible, yield in small slices for typing and paging.
       var budget = session.totalHits === 0 ? COLD_FIRST_MAX_BUDGET_MS : COLD_VISIBLE_TICK_BUDGET_MS;
       if (session.androidProgressive && !prevTotal) {
-        // The input handler already yielded once. On a miss, let background
-        // slices scan up to the usual limit, still yielding on the first hit.
-        stepProgressiveLibrarySearch(session, ANDROID_FIRST_HIT_MS, budget, 1);
+        // A rare match can need several layers. Bound continuations too, so
+        // a replacement input need not wait behind a desktop-sized slice.
+        stepProgressiveLibrarySearch(session, ANDROID_FIRST_HIT_MS, ANDROID_EMPTY_SLICE_MS, 1);
       } else {
         stepProgressiveLibrarySearch(session, budget, budget, Infinity);
       }
@@ -16198,28 +16239,8 @@
     // The opaque Android phone sheet hides the map while the keyboard
     // animates. Keep viewport controls live but size the canvas only once
     // the sheet closes, including dismissals by Escape or a result jump.
-    function deferCoveredMapResize() {
-      const modal = getCmdModalEl();
-      if (window.StarMapAndroidBridge && isMobileViewport() && isCmdModalOpen() &&
-          modal.classList.contains("android-search") && typeof MutationObserver === "function") {
-        if (!coveredMapObserver) {
-          coveredMapObserver = new MutationObserver(function () {
-            if (isCmdModalOpen()) return;
-            coveredMapObserver.disconnect();
-            coveredMapObserver = null;
-            if (map && appState.view === "map") handleViewportResize();
-          });
-          coveredMapObserver.observe(modal, { attributes: true, attributeFilter: ["class"] });
-        }
-        return true;
-      }
-      // A rotation to a wider layout can expose the map before dismissal.
-      coveredMapObserver?.disconnect();
-      coveredMapObserver = null;
-      return false;
-    }
-
     function handleViewportResize() {
+      if (window.StarMapAndroidBridge) syncCommandCover(isMobileViewport());
       var wasMobileDetail = detailLayout === "mobile";
       var wasParked = window.StarMapAndroidBridge && lastKnownMobileViewport && !appState.railOpen;
       handleViewportWidthChange();
@@ -16233,7 +16254,9 @@
       syncTopChromeOffset();
       if (appState.view==="table" && !document.querySelector(".cell-input") &&
           el("pro-table-body").closest("table").titleWidth!==tableColumns()[0].size) renderTable();
-      if (map && appState.view==="map" && !deferCoveredMapResize()) {
+      if (map && appState.view==="map" && commandCover) {
+        commandCover.restore = handleViewportResize;
+      } else if (map && appState.view==="map") {
         map.resize();
         if (wasMobileDetail && detailLayout === "mobile" && map.getPadding && map.setPadding) {
           var padding = getCameraPadding();
