@@ -50,6 +50,7 @@
   var cmdSearchRaf = null;
   var cmdSearchSession = null;
   var pendingCmdComposition = null;
+  var coveredMapObserver = null;
   var cmdLastCompleted = null;
   var cmdModalCache = null;
   var cmdInputCache = null;
@@ -1127,7 +1128,7 @@
     if (modal) modal.classList.remove("open");
     if (layerId !== appState.activeLayerId) selectLayer(layerId);
     if (appState.view !== "map") setView("map");
-    selectEntry(entryId, { openDetail: true, fly: true });
+    selectEntry(entryId, { openDetail: true, fly: true, instant: Boolean(coveredMapObserver) });
     return true;
   }
 
@@ -3984,7 +3985,7 @@
     if (!animate) syncActiveLayerCameraSnapshot();
   }
 
-  function flyToRecord(rec, fromPin) {
+  function flyToRecord(rec, fromPin, instant) {
     if (!map || !isPlaced(rec)) return;
     // A requested location wins over a deferred layer fit.
     layerSwitchSeq++;
@@ -4001,6 +4002,12 @@
       speed: 1.4,
       curve: 1.3
     };
+    // Restoring the canvas after an Android keyboard resize can interrupt
+    // a flight mid-route. Set its destination before the sheet is revealed.
+    if (instant) {
+      map.jumpTo(flight);
+      return;
+    }
     // A tapped pin is already in view. Leave long-distance navigation unchanged.
     if (fromPin) {
       // MapLibre's reduced-motion flyTo fallback omits the new panel padding.
@@ -6184,7 +6191,7 @@
     renderDetailCard(opts.fromPin);
     renderMapMarkers();
     if (opts.fly && isPlaced(rec)) {
-      flyToRecord(rec, opts.fromPin);
+      flyToRecord(rec, opts.fromPin, opts.instant);
     }
   }
 
@@ -16191,7 +16198,6 @@
     // The opaque Android phone sheet hides the map while the keyboard
     // animates. Keep viewport controls live but size the canvas only once
     // the sheet closes, including dismissals by Escape or a result jump.
-    let coveredMapObserver = null;
     function deferCoveredMapResize() {
       const modal = getCmdModalEl();
       if (window.StarMapAndroidBridge && isMobileViewport() && isCmdModalOpen() &&
