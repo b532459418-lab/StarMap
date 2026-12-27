@@ -437,6 +437,46 @@ test('unopened text batches can only rule out misses, including during partial p
   assert.equal(WS.createTextSummary({ ...def, fields: [{ key: 'f_note', searchable: false }] }, rows), null)
 })
 
+test('Android yields a cold miss to pending input and ignores a superseded priority task', async () => {
+  const { window: win, app, workspace, document } = await bootMapHost()
+  const layerId = 'cold-input'
+  workspace.rows.layers.set(layerId, { layerId, displayName: 'Places', fields: [{ key: 'f_title', type: 'text' }] })
+  for (let i = 0; i < 12000; i++) {
+    const entryId = 'place-' + i
+    workspace.rows.entries.set(entryId, { entryId, layerId, values: { f_title: i === 11999 ? 'Last' : 'Place' } })
+  }
+  app.applyWorkspace()
+  let now = 0, waiting = true
+  const tasks = []
+  win.StarMapAndroidBridge = {}
+  win.performance.now = () => (now += 5)
+  win.navigator.scheduling = { isInputPending: () => waiting }
+  win.scheduler = { postTask(fn, opts) {
+    assert.equal(opts.priority, 'user-blocking')
+    tasks.push(fn)
+    return Promise.resolve()
+  } }
+  app.openCommandPalette('No match')
+  const interrupted = app.getCommandPaletteState()
+  assert.equal(interrupted.scanning, true)
+  assert.equal(tasks.length, 0)
+  waiting = false
+  app.openCommandPalette('No match either')
+  assert.ok(app.getCommandPaletteState().scannedRows > interrupted.scannedRows)
+  const oldSearch = app.whenCommandSearchIdle()
+  app.openCommandPalette('Last')
+  assert.equal(tasks.length, 2)
+  const before = app.getCommandPaletteState().scannedRows
+  tasks.shift()()
+  await oldSearch
+  assert.equal(app.getCommandPaletteState().scannedRows, before)
+  tasks.shift()()
+  const state = await app.whenCommandSearchIdle()
+  assert.equal(tasks.length, 0)
+  assert.equal(state.totalHits, 1)
+  assert.equal(document.querySelector('[data-cmd-jump-entry]').dataset.cmdJumpEntry, 'place-11999')
+})
+
 test('Android cold search can paint a sparse hit, cancel a query and finish an empty result', async () => {
   const { window: win, app, workspace, document } = await bootMapHost()
   const layerId = 'films'

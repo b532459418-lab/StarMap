@@ -1184,6 +1184,10 @@
     return out;
   }
 
+  function searchInputPending(session) {
+    return session.androidProgressive && window.navigator?.scheduling?.isInputPending?.();
+  }
+
   function stepProgressiveLibrarySearch(session, softBudgetMs, hardBudgetMs, minFirstHits) {
     var tStart = performance.now();
     var infinite = softBudgetMs === Infinity;
@@ -1236,7 +1240,8 @@
         if (chunk.done || chunk.processed === 0) break;
         if (!infinite) {
           var elapsed = performance.now() - tStart;
-          if ((elapsed >= softBudgetMs && session.totalHits >= minFirstHits) || elapsed >= hardBudgetMs) {
+          if ((elapsed >= softBudgetMs && session.totalHits >= minFirstHits) || elapsed >= hardBudgetMs ||
+              (elapsed >= ANDROID_FIRST_HIT_MS && searchInputPending(session))) {
             return false;
           }
         }
@@ -1253,7 +1258,8 @@
       }
       if (!infinite) {
         var afterLayerElapsed = performance.now() - tStart;
-        if ((afterLayerElapsed >= softBudgetMs && session.totalHits >= minFirstHits) || afterLayerElapsed >= hardBudgetMs) {
+        if ((afterLayerElapsed >= softBudgetMs && session.totalHits >= minFirstHits) || afterLayerElapsed >= hardBudgetMs ||
+            (afterLayerElapsed >= ANDROID_FIRST_HIT_MS && searchInputPending(session))) {
           break;
         }
       }
@@ -1298,8 +1304,8 @@
       cmdSearchRaf = null;
     }
     var runTick = function () {
-      cmdSearchTimer = null;
       if (!cmdSearchSession || cmdSearchSession !== session) return;
+      cmdSearchTimer = null;
       if (session.token !== cmdSearchSeq || session.epoch !== accessState.epoch || !isCmdModalOpen()) {
         resolveSessionWaiters(session);
         return;
@@ -1397,12 +1403,17 @@
         scheduleCommandSearchTick(session);
       }
     };
-    // When no hits are visible yet, yield via MessageChannel (0ms clamp) to locate
-    // first results promptly while staying interruptible. Once hits are in the DOM,
-    // wait until the current frame paints before running background chunks so the
-    // visible results commit without main-thread contention.
+    // Give the next keystroke a turn. Otherwise prioritize just the first
+    // continuation of an Android miss. The normal slice budgets still apply.
     if (session.totalHits === 0) {
-      cmdSearchTimer = scheduleMacrotask(runTick, true);
+      if (searchInputPending(session)) {
+        cmdSearchTimer = setTimeout(runTick, 0);
+      } else if (session.androidProgressive && !session.prioritized && window.scheduler?.postTask) {
+        session.prioritized = true;
+        window.scheduler.postTask(runTick, { priority: "user-blocking" });
+      } else {
+        cmdSearchTimer = scheduleMacrotask(runTick, true);
+      }
     } else if (session.androidProgressive && !session.previewYielded && typeof requestAnimationFrame === "function") {
       // No-hit queries still run immediately. Yield only on the first
       // actual hit so a slow continuation cannot hold up its presentation.
