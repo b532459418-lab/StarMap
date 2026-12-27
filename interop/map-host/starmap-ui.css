@@ -2561,6 +2561,7 @@ body.theme-light #modal-cmd .cmd-modal-card {
   flex-direction: column;
   gap: 3px;
 }
+.cmd-matches { display: contents; }
 .cmd-section-lbl {
   padding: 7px 10px 3px;
   font-size: 11px;

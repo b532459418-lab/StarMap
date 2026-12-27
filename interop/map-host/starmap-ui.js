@@ -1451,6 +1451,21 @@
     }
   }
 
+  function replaceCommandRows(host, html, viewAll, isEn) {
+    // Only the static shortcuts survive between previews. Never retain hits,
+    // snippets, or their access decisions across searches.
+    const mode = viewAll ? "all" : isEn ? "en" : "zh";
+    let hits = host.querySelector(".cmd-matches");
+    if (!hits || hits.dataset.mode !== mode) {
+      hits = document.createElement("div");
+      hits.className = "cmd-matches";
+      hits.dataset.mode = mode;
+      host.replaceChildren(hits);
+      if (!viewAll) host.insertAdjacentHTML("beforeend", buildCmdQuickActionsHtml(isEn));
+    }
+    hits.innerHTML = html;
+  }
+
   function paintCommandPaletteSession(session, skipPolicyRecheck) {
     var host = getCmdResultsEl();
     if (!host || !session) return;
@@ -1561,10 +1576,7 @@
       rowsHtml += '<div class="cmd-section-lbl">' + escapeHtml(isEn ? "No matching records across your library" : "全部图层中暂未命中匹配记录") + '</div>';
     }
 
-    if (!viewAll) {
-      rowsHtml += buildCmdQuickActionsHtml(isEn);
-    }
-    host.innerHTML = rowsHtml;
+    replaceCommandRows(host, rowsHtml, viewAll, isEn);
   }
 
   function renderCommandPalette(query, options) {
@@ -1583,13 +1595,12 @@
       host.dataset.cmdPage = "1";
       host.dataset.cmdTotalPages = "1";
       host.dataset.cmdScanning = "0";
-      host.innerHTML =
+      replaceCommandRows(host,
         '<div class="cmd-empty-hint" data-cmd-empty-query="1">' +
           escapeHtml(isEn
             ? "Type keywords to search titles, custom fields, aliases, or notes across authorized layers."
             : "输入关键词，跨全部已授权图层搜索地点名称、自定义字段、别名或手记。") +
-        '</div>' +
-        buildCmdQuickActionsHtml(isEn);
+        '</div>', false, isEn);
       return;
     }
 
