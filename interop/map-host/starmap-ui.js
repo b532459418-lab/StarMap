@@ -33,7 +33,7 @@
   var CMD_PAGE_SIZE = 20;
   var COLD_SYNC_THRESHOLD = 12000;
   var COLD_FIRST_BATCH_BUDGET_MS = 16;
-  var COLD_FIRST_MAX_BUDGET_MS = 30;
+  var COLD_FIRST_MAX_BUDGET_MS = 40;
   var COLD_TICK_BUDGET_MS = 32;
   var COLD_CHUNK_ROWS = 1024;
   var cmdSearchSeq = 0;
@@ -1244,7 +1244,10 @@
       var prevTotal = session.totalHits;
       var prevScanned = session.scannedRows;
       var hadFullPreview = !session.viewAll && prevTotal > CMD_PREVIEW_LIMIT;
-      stepProgressiveLibrarySearch(session, COLD_TICK_BUDGET_MS, COLD_TICK_BUDGET_MS, Infinity);
+      // Avoid an extra paint of the empty preview for rare/absent terms.
+      // Once a result is visible, yield more often for typing and paging.
+      const budget = session.totalHits === 0 ? COLD_FIRST_MAX_BUDGET_MS : COLD_FIRST_BATCH_BUDGET_MS;
+      stepProgressiveLibrarySearch(session, budget, budget, Infinity);
       if (session.token !== cmdSearchSeq || session.epoch !== accessState.epoch || !isCmdModalOpen()) {
         resolveSessionWaiters(session);
         return;
