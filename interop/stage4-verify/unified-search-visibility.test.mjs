@@ -207,6 +207,28 @@ test('Android composition scans the latest spelling per frame, flushes commits a
   assert.ok(!(await closed).open)
 })
 
+test('Android keeps shortcut nodes across terms and refreshes all live badges', async () => {
+  const { window, app, document } = await bootMapHost()
+  window.StarMapAndroidBridge = {}
+  const shortcuts = () => document.querySelector('#cmd-results .cmd-shortcuts')
+  const badge = id => shortcuts().querySelector('[data-cmd-act="' + id + '"] .cmd-badge').textContent
+  app.openCommandPalette('first')
+  const original = shortcuts()
+  app.openCommandPalette('second')
+  assert.equal(shortcuts(), original)
+  app.setTheme('light')
+  app.setLayoutMode('docked')
+  app.setLocale('en')
+  app.getActiveLayer().displayName = 'Places & <cinemas>'
+  app.openCommandPalette('third')
+  assert.equal(badge('toggle_theme'), 'light')
+  assert.equal(badge('settings'), 'docked')
+  assert.equal(badge('layer_settings'), 'Places & <cinemas>')
+  assert.equal(shortcuts().querySelector('cinemas'), null)
+  assert.match(shortcuts().textContent, /Quick Actions/)
+  assert.equal(shortcuts().querySelectorAll('[data-cmd-act]').length, 8)
+})
+
 test('Android can replace a cold preview or revoke its layer before the next scan', async () => {
   const { window, app, workspace, document } = await bootMapHost()
   const { layer, entries } = buildFilmLayerAndEntries('shared:preview')

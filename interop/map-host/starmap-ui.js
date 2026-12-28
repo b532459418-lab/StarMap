@@ -1488,13 +1488,13 @@
         scheduleCommandSearchTick(session);
       }
     };
-    // Give the next keystroke a turn. Otherwise prioritize just the first
-    // continuation of an Android miss. The normal slice budgets still apply.
+    // Give queued input a turn. A sparse hit in a large library can take
+    // multiple slices. Bound priority work even on a long run of misses.
     if (session.totalHits === 0) {
       if (searchInputPending(session)) {
         cmdSearchTimer = setTimeout(runTick, 0);
-      } else if (session.androidProgressive && !session.prioritized && window.scheduler?.postTask) {
-        session.prioritized = true;
+      } else if (session.prioritySlices > 0 && window.scheduler?.postTask) {
+        session.prioritySlices--;
         window.scheduler.postTask(runTick, { priority: "user-blocking" });
       } else {
         cmdSearchTimer = scheduleMacrotask(runTick, true);
@@ -1587,16 +1587,19 @@
 
   const renderedShortcuts = new WeakMap();
   function replaceCommandRows(host, html, viewAll, isEn) {
-    // The shortcuts include live layer, layout and theme badges. Reuse only
-    // identical markup, never hits, snippets or their access decisions.
-    const shortcuts = viewAll ? "" : buildCmdQuickActionsHtml(isEn);
+    // Only the badge values and locale affect shortcuts. Never cache hits
+    // or access decisions, and do not rebuild eight buttons per keystroke.
     let hits = host.querySelector(".cmd-matches");
-    if (!hits || renderedShortcuts.get(hits) !== shortcuts) {
+    const previous = hits && renderedShortcuts.get(hits);
+    const layerName = viewAll ? "" : getActiveLayer().displayName || "";
+    if (!previous || previous.viewAll !== viewAll || previous.isEn !== isEn ||
+        previous.layerName !== layerName || previous.layout !== appState.layoutMode ||
+        previous.theme !== appState.theme) {
       hits = document.createElement("div");
       hits.className = "cmd-matches";
-      renderedShortcuts.set(hits, shortcuts);
+      renderedShortcuts.set(hits, { viewAll, isEn, layerName, layout: appState.layoutMode, theme: appState.theme });
       host.replaceChildren(hits);
-      if (shortcuts) host.insertAdjacentHTML("beforeend", '<div class="cmd-shortcuts">' + shortcuts + '</div>');
+      if (!viewAll) host.insertAdjacentHTML("beforeend", '<div class="cmd-shortcuts">' + buildCmdQuickActionsHtml(isEn) + '</div>');
     }
     hits.innerHTML = html;
   }
@@ -1811,6 +1814,7 @@
       session.done = true;
     } else if (window.StarMapAndroidBridge && unindexedRows > ANDROID_SEARCH_CHUNK && isCmdModalOpen()) {
       session.androidProgressive = true;
+      session.prioritySlices = unindexedRows > COLD_SYNC_THRESHOLD ? 2 : 1;
       // The desktop sync cutoff also excludes mid-sized libraries from
       // post-paint indexing. Warm these too, or every new term scans again.
       session.needsWarmHydration = true;
