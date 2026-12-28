@@ -340,6 +340,9 @@ test('the opaque Android search sheet defers map resizing until close or a wide 
   await flushFrames(75)
   window.StarMapAndroidBridge = {}
   const sheet = document.getElementById('modal-cmd')
+  const surface = document.getElementById('map')
+  const rail = document.getElementById('left-rail')
+  rail.inert = true
   const observers = new Set()
   window.MutationObserver = class {
     constructor(cb) { this.notify = cb }
@@ -349,7 +352,19 @@ test('the opaque Android search sheet defers map resizing until close or a wide 
   let count = 0
   map.resize = () => { count++ }
   const resize = () => window.dispatchEvent({ type: 'resize' })
+  const width = window.innerWidth
+  let layoutReads = 0
+  Object.defineProperty(window, 'innerWidth', {
+    configurable: true,
+    get() { layoutReads++; return width },
+  })
   app.openCommandPalette('map')
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width })
+  assert.equal(layoutReads, 0, 'do not force a viewport read on open')
+  assert.equal(surface.inert, true)
+  assert.ok(surface.classList.contains('cmd-covered'))
+  assert.equal(sheet.inert, false)
+  assert.ok(!rail.classList.contains('cmd-covered'))
   resize()
   resize()
   assert.equal(count, 0)
@@ -360,6 +375,9 @@ test('the opaque Android search sheet defers map resizing until close or a wide 
   for (const obs of observers) obs.notify()
   assert.equal(count, 1)
   assert.equal(observers.size, 0)
+  assert.equal(surface.inert, false)
+  assert.ok(!surface.classList.contains('cmd-covered'))
+  assert.equal(rail.inert, true, 'preserve an existing input restriction')
   const flights = map.calls.flyTo.length
   app.openCommandPalette('剧院')
   resize()
@@ -371,6 +389,7 @@ test('the opaque Android search sheet defers map resizing until close or a wide 
   assert.deepEqual([map.getCenter().lng, map.getCenter().lat], [110, 31])
   assert.equal(count, 2)
   assert.equal(observers.size, 0)
+  assert.equal(surface.inert, false)
   app.openCommandPalette('map')
   resize()
   assert.equal(observers.size, 1)
@@ -378,6 +397,8 @@ test('the opaque Android search sheet defers map resizing until close or a wide 
   resize()
   assert.equal(count, 3)
   assert.equal(observers.size, 0)
+  assert.equal(surface.inert, false)
+  assert.equal(rail.inert, true)
   app.openCommandPalette('剧院')
   document.querySelector('[data-cmd-jump-entry="theatre"]').click()
   assert.equal(map.calls.flyTo.length, flights + 1)

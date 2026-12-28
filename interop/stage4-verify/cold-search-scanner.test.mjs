@@ -467,10 +467,15 @@ test('Android yields a cold miss to pending input and ignores a superseded prior
   app.openCommandPalette('Last')
   assert.equal(tasks.length, 2)
   const before = app.getCommandPaletteState().scannedRows
+  // At five milliseconds per tick, allow up to four chunks on a miss.
+  // Layer transitions also consume time in this clock.
+  assert.ok(before > 0 && before <= 4 * 1024)
   tasks.shift()()
   await oldSearch
   assert.equal(app.getCommandPaletteState().scannedRows, before)
   tasks.shift()()
+  const advanced = app.getCommandPaletteState().scannedRows - before
+  assert.ok(advanced > 0 && advanced <= 4 * 1024)
   const state = await app.whenCommandSearchIdle()
   assert.equal(tasks.length, 0)
   assert.equal(state.totalHits, 1)
