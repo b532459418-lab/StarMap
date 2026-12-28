@@ -3054,11 +3054,19 @@
   var mapEnginePending = false;
 
   function startBrowserMap() {
-    // A web bundle may put just the engine scripts in an inert template.
+    // A web bundle may defer the engine scripts and their stylesheet.
     // The local host keeps its normal deferred scripts and startup order.
     const assets = document.getElementById("map-engine-scripts")?.content;
     if (!assets) return startMap();
     mapEnginePending = true;
+    const sheet = document.getElementById("map-engine-style");
+    const href = sheet?.getAttribute("data-href");
+    // Activate the existing link in place, before the app overrides. A
+    // failed stylesheet must not leave the workspace waiting for the map.
+    const stylesReady = href && new Promise(done => {
+      sheet.onload = sheet.onerror = done;
+      sheet.href = href;
+    });
     const downloads = Array.from(assets.querySelectorAll("script[src]"), source =>
       new Promise(done => {
         const script = document.createElement("script");
@@ -3068,6 +3076,7 @@
         document.head.appendChild(script);
       })
     );
+    if (stylesReady) downloads.push(stylesReady);
     Promise.all(downloads).then(() => {
       mapEnginePending = false;
       startMap();
