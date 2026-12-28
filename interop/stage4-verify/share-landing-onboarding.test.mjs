@@ -2,10 +2,16 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { bootMapHost } from './map-host-test-harness.mjs'
 
-async function bootWithPendingMap() {
+async function bootWithPendingMap({ deferStyle = false } = {}) {
   const loads = []
   const host = await bootMapHost({
     beforeScripts(doc) {
+      if (deferStyle) {
+        const link = doc.getElementById('map-engine-style') || doc.createElement('link')
+        link.setAttribute('id', 'map-engine-style')
+        link.setAttribute('data-href', 'vendor/maplibre-gl.css')
+        if (!link.parentNode) doc.body.appendChild(link)
+      }
       const template = doc.createElement('template')
       template.setAttribute('id', 'map-engine-scripts')
       template.content = doc.createElement('div')
@@ -43,6 +49,39 @@ test('Slow map assets do not hold the workspace or reset the selected view on fa
   app.setView('map')
   assert.equal(pending.hidden, true)
   assert.equal(failed.hidden, false)
+})
+
+test('A deferred map stylesheet gates the canvas but not the workspace, even on failure', async () => {
+  for (const event of ['onload', 'onerror']) {
+    const { document, loads, app, window } = await bootWithPendingMap({ deferStyle: true })
+    let attempts = 0
+    window.maplibregl = {
+      Map: class {
+        constructor() {
+          attempts++
+          throw new Error('simulate missing WebGL after style load')
+        }
+      },
+    }
+    const link = document.getElementById('map-engine-style')
+    assert.equal(link.href, 'vendor/maplibre-gl.css')
+    assert.equal(document.body.inert, false)
+    assert.ok(app.getActiveLayer()?.layerId)
+    document.getElementById('btn-dismiss-onboarding').click()
+    for (const script of loads) script.onload()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const pending = document.getElementById('map-engine-pending')
+    assert.equal(pending.hidden, false)
+    assert.equal(attempts, 0)
+    app.setView('table')
+    link[event]()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    assert.equal(attempts, event === 'onload' ? 1 : 0)
+    assert.ok(document.body.classList.contains('view-table'))
+    app.setView('map')
+    assert.equal(pending.hidden, true)
+    assert.equal(document.getElementById('map-unavailable').hidden, false)
+  }
 })
 
 test('Map construction consumes early basemap settings once and still applies changes made while loading', async () => {

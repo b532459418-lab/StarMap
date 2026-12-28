@@ -2622,8 +2622,11 @@ body.theme-light #modal-cmd .cmd-modal-card {
     height: min(420px, 100dvh - 112px);
     contain: strict;
     overflow-anchor: none;
+    /* Scroll the hits and shortcuts on one opaque surface. */
+    background: var(--surface-rail);
+    transform: translateZ(0);
+    will-change: scroll-position;
   }
-  /* The shortcut buttons move as one group when the hit count changes. */
   #modal-cmd.android-search .cmd-shortcuts { margin-top: 3px; }
   #modal-cmd.android-search :is(.cmd-matches, .cmd-shortcuts) {
     display: flex;
@@ -2631,7 +2634,6 @@ body.theme-light #modal-cmd .cmd-modal-card {
     gap: 3px;
     flex: none;
     contain: layout paint;
-    transform: translateZ(0);
   }
 }
 .cmd-section-lbl {

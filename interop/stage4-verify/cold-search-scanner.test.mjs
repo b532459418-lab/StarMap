@@ -482,6 +482,40 @@ test('Android yields a cold miss to pending input and ignores a superseded prior
   assert.equal(document.querySelector('[data-cmd-jump-entry]').dataset.cmdJumpEntry, 'place-11999')
 })
 
+test('Android bounds priority continuations for a large miss and still yields to input', async () => {
+  const { window: win, app, workspace } = await bootMapHost()
+  const layerId = 'long-scan'
+  workspace.rows.layers.set(layerId, { layerId, displayName: 'Places', fields: [{ key: 'f_title', type: 'text' }] })
+  for (let i = 0; i < 16000; i++) {
+    const entryId = 'long-' + i
+    workspace.rows.entries.set(entryId, { entryId, layerId, values: { f_title: 'Place' } })
+  }
+  app.applyWorkspace()
+  let now = 0, waiting = false
+  const tasks = []
+  win.StarMapAndroidBridge = {}
+  win.performance.now = () => (now += 5)
+  win.navigator.scheduling = { isInputPending: () => waiting }
+  win.scheduler = { postTask(fn) { tasks.push(fn); return Promise.resolve() } }
+  app.openCommandPalette('missing')
+  for (let i = 0; i < 2; i++) {
+    assert.equal(tasks.length, 1)
+    const before = app.getCommandPaletteState().scannedRows
+    tasks.shift()()
+    const advanced = app.getCommandPaletteState().scannedRows - before
+    assert.ok(advanced > 0 && advanced <= 4096)
+  }
+  assert.ok(app.getCommandPaletteState().scanning)
+  assert.equal(tasks.length, 0)
+  app.openCommandPalette('another miss')
+  assert.equal(tasks.length, 1)
+  waiting = true
+  tasks.shift()()
+  assert.equal(tasks.length, 0)
+  app.openCommandPalette('')
+  assert.equal(app.getCommandPaletteState().totalHits, 0)
+})
+
 test('Android cold search can paint a sparse hit, cancel a query and finish an empty result', async () => {
   const { window: win, app, workspace, document } = await bootMapHost()
   const layerId = 'films'
