@@ -3061,12 +3061,13 @@
     mapEnginePending = true;
     const sheet = document.getElementById("map-engine-style");
     const href = sheet?.getAttribute("data-href");
-    // Activate the existing link in place, before the app overrides. A
-    // failed stylesheet must not leave the workspace waiting for the map.
-    const stylesReady = href && new Promise(done => {
-      sheet.onload = sheet.onerror = done;
+    // Keep the link before the app overrides. Without the engine CSS
+    // the canvas and markers lose their absolute positioning.
+    const stylesReady = href ? new Promise(done => {
+      sheet.onload = () => done(true);
+      sheet.onerror = () => done(false);
       sheet.href = href;
-    });
+    }) : true;
     const downloads = Array.from(assets.querySelectorAll("script[src]"), source =>
       new Promise(done => {
         const script = document.createElement("script");
@@ -3076,10 +3077,10 @@
         document.head.appendChild(script);
       })
     );
-    if (stylesReady) downloads.push(stylesReady);
-    Promise.all(downloads).then(() => {
+    Promise.all([stylesReady, ...downloads]).then(([styled]) => {
       mapEnginePending = false;
-      startMap();
+      if (styled) startMap();
+      else document.body.classList.add("map-unavailable");
       syncWorkspaceChrome();
     });
   }

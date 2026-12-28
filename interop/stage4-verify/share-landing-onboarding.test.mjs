@@ -53,7 +53,16 @@ test('Slow map assets do not hold the workspace or reset the selected view on fa
 
 test('A deferred map stylesheet gates the canvas but not the workspace, even on failure', async () => {
   for (const event of ['onload', 'onerror']) {
-    const { document, loads, app } = await bootWithPendingMap({ deferStyle: true })
+    const { document, loads, app, window } = await bootWithPendingMap({ deferStyle: true })
+    let attempts = 0
+    window.maplibregl = {
+      Map: class {
+        constructor() {
+          attempts++
+          throw new Error('simulate missing WebGL after style load')
+        }
+      },
+    }
     const link = document.getElementById('map-engine-style')
     assert.equal(link.href, 'vendor/maplibre-gl.css')
     assert.equal(document.body.inert, false)
@@ -63,9 +72,11 @@ test('A deferred map stylesheet gates the canvas but not the workspace, even on 
     await new Promise(resolve => setTimeout(resolve, 0))
     const pending = document.getElementById('map-engine-pending')
     assert.equal(pending.hidden, false)
+    assert.equal(attempts, 0)
     app.setView('table')
     link[event]()
     await new Promise(resolve => setTimeout(resolve, 0))
+    assert.equal(attempts, event === 'onload' ? 1 : 0)
     assert.ok(document.body.classList.contains('view-table'))
     app.setView('map')
     assert.equal(pending.hidden, true)
